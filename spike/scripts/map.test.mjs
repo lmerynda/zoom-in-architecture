@@ -1,11 +1,11 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { buildGraph, hintsOf } from './graph.mjs'
 import { auditPlacement, buildModel, bundle, compareMaps, followEvidence, redact, revision, toName, VIA, viaOf } from './map.mjs'
-import { maxUpload, refusals, storeBundle, storedMap, storedPublished, storedSource, unauthorised, writeAtomic } from './store.mjs'
+import { maxUpload, refusals, storeBundle, storedMap, storedPublished, storedSource, uploadRefusal, writeAtomic } from './store.mjs'
 
 const graph = buildGraph(join(import.meta.dirname, '../test/fixtures/polyglot'))
 const map = JSON.parse(readFileSync(join(import.meta.dirname, '../test/fixtures/polyglot-map.json'), 'utf8'))
@@ -411,18 +411,56 @@ describe('bundle and store', () => {
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 
-  it('takes uploads up to a size, and with the token when the service has one', () => {
+  it('takes uploads up to a size, as JSON, from no other site\'s page, and with the token when the service has one', () => {
     expect(maxUpload({})).toBe(64 * 1024 * 1024)
     expect(maxUpload({ ZOOM_MAX_UPLOAD_MB: '8' })).toBe(8 * 1024 * 1024)
-    expect(unauthorised(undefined, {})).toBe(false)
-    expect(unauthorised(undefined, { ZOOM_TOKEN: 't0k' })).toBe(true)
-    expect(unauthorised('Bearer nope', { ZOOM_TOKEN: 't0k' })).toBe(true)
-    expect(unauthorised('Bearer t0k', { ZOOM_TOKEN: 't0k' })).toBe(false)
+    const json = { host: 'localhost:5180', 'content-type': 'application/json' }
+    // What `zoom.mjs publish` sends: JSON, no Origin.
+    expect(uploadRefusal(json, {})).toBe(null)
+    expect(uploadRefusal({ ...json, 'content-type': 'Application/JSON; charset=utf-8' }, {})).toBe(null)
+    expect(uploadRefusal({ ...json, origin: 'http://localhost:5180' }, {})).toBe(null)
+    // A page elsewhere can POST text/plain or a form without a preflight; neither is an upload.
+    expect(uploadRefusal({ ...json, 'content-type': 'text/plain' }, {})?.status).toBe(415)
+    expect(uploadRefusal({ ...json, 'content-type': 'application/x-www-form-urlencoded' }, {})?.status).toBe(415)
+    expect(uploadRefusal({ host: json.host }, {})?.status).toBe(415)
+    // A page on another origin is refused even with JSON: another port, another host, an opaque origin.
+    expect(uploadRefusal({ ...json, origin: 'https://evil.example' }, {})?.status).toBe(403)
+    expect(uploadRefusal({ ...json, origin: 'http://localhost:3000' }, {})?.status).toBe(403)
+    expect(uploadRefusal({ ...json, origin: 'null' }, {})?.status).toBe(403)
+    expect(uploadRefusal({ ...json, origin: '' }, {})?.status).toBe(403)
+    // A shared service takes uploads with its token only.
+    expect(uploadRefusal(json, { ZOOM_TOKEN: 't0k' })?.status).toBe(401)
+    expect(uploadRefusal({ ...json, authorization: 'Bearer nope' }, { ZOOM_TOKEN: 't0k' })?.status).toBe(401)
+    expect(uploadRefusal({ ...json, authorization: 'Bearer t0k' }, { ZOOM_TOKEN: 't0k' })).toBe(null)
+    expect(uploadRefusal({ ...json, authorization: 'Bearer t0k', origin: 'https://evil.example' }, { ZOOM_TOKEN: 't0k' })?.status).toBe(403)
   })
 
   it('refuses sources the model does not show, and paths out of the store', () => {
     expect(refusals({ ...b, sources: { '../../etc/passwd': 'x' } })).toEqual(['source "../../etc/passwd" is not a file the model shows'])
     expect(refusals({ ...b, name: '../x' })[0]).toContain('is not a model name')
+  })
+
+  it('never writes or serves a file out of the import, even one the model shows, by this platform\'s separators', () => {
+    const root = mkdtempSync(join(tmpdir(), 'zoom-store-'))
+    // On Windows "\" separates too, so this climbs out of imports/ there.
+    const out = ['..', '..', '..', 'evil.txt'].join(sep)
+    const shows = p => ({ ...b, model: { ...b.model, elements: [...b.model.elements, { id: 'x', metadata: { path: p } }] } })
+    try {
+      for (const p of [out, join(root, 'abs.txt'), 'ok/../../../evil.txt', '..']) {
+        expect(refusals({ ...shows(p), sources: { [p]: 'x' } }, root)).toEqual([`source "${p}" is not a file the model shows`])
+        expect(() => storeBundle({ ...shows(p), sources: { [p]: 'x' } }, root)).toThrow('is not a file the model shows')
+      }
+      expect(existsSync(join(root, 'evil.txt'))).toBe(false)
+      expect(existsSync(join(root, 'abs.txt'))).toBe(false)
+      // A model may show such a path with no source; reading it must not climb out either.
+      writeFileSync(join(root, 'secret.txt'), 'secret')
+      const peek = ['..', '..', '..', 'secret.txt'].join(sep)
+      storeBundle(shows(peek), root)
+      expect(storedSource('shop', peek, root)).toBe(null)
+      expect(String(storedSource('shop', 'web/src/api.ts', root))).toBe(b.sources['web/src/api.ts'])
+      // A name that merely starts with dots is still a plain file inside.
+      expect(refusals({ ...shows('..dots.ts'), sources: { '..dots.ts': 'x' } }, root)).toEqual([])
+    } finally { rmSync(root, { recursive: true, force: true }) }
   })
 })
 

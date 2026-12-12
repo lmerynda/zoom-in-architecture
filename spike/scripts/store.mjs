@@ -1,7 +1,7 @@
 // The viewer service's side of an import: it stores the bundle a mapped project uploads and serves
 // only from it. Nothing here knows where the project lives, and nothing reads it.
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
-import { dirname, join, posix } from 'node:path'
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { changeCount, changesBetween, sameShape } from './changes.mjs'
 
 /** The service's own folder (spike/): imports/, public/models/ and model/ live under it, wherever a command runs. */
@@ -12,10 +12,23 @@ const at = (root, ...p) => join(root, ...p)
 export const maxUpload = (env = process.env) => (Number(env.ZOOM_MAX_UPLOAD_MB) || 64) * 1024 * 1024
 
 /**
- * Whether an upload lacks the service's token. The service listens on this machine only unless it
- * is started with --host; a shared one sets ZOOM_TOKEN, and every upload must carry it.
+ * Why an upload request is refused, as { status, reason }, or null. The service listens on this
+ * machine only unless it is started with --host; a shared one sets ZOOM_TOKEN, and every upload must
+ * carry it. Any page a browser opens can also reach this machine, so a page on another origin is
+ * refused (`publish` sends no Origin), and an upload must say it is JSON: a page can send text/plain
+ * or a form anywhere without asking first, but not JSON.
  */
-export const unauthorised = (authorization, env = process.env) => !!env.ZOOM_TOKEN && authorization !== `Bearer ${env.ZOOM_TOKEN}`
+export function uploadRefusal(headers, env = process.env) {
+  if (env.ZOOM_TOKEN && headers.authorization !== `Bearer ${env.ZOOM_TOKEN}`) return { status: 401, reason: 'this viewer takes uploads with its ZOOM_TOKEN only' }
+  if (headers.origin !== undefined && !sameOrigin(headers.origin, headers.host)) return { status: 403, reason: `this viewer takes no uploads from another site's page (${headers.origin})` }
+  if (String(headers['content-type'] ?? '').split(';')[0].trim().toLowerCase() !== 'application/json') return { status: 415, reason: 'an upload is a JSON bundle: send content-type application/json' }
+  return null
+}
+
+const sameOrigin = (origin, host) => { try { return new URL(origin).host === String(host).toLowerCase() } catch { return false } }
+
+/** Whether relative path `p` names a file under `dir` by this platform's rules ("\" separates on Windows): no climbing out, no absolute or drive path. */
+const within = (dir, p) => { const r = relative(dir, resolve(dir, p)); return r !== '' && r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r) }
 
 /** Plain model names only: the viewer serves models/<name>.json and nothing else. */
 export const isName = name => typeof name === 'string' && /^[\w.-]+$/.test(name) && !/^\.+$/.test(name)
@@ -53,8 +66,9 @@ export function refusals(bundle, root = ROOT) {
   if (out.length) return out
   if (existsSync(at(root, 'model', bundle.name))) out.push(`"${bundle.name}" is a sample model's name; pass --name`)
   const shown = new Set(bundle.model.elements.map(e => e.metadata?.path).filter(Boolean))
+  const sources = at(root, 'imports', bundle.name, 'sources')
   for (const p of Object.keys(bundle.sources ?? {})) {
-    if (!shown.has(p) || p.startsWith('/') || posix.normalize(p) !== p || p.split('/').includes('..')) out.push(`source "${p}" is not a file the model shows`)
+    if (!shown.has(p) || posix.normalize(p) !== p || !within(sources, p)) out.push(`source "${p}" is not a file the model shows`)
   }
   return out
 }
@@ -133,10 +147,12 @@ export function baseFor(name, bundle, root = ROOT) {
 /** An uploaded file's source for the code view, or null: only a file the stored model shows. */
 export function storedSource(name, path, root = ROOT) {
   if (!isName(name) || typeof path !== 'string') return null
+  const sources = at(root, 'imports', name, 'sources')
+  if (!within(sources, path)) return null
   try {
     const model = JSON.parse(readFileSync(at(root, 'public/models', `${name}.json`), 'utf8'))
     if (!model.elements.some(e => e.metadata?.path === path)) return null
-    return readFileSync(at(root, 'imports', name, 'sources', path))
+    return readFileSync(at(sources, path))
   } catch { return null }
 }
 
