@@ -324,7 +324,13 @@ try {
     const probe = document.createElement('span')
     document.body.append(probe)
     const out = {}
-    for (const v of ['--dim', '--faint']) { probe.style.color = `var(${v})`; out[v] = (lum(getComputedStyle(probe).color) + 0.05) / (lum('rgb(11, 15, 24)') + 0.05) }
+    // The panels' ground as drawn: --panel over the canvas.
+    probe.style.color = 'var(--panel)'
+    const p = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number)
+    probe.style.color = 'var(--canvas)'
+    const c = getComputedStyle(probe).color.match(/\d+/g).map(Number)
+    const ground = `rgb(${[0, 1, 2].map(k => p[k] * (p[3] ?? 1) + c[k] * (1 - (p[3] ?? 1))).join(', ')})`
+    for (const v of ['--dim', '--faint']) { probe.style.color = `var(${v})`; out[v] = (lum(getComputedStyle(probe).color) + 0.05) / (lum(ground) + 0.05) }
     probe.remove()
     return out
   })
@@ -346,7 +352,7 @@ try {
     const over = (fg, bg) => fg.slice(0, 3).map((v, k) => v * fg[3] + bg[k] * (1 - fg[3]))
     const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b) }
     const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
-    const box = over(rgba(getComputedStyle(document.querySelector('.palette')).backgroundColor), [4, 6, 12]), row = over(rgba(getComputedStyle(on).backgroundColor), box), text = over(rgba(getComputedStyle(sub).color), row)
+    const box = over(rgba(getComputedStyle(document.querySelector('.palette')).backgroundColor), [13, 33, 48]), row = over(rgba(getComputedStyle(on).backgroundColor), box), text = over(rgba(getComputedStyle(sub).color), row)
     // The highlight itself is marked by an edge, at 3:1 against the row.
     const edge = getComputedStyle(on).boxShadow.match(/rgba?\([^)]*\)/)?.[0]
     return { role: i.getAttribute('role'), expanded: i.getAttribute('aria-expanded'), list: document.getElementById(i.getAttribute('aria-controls'))?.getAttribute('role'), active: i.getAttribute('aria-activedescendant') === on?.id && on?.getAttribute('role') === 'option' && on?.getAttribute('aria-selected') === 'true', second: [...document.querySelectorAll('.palette .row')].indexOf(on) === 1, subRatio: ratio(text, row), edgeRatio: edge ? ratio(rgba(edge), row) : 0 }
@@ -731,6 +737,43 @@ try {
   const kept = await page.evaluate(() => ({ kind: document.querySelector('#details .d-kind')?.textContent, title: document.querySelector('#details h2')?.textContent }))
   check('a resize keeps an arrow being inspected open', kept.kind === 'Arrow' && kept.title === 'Game server → Game database', JSON.stringify(kept))
   await page.setViewport({ width: 1600, height: 1000 })
+
+  // The visual language: shape says what a card is. On acme's landscape people are round tokens,
+  // systems outside are open boundaries, and the closed enterprise shows its parts as regions, not a list.
+  await open('model=acme')
+  await landed()
+  await sleep(500)
+  const shapes = await page.evaluate(() => {
+    const s = window.__spike, t = s.tree, rd = s.renderer, top = t.children[0]
+    const by = kind => top.filter(i => t.els[i].kind === kind)
+    const ent = by('enterprise')[0]
+    return {
+      tokens: by('actor').map(i => !!rd.views[i]?.disc?.visible),
+      openBoundaries: by('external').map(i => rd.forms[i] === 'external' && !rd.views[i]?.border?.visible),
+      regions: t.children[ent].filter(c => rd.views[c]?.mini?.visible || rd.views[c]?.miniShape?.visible).length,
+      parts: t.children[ent].length,
+      titles: top.map(i => rd.views[i]?.title?.visible ? +(rd.views[i].title.scale.y * 32).toFixed(1) : 0),
+    }
+  })
+  check('people are round tokens and systems outside open boundaries', shapes.tokens.length === 3 && shapes.tokens.every(Boolean) && shapes.openBoundaries.length === 4 && shapes.openBoundaries.every(Boolean), JSON.stringify(shapes))
+  check('a closed container shows its parts as regions where they stand', shapes.regions >= shapes.parts - 1 && shapes.parts === 8, JSON.stringify(shapes))
+  check('titles stop growing at their level: none past 21 px on the landscape, none under 11', shapes.titles.every(px => px >= 11 && px <= 21), JSON.stringify(shapes.titles))
+  // Inside, the place you are in is a thin boundary with its name in a tab, never a band; the
+  // container around it is framed inside the screen with its name in view, and a store is a drum.
+  await open('model=acme&in=acme.ordering')
+  await landed()
+  await sleep(500)
+  const inside = await page.evaluate(() => {
+    const s = window.__spike, rd = s.renderer, v = rd.views[s.id('acme.ordering')], outer = rd.views[s.id('acme')]
+    return {
+      band: !!v.header?.visible, place: +(v.title.scale.y * 32).toFixed(1), placeShown: v.title.visible,
+      outerShown: !!outer.title?.visible, outerY: Math.round(outer.title?.y ?? -1), safeTop: s.safeTop(), w: s.cam.w, outerRight: Math.round((outer.title?.x ?? 0) + (outer.title?.width ?? 0)),
+      stores: ['acme.ordering.orderDb', 'acme.ordering.cartCache'].map(id => rd.forms[s.id(id)] === 'store' && !rd.views[s.id(id)]?.fill?.visible),
+    }
+  })
+  check('the place you are in has a tab, not a band, its name at the place size', !inside.band && inside.placeShown && inside.place >= 24 && inside.place <= 28, JSON.stringify(inside))
+  check('the container around the place is framed in view, its name held on the screen', inside.outerShown && inside.outerY >= inside.safeTop - 12 && inside.outerRight <= inside.w, JSON.stringify(inside))
+  check('a store is drawn as a drum of layers, not a card', inside.stores.every(Boolean), JSON.stringify(inside))
 } catch (e) {
   failed++
   console.log('FAIL', e.stack ?? e)

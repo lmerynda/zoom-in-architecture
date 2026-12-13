@@ -61,7 +61,7 @@
     { "from": "spike/scripts/store.mjs", "to": "spike/src/models.ts", "title": "lists models in index.json", "via": "HTTP",
       "evidence": ["spike/scripts/store.mjs:39", "spike/src/models.ts:14"] },
     { "from": "spike/src/code.ts", "to": "spike/scripts/store.mjs", "title": "reads a file's uploaded source (/source)", "via": "HTTP",
-      "evidence": ["spike/src/code.ts:230", "spike/vite.config.ts:107"] },
+      "evidence": ["spike/src/code.ts:228", "spike/vite.config.ts:107"] },
     { "from": "spike/scripts/extract-likec4.mjs", "to": "spike/src/main.ts", "title": "extracts sample models", "via": "File",
       "evidence": ["spike/scripts/store.mjs:39", "spike/src/main.ts:66"] }
   ]

@@ -1,5 +1,5 @@
 import type { Tree } from './model'
-import { langOf, tokenize, type Lang, type LineState, type Token, type TokenKind } from './syntax'
+import { INK, langOf, tokenize, type Lang, type LineState, type Token } from './syntax'
 
 /** Where a file card shows its source this frame, in screen px. */
 export interface CodeSlot { i: number; x: number; y: number; w: number; h: number; alpha: number }
@@ -146,8 +146,6 @@ export function lineHtml(n: number, pad: number, tokens: Token[], cited: boolean
   return `<span${cls ? ` class="${cls}"` : ''}><i>${String(n).padStart(pad)}</i>${body || ' '}${tags}</span>`
 }
 
-/** Minimap colours per token kind, as in the text view's styles. */
-const INK: Record<TokenKind, string> = { '': '#94a3b8', kw: '#c4b5fd', str: '#86efac', com: '#475569', num: '#fdba74', ty: '#7dd3fc' }
 
 /** A file fetched and prepared in slices: tokens and markup per line, and minimaps per column count. */
 interface Source {

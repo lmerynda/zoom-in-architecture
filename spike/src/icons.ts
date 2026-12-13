@@ -24,6 +24,30 @@ export function glyphOf(el: Pick<ElementJson, 'kind' | 'shape' | 'metadata'>): G
   return null
 }
 
+/**
+ * The silhouette a card is drawn with, so what an element is reads before its name does: a person
+ * is a round token, a store a stack of storage layers, an application a strong boundary with a
+ * title block (a browser or phone app wears its chrome), a component a light region labelled on its
+ * edge, a file a sheet of paper, a type a smaller sheet, and an external system an open boundary.
+ */
+export type Form = 'person' | 'store' | 'queue' | 'app' | 'browser' | 'mobile' | 'component' | 'file' | 'type' | 'external'
+
+export function formOf(el: Pick<ElementJson, 'kind' | 'shape' | 'metadata'>, glyph: Glyph | null, container: boolean): Form {
+  switch (glyph) {
+    case 'person': return 'person'
+    case 'database': return 'store'
+    case 'queue': return 'queue'
+    case 'external': return 'external'
+    case 'browser': return 'browser'
+    case 'mobile': return 'mobile'
+    case 'type': return 'type'
+    case 'app': case 'system': return 'app'
+  }
+  if (el.metadata?.path && !container) return 'file'
+  if (glyph === 'component' || glyph === 'library' || glyph === 'code') return 'component'
+  return container ? 'app' : 'component'
+}
+
 /** Draws a glyph in white on a 64 × 64 canvas, for baking into a texture that cards tint. */
 export function drawGlyph(name: Glyph): Graphics {
   const g = new Graphics()

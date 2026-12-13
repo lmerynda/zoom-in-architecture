@@ -10,6 +10,10 @@ import { join } from 'node:path'
 
 const outDir = process.argv[2] ?? 'shots/wire'
 const base = process.env.SPIKE_URL ?? 'http://localhost:5180/'
+// The call that reads a file's source, as the served map cites it: the line in code.ts that makes it.
+const served = await (await fetch(new URL('models/zoom-in-architecture.json', base))).json()
+const near = served.relations.find(r => /uploaded source/.test(r.title)).evidence.map(e => e.at).find(at => at.startsWith('spike/src/code.ts:'))
+const nearLine = near.split(':').pop()
 mkdirSync(outDir, { recursive: true })
 const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -79,8 +83,8 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length === 2, { timeout: 15000 }).catch(() => {})
   await sleep(600)
   st = await state()
-  check('a call opens on the line that makes it and the line that answers it', st.panes[0]?.startsWith('spike/src/code.ts:230') && st.panes[1]?.startsWith('spike/vite.config.ts:107'), JSON.stringify(st.panes))
-  check('both cited lines are marked', st.at.includes('230') && st.at.includes('107'), JSON.stringify(st.at))
+  check('a call opens on the line that makes it and the line that answers it', st.panes[0]?.startsWith(near) && st.panes[1]?.startsWith('spike/vite.config.ts:107'), JSON.stringify(st.panes))
+  check('both cited lines are marked', st.at.includes(nearLine) && st.at.includes('107'), JSON.stringify(st.at))
   const aligned = await page.evaluate(() => { const a = [...document.querySelectorAll('.wire .w-at')].map(e => e.getBoundingClientRect()); return a.length === 2 ? Math.abs((a[0].top + a[0].bottom) / 2 - (a[1].top + a[1].bottom) / 2) : 999 })
   check('the two cited lines sit on one level', aligned < 4, String(aligned))
   const wired = await page.evaluate(() => document.querySelector('.wire .w-one')?.getAttribute('d') ?? '')
@@ -97,7 +101,7 @@ try {
   await page.keyboard.press('Escape')
   await sleep(500)
   st = await state()
-  check('closing the reader returns to the two ends of the call', st.open && st.panes.length === 2 && st.at.includes('230'), JSON.stringify(st))
+  check('closing the reader returns to the two ends of the call', st.open && st.panes.length === 2 && st.at.includes(nearLine), JSON.stringify(st))
 
   // Esc folds up a step at a time: the call, then the calls, then the arrow stays in the panel.
   await page.keyboard.press('Escape')
@@ -118,13 +122,13 @@ try {
   await page.goBack()
   await sleep(1200)
   st = await state()
-  check('Back again reopens the call on its code', st.open && st.at.includes('230'), JSON.stringify(st))
+  check('Back again reopens the call on its code', st.open && st.at.includes(nearLine), JSON.stringify(st))
 
   // A link opens the call itself.
   await open('model=zoom-in-architecture&wire=viewer~service&call=viewer.code.code~service.store~runtime')
   await sleep(1200)
   st = await state()
-  check('a link opens the call on its two cited lines', st.open && st.at.includes('230') && st.at.includes('107'), JSON.stringify(st))
+  check('a link opens the call on its two cited lines', st.open && st.at.includes(nearLine) && st.at.includes('107'), JSON.stringify(st))
 
   // A use in code: its far end is where the names it imports are declared.
   const use = await page.evaluate(async () => {

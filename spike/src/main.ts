@@ -18,7 +18,7 @@ import { Tree, type ModelJson } from './model'
 import { placeUrl, Places, type PlaceWords } from './places'
 import { findProblem, findProblems, problemKey, problemNote, problemsAt, problemsSection, type ProblemKey, type ProblemReport } from './problems'
 import { Reader } from './reader'
-import { count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './render'
+import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './render'
 import { synthetic } from './synthetic'
 import { WireView, type WireState } from './wire'
 import { demoWire, demoWords, startPart, type Demo } from './coach'
@@ -224,7 +224,7 @@ async function main() {
   let world: World = placeWorld(tree, local)
 
   const app = new Application()
-  await app.init({ resizeTo: $('stage'), background: '#04060c', antialias: true, autoDensity: true, resolution: devicePixelRatio, preference: 'webgl' })
+  await app.init({ resizeTo: $('stage'), background: CANVAS, antialias: true, autoDensity: true, resolution: devicePixelRatio, preference: 'webgl' })
   $('stage').appendChild(app.canvas)
   // The map takes keyboard focus like any control, so its keys act only when it has it.
   app.canvas.tabIndex = 0
