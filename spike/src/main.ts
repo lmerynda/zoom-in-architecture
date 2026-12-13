@@ -617,6 +617,8 @@ async function main() {
     document.documentElement.style.setProperty('--journey', `${jh}px`)
     setSafeTop(jh ? h + jh + 8 : h)
     reframe()
+    // A followed wire starts under the bar: the bar arriving after it opened (a link) moves its top.
+    wire.place()
   }).observe(inv.bar.el)
 
   // Whether the last input was a key (focus rings show) or a pointer (they need not).

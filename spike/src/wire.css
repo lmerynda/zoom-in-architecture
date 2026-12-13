@@ -2,8 +2,15 @@
 .wire { position: fixed; z-index: 12; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: rgba(8, 24, 35, 0.92); backdrop-filter: blur(2px); border-radius: 12px; color: var(--text); overflow: hidden; }
 .wire[hidden] { display: none; }
 .wire.closing { pointer-events: none; }
-/* The map's arrow legend explains the map, which the wire stands over. */
-body:has(.wire:not([hidden]):not(.closing)) #arrows { display: none; }
+/* The open wire owns its rectangle: the map's legends (arrows, the lens's) explain the map it stands over. */
+body:has(.wire:not([hidden]):not(.closing)) :is(#arrows, .lens-legend) { display: none; }
+/*
+ * On a compact screen the bars beside it yield too, back once the wire has folded up: the
+ * investigation's path (a phone, 200% zoom), and the panel standing as a column beside the map on a
+ * screen short of the full layout (200% zoom). A phone's sheet stays folded to its bar.
+ */
+@media (max-width: 899px), (max-height: 520px) { body:has(.wire:not([hidden])) #journey { display: none; } }
+@media (min-width: 600px) and (max-width: 1099px) and (orientation: landscape), (min-width: 600px) and (max-height: 520px) { body:has(.wire:not([hidden])) #details { display: none; } }
 .wire .w-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .wire .w-line { fill: none; stroke: var(--faint); stroke-width: 1.5; }
 .wire .w-line.k-runtime { stroke: var(--runtime); stroke-width: 2; }
