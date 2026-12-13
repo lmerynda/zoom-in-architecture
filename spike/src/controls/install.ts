@@ -54,6 +54,8 @@ export interface Ctx {
   focusPanel: () => void
   /** Closes the top layer the page holds over the map (the code reader); false when there is none. */
   closeTop: () => boolean
+  /** Esc with nothing else open: leaves the investigation on the journey bar. */
+  leaveJourney: () => boolean
   now: () => number
   /** The map's endpoints, once known; null when it has no Requests model. */
   api: () => Api | null
@@ -391,6 +393,7 @@ export function installControls(c: Ctx) {
       if (renderer.target > 0) return clearTarget()
       if (c.edgeOpen()) return c.pickEdge(null)
       if (renderer.selected > 0) return c.select(-1)
+      c.leaveJourney()
       return
     }
     // The rest are map keys: they act only when focus is on the map, not on a button or the panel.

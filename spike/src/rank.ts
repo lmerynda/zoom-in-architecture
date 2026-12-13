@@ -1,0 +1,128 @@
+// Laid out by coupling, why a card ranks where it does: the two things the rank adds up (breadth,
+// the share of its siblings it reaches; volume, its relations on a log scale against the busiest
+// sibling), whom it reaches and the strongest single relationship, with a way to its source; and the
+// card ranked next to it, side by side. Rank says how central a card is, never that it is wrong.
+import { rankParts, type RankParts } from './layout'
+import type { Tree } from './model'
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
+  const e = document.createElement(tag)
+  if (cls) e.className = cls
+  if (text) e.textContent = text
+  return e
+}
+
+const pct = (v: number) => v.toFixed(2)
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
+
+/** The card a rank is best compared with: #2 for #1, else the one ranked just above it. */
+export function rival(tree: Tree, i: number, rank: Int32Array): number {
+  const want = rank[i] === 1 ? 2 : rank[i] - 1
+  return tree.children[tree.parent[i]].find(k => rank[k] === want) ?? -1
+}
+
+/** The rank's parts in words: breadth, volume and their sum, as rankKey adds them. */
+export function rankWords(tree: Tree, p: RankParts): { breadth: string; volume: string; score: string } {
+  const others = p.peers - 1
+  return {
+    breadth: `Breadth ${pct(p.breadth)}: reaches ${p.partners.length} of ${plural(others, 'sibling')}`,
+    volume: `Volume ${pct(p.volume)}: ${plural(p.relations, 'relation')} across its edge, half weight on a log scale against the busiest sibling's ${p.busiest}`,
+    score: `Rank score ${pct(p.score)} = breadth ${pct(p.breadth)} + volume ${pct(p.volume)}, of at most 1.50`,
+  }
+}
+
+export interface WhyActions {
+  /** The rank's siblings are highlighted while the box is open (`on`), the compared card's too. */
+  highlight: (partners: number[], compared: number[] | null) => void
+  /** Opens the arrow between two cards: every relation it carries, each with its lines. */
+  inspect: (a: number, b: number) => void
+  select: (i: number) => void
+}
+
+/**
+ * "Why #1?": a fold under the card's rank in its panel. Open, it explains the rank and the map
+ * outlines the siblings it reaches; Compare with #2 sets the next card's parts beside it.
+ */
+export function whyRank(tree: Tree, i: number, w: Float64Array, key: Float64Array, rank: Int32Array, act: WhyActions, open = false): HTMLElement {
+  const p = rankParts(tree, i, w, key, rank)
+  const box = el('details', 'd-why-rank')
+  const sum = el('summary', '', `Why #${p.rank}?`)
+  box.append(sum)
+  const words = rankWords(tree, p)
+  const top = p.partners[0]
+  const lines: HTMLElement[] = [
+    el('p', '', `Ranked by connection among its ${plural(p.peers, 'sibling')}: breadth first, then volume.`),
+    el('p', 'd-rank-part', words.breadth),
+    el('p', 'd-rank-part', words.volume),
+    el('p', 'd-rank-sum', words.score),
+  ]
+  if (top) {
+    const strongest = el('p', 'd-rank-strong')
+    strongest.append(`Strongest relationship: with ${tree.els[top.sibling].title}, ${plural(top.count, 'relation')}. `)
+    const src = el('button', 'd-link', 'Open its relations and lines')
+    src.onclick = () => act.inspect(i, top.sibling)
+    strongest.append(src)
+    lines.push(strongest)
+    const ul = el('ul', 'd-rank-partners')
+    ul.setAttribute('aria-label', 'Siblings it reaches')
+    for (const q of p.partners) {
+      const li = el('li')
+      const b = el('button', 'd-rel')
+      b.append(el('b', '', tree.els[q.sibling].title), el('span', '', plural(q.count, 'relation')))
+      b.onclick = () => act.inspect(i, q.sibling)
+      li.append(b)
+      ul.append(li)
+    }
+    lines.push(ul)
+  } else lines.push(el('p', '', 'It shares no relation with any sibling.'))
+  lines.push(
+    el('p', 'd-hint', `The Coupling colour lens shades by relations crossing a card's edge (${p.relations} here), not by this rank: a card many relations cross can rank below one that reaches more of its siblings.`),
+    el('p', 'd-hint', 'Central is not guilty: a shell or a hub may be doing its job. Problems are listed apart.'),
+  )
+  const other = rival(tree, i, rank)
+  const compareBox = el('div', 'd-rank-compare')
+  if (other > 0) {
+    const cmp = el('button', 'd-whatif-toggle', `Compare with #${rank[other]}`)
+    cmp.setAttribute('aria-pressed', 'false')
+    cmp.onclick = () => {
+      const on = cmp.getAttribute('aria-pressed') !== 'true'
+      cmp.setAttribute('aria-pressed', String(on))
+      cmp.textContent = on ? `Hide #${rank[other]}` : `Compare with #${rank[other]}`
+      compareBox.replaceChildren(...(on ? [compareTable(tree, p, i, rankParts(tree, other, w, key, rank), other, act)] : []))
+      act.highlight(p.partners.map(q => q.sibling), on ? rankParts(tree, other, w, key, rank).partners.map(q => q.sibling) : null)
+    }
+    lines.push(cmp, compareBox)
+  }
+  box.append(...lines)
+  box.addEventListener('toggle', () => act.highlight(box.open ? p.partners.map(q => q.sibling) : [], null))
+  box.open = open
+  return box
+}
+
+/** Two cards' rank parts side by side, the larger of each in bold. */
+function compareTable(tree: Tree, a: RankParts, i: number, b: RankParts, j: number, act: WhyActions): HTMLElement {
+  const t = el('table', 'd-rank-table')
+  const head = el('tr')
+  head.append(el('th'), el('th', '', `#${a.rank} ${tree.els[i].title}`))
+  const other = el('th')
+  const go = el('button', 'd-link', `#${b.rank} ${tree.els[j].title}`)
+  go.onclick = () => act.select(j)
+  other.append(go)
+  head.append(other)
+  t.append(head)
+  const row = (name: string, x: number, y: number, fx: string, fy: string) => {
+    const tr = el('tr')
+    const ca = el('td', x > y ? 'more' : '', fx), cb = el('td', y > x ? 'more' : '', fy)
+    tr.append(el('th', '', name), ca, cb)
+    t.append(tr)
+  }
+  row('Siblings reached', a.partners.length, b.partners.length, `${a.partners.length} of ${a.peers - 1}`, `${b.partners.length} of ${b.peers - 1}`)
+  row('Relations', a.relations, b.relations, String(a.relations), String(b.relations))
+  row('Breadth', a.breadth, b.breadth, pct(a.breadth), pct(b.breadth))
+  row('Volume', a.volume, b.volume, pct(a.volume), pct(b.volume))
+  row('Score', a.score, b.score, pct(a.score), pct(b.score))
+  const wrap = el('div')
+  const lead = a.breadth !== b.breadth ? (a.breadth > b.breadth ? 'reaches more of its siblings' : 'reaches fewer of its siblings') : 'reaches as many siblings'
+  wrap.append(t, el('p', 'd-hint', `#${a.rank} ${lead}${a.breadth === b.breadth ? `; volume decides (${a.relations} relations against ${b.relations})` : ''}.`))
+  return wrap
+}

@@ -371,7 +371,7 @@ export class Help {
     const groups: [string, [string, string][]][] = [
       ...(coarse ? [touch] : []),
       ['Mouse', [['Wheel', 'Zoom at the pointer'], ['Drag', 'Pan'], ['Click', 'Select: amber arrows it uses, cyan what uses it'], ['Double-click', 'Go into a card; on a file, read its code'], ['Right-click', 'Go in, read code, copy path'], ['Click a cited line', 'Open its code at that line']]],
-      ['Keys', [['Ctrl+K or /', 'Search the map'], ['Backspace or Alt+←', 'Back to the previous place'], ['Alt+→', 'Forward'], ['Alt+↑', 'Up to the parent'], [']  /  [', 'Step through what it uses / what uses it; with nothing selected, through problems'], ['Enter', 'Go to the card stepped to, or into the selection'], ...(coupling ? [['.  /  ,', 'Next / previous by coupling rank in this level'] as [string, string]] : []), ['Arrows, + / −', 'Move and zoom'], ['Hold Space', 'Look up: the level around where you are; let go to come back'], ['Esc', 'Close the top layer, then clear the selection'], ['?', 'This page']]],
+      ['Keys', [['Ctrl+K or /', 'Search the map'], ['Backspace or Alt+←', 'Back to the previous place'], ['Alt+→', 'Forward'], ['Alt+↑', 'Up to the parent'], [']  /  [', 'Step through what it uses / what uses it; with nothing selected, through problems'], ['Enter', 'Go to the card stepped to, or into the selection'], ...(coupling ? [['.  /  ,', 'Next / previous by coupling rank in this level'] as [string, string]] : []), ['Arrows, + / −', 'Move and zoom'], ['Hold Space', 'Look up: the level around where you are; let go to come back'], ['C (hold)', 'With changes since the upload before: the structure before while held'], ['Esc', 'Close the top layer, clear the selection, then leave the journey bar'], ['?', 'This page']]],
     ]
     const legend: [string, string][] = [
       ['Card', 'A part of the product; a card inside a card is a part of it'],
@@ -381,6 +381,8 @@ export class Help {
       ['Dashed arrow', 'A call no test made, or an import of types only'],
       ['Seen in tests', 'The project’s own end-to-end tests called its endpoint, or the code that makes it'],
       ['Grey outline', 'An external system, outside the mapped code'],
+      ['Journey bar', 'Under the bar: the stops of a request, the problems or what changed; ← → step, Esc leaves'],
+      ['Ghost route', 'Dashed grey: an arrow that is gone (since the upload before, or in a what-if)'],
     ]
     this.root.setAttribute('role', 'dialog')
     this.root.setAttribute('aria-modal', 'true')

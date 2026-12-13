@@ -17,6 +17,7 @@ import { describeDiff, diffModels, reuseLayouts, stableOrder, startRects } from 
 import { Tree, type ModelJson } from './model'
 import { placeUrl, Places, type PlaceWords } from './places'
 import { findProblem, findProblems, problemKey, problemNote, problemsAt, problemsSection, type ProblemKey, type ProblemReport } from './problems'
+import { Investigations } from './investigate'
 import { Reader } from './reader'
 import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './render'
 import { synthetic } from './synthetic'
@@ -285,7 +286,7 @@ async function main() {
     const W = cam.w, H = cam.h
     const box = (id: string) => { const e = document.getElementById(id); return e && !e.hidden && e.getClientRects().length ? e.getBoundingClientRect() : null }
     const top = box('top'), panel = box('details'), mini = box('minimap'), hello = box('welcome')
-    const t = (top?.bottom ?? 0) + 8
+    const t = Math.max(top?.bottom ?? 0, box('journey')?.bottom ?? 0) + 8
     // A panel over the map (narrow: the bottom sheet) takes its share; a column beside it is off the map already.
     // A folded sheet frames as the bar it is. So does an outline that is about to fold: a search
     // that puts the selection down frames its find before the outline replaces the open sheet
@@ -562,16 +563,38 @@ async function main() {
   // size, and everything outside it is culled as off-screen.
   app.renderer.on('resize', resize)
   // The bar wraps on a phone: what sits under it (the reader, the lens legend) follows its height.
+  // Investigations (investigate.ts): the journey bar under the top bar, and what they draw on the map.
+  const inv = new Investigations({
+    tree: () => tree, renderer: () => renderer, cam, now, view, modelName, reducedMotion: () => reduced.matches,
+    problems: () => problems, problemAt: () => problemAt, problemShown: () => problemShown(), openProblem: k => openProblem(k),
+    closeProblem: () => { if (problemShown()) pickEdge(null) },
+    remark: () => { marked = ''; markProblems() },
+    lens: () => renderer.lens?.name ?? null, setLens: n => setLens(n),
+    select: i => controls.goSelect(i), inspect: (a, b) => actions.inspect(a, b),
+    frame: nodes => { controls.leave(); const f = frameCards(nodes), vw = cam.w / f.z, vh = cam.h / f.z; cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1) },
+    requests: () => (view === 'requests' ? raw : other), cardOf: (p, near) => cardOf(p, near),
+    requestsHref: id => placeUrl(`?model=${encodeURIComponent(modelName)}&view=requests`, { at: id }),
+    toast: (s, hint) => controls.toast.show(s, hint), announce: s => { $('announce').textContent = s },
+  })
   new ResizeObserver(() => {
-    const h = $('top').getBoundingClientRect().height
+    const h = $('top').getBoundingClientRect().height, jh = inv.bar.height
     document.documentElement.style.setProperty('--bar', `${h}px`)
-    setSafeTop(h)
+    document.documentElement.style.setProperty('--journey', `${jh}px`)
+    // Sticky titles and chips keep below the journey bar too.
+    setSafeTop(jh ? h + jh + 8 : h)
     // A bar that wraps to another row, or unwraps once the views are listed, changes the stage:
     // what was framed (the whole map, or the card a link opened at) is framed again for it while you have not moved.
     if (morph) morph.gap = null
     reframe()
     reshape()
   }).observe($('top'))
+  // The journey bar appearing, wrapping or going changes the room under the bar the same way.
+  new ResizeObserver(() => {
+    const h = $('top').getBoundingClientRect().height, jh = inv.bar.height
+    document.documentElement.style.setProperty('--journey', `${jh}px`)
+    setSafeTop(jh ? h + jh + 8 : h)
+    reframe()
+  }).observe(inv.bar.el)
 
   // Whether the last input was a key (focus rings show) or a pointer (they need not).
   addEventListener('keydown', e => { if (e.key === 'Tab' || e.key.startsWith('Arrow') || e.key === 'Enter' || e.key === ' ') document.body.classList.add('kbd') }, true)
@@ -895,6 +918,7 @@ async function main() {
   let outlined = -1
   const showDetails = () => {
     rows = renderDetails(details, tree, j => renderer.relationsOf(j), renderer.selected, actions, rankText(renderer.selected), surface)
+    if (coupling && renderer.selected > 0) inv.rankBox(details, renderer.selected)
     outlined = -1
     if (renderer.selected <= 0) return showOutline()
     // An endpoint opened from the list leads back to it.
@@ -923,7 +947,7 @@ async function main() {
     outlinedBefore = here
     // Under the Changed lens the panel lists what changed since the upload before, wherever you are.
     let problemRow: HTMLElement | null | undefined = null
-    if (renderer.lens?.name === 'changed') { renderChanges(details, tree, { select: j => controls.goSelect(j), inspect: actions.inspect }); problemsPlace = -1 }
+    if (renderer.lens?.name === 'changed') { renderChanges(details, tree, { go: k => inv.goChange(k), compare: on => inv.compare(on) }); problemsPlace = -1 }
     else {
       renderOutline(details, tree, here, j => renderer.relationsOf(j), j => controls.goSelect(j), read, surfaceLead(tree, here, surface, actions))
       // The problems listed here; the row of the one just left takes focus back.
@@ -1154,7 +1178,7 @@ async function main() {
     pickEdge({ s: p.a, t: p.b }, { rels: relationsAcross(tree, p.a, p.b) })
     // Named by the cards themselves: the frame flown to shows them, whatever stood for them before.
     renderer.edge = { s: p.a, t: p.b }
-    details.querySelector('.d-head')?.after(problemNote(tree, p, k, problems!.list.length, { step: d => void stepProblem(d), list: backToProblems }))
+    details.querySelector('.d-head')?.after(problemNote(tree, p, k, problems!.list.length, { step: d => void stepProblem(d), list: backToProblems, whatIf: on => inv.whatIf(k, on) }, inv.previewing(k)))
     const flagged = new Set(p.kind === 'coupling' ? [] : p.rels)
     for (const li of [...details.querySelectorAll<HTMLElement>('.d-edge li[data-rel]')].reverse()) {
       if (!flagged.has(Number(li.dataset.rel))) continue
@@ -1200,6 +1224,7 @@ async function main() {
   const backToProblems = () => {
     // Going into the place puts the arrow down and shows its outline and list, its row expanded for focus.
     problemFocus = problemKey(tree, problems!.list[problemAt])
+    inv.ending('problems')
     const home = listHome, at = home ? tree.byId.get(home.id) ?? 0 : 0
     // The view it was opened from, when the map and the window are as they were then; else the whole
     // part in view, which keeps it the place (going into a crowded part frames a card inside it).
@@ -1289,8 +1314,9 @@ async function main() {
   controls = installControls({
     app, tree, world, cam, renderer, minimap, overview, lenses, coupling, setLens, select, fit, now, zoomLimit, zoomFloor, read, code, rows: () => rows, places, pickEdge: l => pickEdge(l, { follow: true }), edgeOpen, stepProblem, focusPanel: () => focusHeading(),
     // One layer at a time: the reader, then a followed wire a step at a time.
-    closeTop: () => { if (reader.isOpen) { reader.close(); return true } return wire.back() },
-    wireState: () => wire.state, restoreWire,
+    // then an investigation preview or journey.
+    closeTop: () => { if (reader.isOpen) { reader.close(); return true } return wire.back() || inv.escape() },
+    wireState: () => wire.state, restoreWire, leaveJourney: () => inv.leave(),
     api: () => surface.api, requests: view === 'requests', endpoint: id => openEndpoint(id), list: f => showApi(f), showFeature,
   })
   resize()
@@ -1335,6 +1361,8 @@ async function main() {
     if (!other) return
     refreshSurface()
     intro(true)
+    // Back from Requests with its card (`req`): that request's route stays on the journey bar.
+    if (view !== 'requests') inv.follow(new URLSearchParams(location.search).get('req'))
   })()
   // The heading and the browser tab both name the map and how it is shown.
   $('title').textContent = document.title = `${mapTitle()}: ${shownAs}`
@@ -1655,7 +1683,9 @@ async function main() {
     controls.tick(dt, t)
     cam.step(t, dt)
     stepMorph(t)
+    inv.beforeFrame(t)
     last = renderer.frame(t)
+    inv.afterFrame()
     code.update(renderer.codeSlots, cam.w, cam.h, renderer.pointer)
     overview.tick()
     const path = renderer.breadcrumb()
@@ -1739,7 +1769,7 @@ async function main() {
       get tree() { return tree }, get world() { return world }, get renderer() { return renderer },
       get liveVersion() { return liveVersion }, get morphing() { return morph != null }, swapModel,
       gpu: dbg && gl ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'unknown',
-      get problems() { return problems }, get problemAt() { return problemAt }, openProblem,
+      get problems() { return problems }, get problemAt() { return problemAt }, openProblem, inv,
       /** Which pages call which endpoints: an open feature's panel is drawn for the last time once this settles. */
       pageCalls,
       code, fit, safeTop, fly: (i: number) => controls.go(i), select, setLens, unhover: () => { renderer.pointer = null }, last: () => last, id: (s: string) => tree.byId.get(s) ?? -1,
