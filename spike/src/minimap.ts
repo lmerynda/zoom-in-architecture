@@ -9,9 +9,9 @@ interface Pane { x: number; y: number; w: number; h: number; frame: number; s: n
  * A press on the minimap: on a part (or the empty space of a frame), and whether it became a drag.
  * `frame` is the local map's frame when pressed and `at` the pane pressed, as drawn then: a drag moves
  * the camera, and with it the place the minimap would frame, so the whole gesture is read and drawn
- * in the frame the press was made in.
+ * in the frame the press was made in. `inPart`: the press was made while in one of that frame's parts.
  */
-interface Press { pane: 'global' | 'local'; target: number; x0: number; y0: number; drag: boolean; frame: number; at: Pane }
+interface Press { pane: 'global' | 'local'; target: number; x0: number; y0: number; drag: boolean; frame: number; at: Pane; inPart: boolean }
 
 const FONT = '11px system-ui, -apple-system, "Segoe UI", sans-serif'
 const BOLD = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif'
@@ -41,6 +41,24 @@ export function localFrame(tree: Tree, here: number): number {
   const g = globalLevel(tree)
   if (here <= 0 || here === g || tree.isAncestor(here, g)) return g
   return tree.parent[here]
+}
+
+/**
+ * Where a drag on the local map, pressed while in one of the frame's parts, settles: -1 when one
+ * part fills at least half the view [x0, y0, x1, y1] (the reader dragged onto it), else the part
+ * nearest the view's centre, which the drag was released toward. A view left between parts, on
+ * the gap or on slices of two of them, lands on a destination instead.
+ */
+export function landing(tree: Tree, rect: Float64Array, frame: number, view: [number, number, number, number]): number {
+  const [x0, y0, x1, y1] = view, area = Math.max(1e-12, (x1 - x0) * (y1 - y0)), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
+  let most = 0, best = -1, bestD = Infinity
+  for (const c of tree.children[frame]) {
+    const l = rect[c * 4], t = rect[c * 4 + 1], r = l + rect[c * 4 + 2], b = t + rect[c * 4 + 3]
+    most = Math.max(most, Math.max(0, Math.min(x1, r) - Math.max(x0, l)) * Math.max(0, Math.min(y1, b) - Math.max(y0, t)))
+    const d = Math.hypot(Math.max(l - cx, 0, cx - r), Math.max(t - cy, 0, cy - b))
+    if (d < bestD) { bestD = d; best = c }
+  }
+  return most / area >= 0.5 ? -1 : best
 }
 
 /** `s` cut with an ellipsis to fit `w` pixels in the context's font; '' when not even a letter fits. */
@@ -146,7 +164,8 @@ function context(c: HTMLCanvasElement) {
  * of the place's parent with its parts named and the view on it, so deep in a map it says where you
  * are among your siblings. Pressing previews: the part under the pointer is named (on the global
  * locator, the local map shows its inside) and the jump is made on release, cancelled by releasing
- * off the minimap. Dragging on the local map steers the view.
+ * off the minimap. Dragging on the local map steers the view; released over a gap (landing), it
+ * settles on the part nearest.
  */
 export class Minimap {
   /** Go to part i, framed (release on a part). */
@@ -193,7 +212,7 @@ export class Minimap {
       const [x, y] = at(e), name = paneAt(x)
       if (!name) return
       canvas.setPointerCapture(e.pointerId)
-      this.press = { pane: name, target: pick(name, x, y), x0: x, y0: y, drag: false, frame: this.shown, at: name === 'global' ? this.global! : this.local! }
+      this.press = { pane: name, target: pick(name, x, y), x0: x, y0: y, drag: false, frame: this.shown, at: name === 'global' ? this.global! : this.local!, inPart: partOf(this.tree, this.shown, this.here) > 0 }
       this.point(name, this.press.target)
     })
     canvas.addEventListener('pointerup', e => {
@@ -203,6 +222,11 @@ export class Minimap {
       const [x, y] = at(e)
       const off = x < 0 || y < 0 || x > canvas.clientWidth || y > canvas.clientHeight
       this.point(null, -1)
+      if (pr.drag && pr.inPart && this.cam) {
+        const [wx0, wy0] = this.cam.toWorld(0, 0), [wx1, wy1] = this.cam.toWorld(this.cam.w, this.cam.h)
+        const to = landing(this.tree, this.world.rect, pr.frame, [wx0, wy0, wx1, wy1])
+        if (to > 0) this.onGo(to)
+      }
       if (pr.drag || off) return
       if (pr.target > 0) return this.onGo(pr.target)
       if (pr.pane === 'local') { const p = pr.at; this.onPick((x - p.ox) / p.s, (y - p.oy) / p.s) }

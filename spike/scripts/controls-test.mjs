@@ -203,6 +203,34 @@ try {
   const tabs = await page.evaluate(() => window.__spike.renderer.badges.filter(b => b[3] >= 15 && b[1] < 220).map(b => b.map(Math.round)))
   const stacked = tabs.flatMap((a, k) => tabs.slice(k + 1).filter(b => a[0] < b[0] + b[2] - 1 && b[0] < a[0] + a[2] - 1 && a[1] < b[1] + b[3] - 1 && b[1] < a[1] + a[3] - 1).map(b => [a, b]))
   check('name tabs at the top of the map never sit on one another', tabs.length >= 3 && stacked.length === 0, JSON.stringify({ tabs, stacked }))
+
+  // In Search API, a drag on the local map released in the gap before Catalog Service settles on a
+  // part, not on the empty space between them.
+  await open('model=synthetic&n=10000')
+  const searchApi = await page.evaluate(() => { const t = window.__spike.tree, at = (i, n) => t.els[i].title === n; for (let i = 1; i < t.size; i++) if (at(i, 'Search API') && at(t.parent[i], 'Pricing Hub') && at(t.parent[t.parent[i]], 'Orders Area')) return i; return -1 })
+  await page.evaluate(i => window.__spike.fly(i), searchApi)
+  await landed()
+  const gapDrag = await page.evaluate(i => {
+    const s = window.__spike, t = s.tree, wr = s.world.rect, r = document.getElementById('minimap').getBoundingClientRect(), p = s.minimap.local
+    const cat = t.children[t.parent[i]].find(c => t.els[c].title === 'Catalog Service')
+    const sx = r.left + p.ox, sy = r.top + p.oy, cy = wr[i * 4 + 1] + wr[i * 4 + 3] / 2
+    return { x: sx + (wr[i * 4] + wr[i * 4 + 2] / 2) * p.s, y: sy + cy * p.s, tx: sx + ((wr[i * 4] + wr[i * 4 + 2] + wr[cat * 4]) / 2) * p.s, ty: sy + cy * p.s }
+  }, searchApi)
+  await page.mouse.move(gapDrag.x, gapDrag.y)
+  await page.mouse.down()
+  for (let k = 1; k <= 10; k++) { await page.mouse.move(gapDrag.x + (gapDrag.tx - gapDrag.x) * k / 10, gapDrag.y + (gapDrag.ty - gapDrag.y) * k / 10); await sleep(60) }
+  await page.mouse.up()
+  await sleep(300)
+  await landed()
+  const settled = await page.evaluate(i => {
+    const s = window.__spike, t = s.tree, wr = s.world.rect, cam = s.cam, [x0, y0] = cam.toWorld(0, 0), [x1, y1] = cam.toWorld(cam.w, cam.h)
+    const share = c => Math.max(0, Math.min(x1, wr[c * 4] + wr[c * 4 + 2]) - Math.max(x0, wr[c * 4])) * Math.max(0, Math.min(y1, wr[c * 4 + 1] + wr[c * 4 + 3]) - Math.max(y0, wr[c * 4 + 1])) / ((x1 - x0) * (y1 - y0))
+    const cover = Math.max(...t.children[t.parent[i]].map(share))
+    return { cover: +cover.toFixed(2), crumbs: s.renderer.breadcrumb().map(k => t.els[k].title) }
+  }, searchApi)
+  await shot('06b-minimap-gap-drop')
+  check('a drag on the local map released in a gap settles on the part nearest, not the space between', settled.cover >= 0.4 && ['Search API', 'Catalog Service'].includes(settled.crumbs.at(-1)), JSON.stringify(settled))
+
   await page.setViewport({ width: 1600, height: 1000 })
   await open('model=knights-of-darkness')
   await page.evaluate(() => window.__spike.fit(window.__spike.id('backend')))
