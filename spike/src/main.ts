@@ -9,7 +9,8 @@ import { LensBar, ago } from './hud'
 import { CARD_W, importance, layoutJobs, openScale, placeWorld, rankKey, ranks, siblingPartners, type LocalLayout, type World } from './layout'
 import { runLayout } from './layoutPool'
 import { buildLenses, type LensName } from './lens'
-import { Minimap } from './minimap'
+import { Minimap, Neighbourhood } from './minimap'
+import { Overview } from './overview'
 import { renderModelTabs } from './models'
 import { describeDiff, diffModels, reuseLayouts, stableOrder, startRects } from './live'
 import { Tree, type ModelJson } from './model'
@@ -212,7 +213,7 @@ async function main() {
   renderer.ranking = rankFor(tree)
   app.stage.addChild(renderer.stage)
   const minimapEl = $<HTMLCanvasElement>('minimap'), emptyHint = $('empty')
-  const minimap = new Minimap(minimapEl, tree, world)
+  const minimap = new Minimap(minimapEl, tree, world), neighbourhood = new Neighbourhood(tree, world)
   $('fitall').onclick = () => controls.go(0)
   const code = new CodeView($('code'), modelName, tree)
   // Reduced motion: no flights, the view cuts to where it goes.
@@ -1113,8 +1114,9 @@ async function main() {
     // The request carried from the Requests view stays in the other views' address; Requests names its own.
     return { at: v.selected, in: v.here, file: path, line: r?.line, lens: renderer.lens?.name ?? null, req: view === 'requests' ? null : undefined }
   }, () => cam.w)
+  const overview = new Overview(cam, { tree: () => tree, here: () => renderer.breadcrumb().at(-1) ?? 0, frame: i => frameNow(i), now, blocked: () => reader.isOpen })
   controls = installControls({
-    app, tree, world, cam, renderer, minimap, lenses, coupling, setLens, select, fit, now, zoomLimit, zoomFloor, read: i => void openCode(i, startOf(i)), rows: () => rows, places, pickEdge, edgeOpen, stepProblem, focusPanel: () => focusHeading(), closeTop: () => { if (!reader.isOpen) return false; reader.close(); return true },
+    app, tree, world, cam, renderer, minimap, overview, lenses, coupling, setLens, select, fit, now, zoomLimit, zoomFloor, read: i => void openCode(i, startOf(i)), rows: () => rows, places, pickEdge, edgeOpen, stepProblem, focusPanel: () => focusHeading(), closeTop: () => { if (!reader.isOpen) return false; reader.close(); return true },
     api: () => surface.api, requests: view === 'requests', endpoint: id => openEndpoint(id), list: f => showApi(f), showFeature,
   })
   resize()
@@ -1347,7 +1349,7 @@ async function main() {
     outlined = -1
     // The count of changes is the new model's.
     changesChip()
-    minimap.tree = next; minimap.world = live
+    minimap.tree = next; minimap.world = live; lastMini = ''; neighbourhood.tree = next; neighbourhood.world = live; neighbourhood.hide()
     code.reset(next)
     controls.swap({ tree: next, world: live, renderer })
     showDetails()
@@ -1439,7 +1441,7 @@ async function main() {
   const cpu = ring(240), delta = ring(240)
   let last = renderer.frame(now())
   const crumbs = $('crumbs'), stats = $('stats')
-  let lastCrumb: string | null = null
+  let lastCrumb: string | null = null, lastMini = ''
   // The age in the breadcrumb is read again each minute.
   setInterval(() => { lastCrumb = null }, 60_000)
   const tick = (dt: number) => {
@@ -1450,23 +1452,34 @@ async function main() {
     stepMorph(t)
     last = renderer.frame(t)
     code.update(renderer.codeSlots, cam.w, cam.h)
+    overview.tick()
     const path = renderer.breadcrumb()
     // Reading a file on the map, the minimap steps back: still there to click, no longer over the code.
     const here = path[path.length - 1] ?? 0
     const readingCode = here > 0 && !tree.children[here].length && !!tree.els[here].metadata?.path
     minimapEl.classList.toggle('faint', readingCode)
+    // Looking up with Space, the minimap keeps marking the place you will return to.
+    if (!overview.active) minimap.here = here
+    const miniKey = `${cam.x},${cam.y},${cam.z},${minimap.here},${minimapEl.clientWidth}`
+    if (miniKey !== lastMini && !minimapEl.classList.contains('whole') && minimapEl.getClientRects().length) { lastMini = miniKey; minimap.draw(cam) }
     // Nothing but a card's empty inside on screen (a drag went past its children): say how back.
     emptyHint.hidden = last.inView > 0 || readingCode || cam.flying
     const key = path.join('/')
     if (key !== lastCrumb || crumbsStale) {
       crumbsStale = false
       lastCrumb = key
+      neighbourhood.hide()
       crumbs.replaceChildren(...[0, ...path].map((i, k) => {
         const b = document.createElement('button')
         // Every view names the map as the map's own title (Requests' model adds " · requests").
         b.textContent = i === 0 ? mapTitle() : tree.els[i].title
         b.title = b.textContent
         b.onclick = () => controls.go(i)
+        // Resting on a crumb, or reaching it by keyboard, shows where that place sits among its siblings.
+        b.onpointerenter = e => { if (e.pointerType === 'mouse') neighbourhood.show(i, path, b) }
+        b.onpointerleave = () => neighbourhood.hide()
+        b.onfocus = () => { if (b.matches(':focus-visible')) neighbourhood.show(i, path, b) }
+        b.onblur = () => neighbourhood.hide()
         if (k === path.length) { b.className = 'here'; b.setAttribute('aria-current', 'location') }
         return b
       }), ...provenance(published, uploaded))
@@ -1506,8 +1519,7 @@ async function main() {
     // The minimap is for finding your way once the whole map is no longer in view.
     const whole = renderer.breadcrumb().length === 0 && cam.z <= (frameFor(0).z * 1.15)
     minimapEl.classList.toggle('whole', whole)
-    if (!whole) minimap.draw(cam)
-    if (!cam.flying) { places.update(controls.view()); viewLinks() }
+    if (!cam.flying && !overview.active) { places.update(controls.view()); viewLinks() }
     measureHud()
   }, 250)
 
@@ -1517,7 +1529,7 @@ async function main() {
   const dbg = gl?.getExtension('WEBGL_debug_renderer_info')
   Object.assign(window, {
     __spike: {
-      ready: true, cam, controls, layoutMs, loadMs: performance.now() - t0,
+      ready: true, cam, controls, minimap, layoutMs, loadMs: performance.now() - t0,
       get tree() { return tree }, get world() { return world }, get renderer() { return renderer },
       get liveVersion() { return liveVersion }, get morphing() { return morph != null }, swapModel,
       gpu: dbg && gl ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'unknown',

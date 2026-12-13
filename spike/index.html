@@ -111,8 +111,17 @@
     .d-calltree .d-fold-gap { flex: none; width: 24px; }
     .d-calltree ul ul { margin-left: 6px; padding-left: 8px; border-left: 1px solid var(--line); }
     #stats { left: 12px; bottom: 12px; padding: 10px 12px; white-space: pre; font: 11px/1.6 ui-monospace, 'Cascadia Mono', Consolas, monospace; color: #94a3b8; }
-    #minimap { right: 12px; bottom: 12px; width: 240px; height: 150px; cursor: crosshair; }
+    #minimap { right: 12px; bottom: 12px; width: 300px; height: 150px; cursor: crosshair; touch-action: none; }
     #minimap { transition: opacity 0.3s; }
+    /* A phone has the breadcrumb and Back: a minimap there would cover a fifth of the map to say less. */
+    @media (max-width: 599px) { #minimap { display: none !important; } }
+    /* Resting on a crumb: that place among its siblings. */
+    .neighbourhood { z-index: 30; width: 280px; height: 150px; pointer-events: none; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+    .neighbourhood[hidden] { display: none; }
+    /* Holding Space: the view you will come back to. */
+    .overview-mark { position: fixed; z-index: 5; pointer-events: none; box-sizing: border-box; border: 2px solid #f8fafc; border-radius: 3px; box-shadow: 0 0 0 1px rgba(4, 6, 12, 0.8), 0 0 18px rgba(248, 250, 252, 0.35); }
+    .overview-mark[hidden] { display: none; }
+    .overview-mark span { position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -6px); white-space: nowrap; font-size: 11px; color: #f8fafc; background: rgba(4, 6, 12, 0.85); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
     /* Faded, its viewport still reads at 3:1. */
     #minimap.faint { opacity: 0.6; }
     #minimap.whole { visibility: hidden; }
@@ -148,11 +157,11 @@
     @media (min-width: 1100px) {
       :root { --pw: clamp(360px, 25vw, 420px); }
       #stage, #code { right: calc(var(--pw) + 24px) !important; }
-      #details { left: auto; top: 64px; right: 12px; bottom: 174px; width: var(--pw); box-sizing: border-box; max-height: none; border-radius: 10px; }
+      #details { left: auto; top: 64px; right: 12px; bottom: 196px; width: var(--pw); box-sizing: border-box; max-height: none; border-radius: 10px; }
       /* With the minimap away (the whole map in view, or reading), the column runs to the foot. */
       body:has(#minimap.whole) #details, body.reading #details { bottom: 12px; }
       #details[hidden] { display: block; }
-      #minimap { width: var(--pw); height: 150px; }
+      #minimap { width: var(--pw); height: 172px; }
       body:has(#details:not([hidden])) #minimap { display: block; }
       .reader { right: calc(var(--pw) + 24px) !important; }
       #details.collapsed { max-height: none; overflow: auto; }
@@ -555,7 +564,7 @@
   <aside id="details" class="panel" aria-label="Details" hidden></aside>
   <h1 id="title" class="sr-only"></h1>
   <div id="announce" class="sr-only" role="status" aria-live="polite"></div>
-  <canvas id="minimap" class="panel"></canvas>
+  <canvas id="minimap" class="panel" role="img"></canvas>
   <div id="empty" hidden>Nothing here · Backspace goes back · Alt+↑ goes up a level <button type="button" id="fitall">Fit whole map</button></div>
   <script type="module" src="/src/main.ts"></script>
 </body>
