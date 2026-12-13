@@ -9,7 +9,7 @@ export interface ProblemPlace { key: string; whatIf: boolean }
  */
 export interface View { x: number; y: number; z: number; selected: string | null; here?: string | null; wire?: WireState | null; problem?: ProblemPlace | null }
 
-const wireKey = (w?: WireState | null) => (w ? `${w.s}|${w.t}|${w.call ?? ''}` : '')
+const wireKey = (w?: WireState | null) => (w ? `${w.s}|${w.t}|${w.call ?? ''}|${w.pick.near}|${w.pick.far}` : '')
 
 /** Whether two views are the same place: one selection, about the same zoom and spot. */
 export function same(a: View, b: View, viewportW: number) {

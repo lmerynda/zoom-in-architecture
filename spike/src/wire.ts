@@ -179,8 +179,21 @@ export function declLine(source: string, name: string): number {
   return 0
 }
 
-/** The wire view's state, by ids (stable across a live update), for the browser's history. */
-export interface WireState { s: string; t: string; call: number | null }
+/** Which cited line each side of an open call shows, counted from 0, where a side cites several. */
+export interface Pick { near: number; far: number }
+
+/** The wire view's state, by ids (stable across a live update), for the browser's history: the open call and the citation it shows. */
+export interface WireState { s: string; t: string; call: number | null; pick: Pick }
+
+/** A pick in the address: `near~far`, counted from 1 as the panes count them; null for the first of each. */
+export function citeWords(p: Pick): string | null {
+  return p.near || p.far ? `${p.near + 1}~${p.far + 1}` : null
+}
+/** The pick an address's `cite` names; the first of each for anything it cannot read. */
+export function citeFromWords(w: string | null): Pick {
+  const [a, b] = (w ?? '').split('~').map(x => (/^\d{1,6}$/.test(x) ? Number(x) - 1 : 0))
+  return { near: Math.max(0, a ?? 0), far: Math.max(0, b ?? 0) }
+}
 
 export interface WireHost {
   tree: () => Tree
@@ -194,6 +207,8 @@ export interface WireHost {
   go: (card: number) => void
   /** The state changed by the reader's own pick: the page records it as a place. */
   onChange: (from: WireState | null, to: WireState | null) => void
+  /** Another citation of the open call shown: the page's current place says so, without adding one. */
+  onCite: () => void
   /** Folded all the way back: the arrow on the map is the selection again. */
   onClose: () => void
 }
@@ -224,7 +239,7 @@ export class WireView {
   private list: Strand[] = []
   private call: number | null = null
   /** The citation shown on each side of the open call, when a side cites several lines. */
-  private pick = { near: 0, far: 0 }
+  private pick: Pick = { near: 0, far: 0 }
   /** The name the reader picked to look up where the cited caller line does not establish one. */
   private chosen: string | null = null
   private drawn = 0
@@ -273,13 +288,13 @@ export class WireView {
   get state(): WireState | null {
     if (!this.isOpen) return null
     const tree = this.host.tree()
-    return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: this.call == null ? null : this.list[this.call]?.k ?? null }
+    return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: this.call == null ? null : this.list[this.call]?.k ?? null, pick: this.call == null ? { near: 0, far: 0 } : { ...this.pick } }
   }
   /** The two cards of the open wire. */
   get ends(): [number, number] | null { return this.isOpen ? [this.s, this.t] : null }
 
-  /** Opens the wire between cards s and t, carrying `rels`, split into its calls; `call` opens one at once (a relation index). */
-  open(s: number, t: number, rels: number[], call: number | null = null, record = true) {
+  /** Opens the wire between cards s and t, carrying `rels`, split into its calls; `call` opens one at once (a relation index), on citations `pick`. */
+  open(s: number, t: number, rels: number[], call: number | null = null, record = true, pick: Pick = { near: 0, far: 0 }) {
     const before = this.state
     const tree = this.host.tree()
     const grow = !this.isOpen
@@ -287,10 +302,13 @@ export class WireView {
     this.list = strands(tree, s, t, rels)
     this.call = call == null ? null : Math.max(0, this.list.findIndex(x => x.k === call))
     if (this.call != null && this.call < 0) this.call = null
-    this.pick = { near: 0, far: 0 }
     this.chosen = null
     // A wire of one call has nothing to choose between: it opens on its code.
     if (this.call == null && this.list.length === 1) this.call = 0
+    // A citation the call does not have (the map changed since the link was made) shows its first.
+    const x = this.call == null ? null : this.list[this.call]
+    const within = (n: number, side: 'near' | 'far') => (x && n < x[side].length ? n : 0)
+    this.pick = { near: within(pick.near, 'near'), far: within(pick.far, 'far') }
     this.folds++
     this.root.classList.remove('closing')
     this.root.hidden = false
@@ -333,7 +351,7 @@ export class WireView {
     const s = tree.byId.get(st.s) ?? -1, t = tree.byId.get(st.t) ?? -1
     if (s < 0 || t < 0) return
     const rels = relationsAcross(tree, s, t)
-    this.open(s, t, rels, st.call, false)
+    this.open(s, t, rels, st.call, false, st.pick)
   }
 
   /** Ends every transition under way, landing on its end state. */
@@ -458,8 +476,9 @@ export class WireView {
       const at = this.pick[side]
       const prev = el('button', '', '‹'), next = el('button', '', '›')
       prev.setAttribute('aria-label', 'Previous cited line'); next.setAttribute('aria-label', 'Next cited line')
-      prev.onclick = () => { this.pick[side] = (at - 1 + cites.length) % cites.length; this.chosen = null; this.render(false) }
-      next.onclick = () => { this.pick[side] = (at + 1) % cites.length; this.chosen = null; this.render(false) }
+      const step = (by: number) => { this.pick[side] = (at + by + cites.length) % cites.length; this.chosen = null; this.render(false); this.host.onCite() }
+      prev.onclick = () => step(-1)
+      next.onclick = () => step(1)
       nav.append(prev, el('span', '', `${at + 1} of ${cites.length}`), next)
       head.append(nav)
     }
@@ -573,14 +592,27 @@ export class WireView {
     this.redraw(gen)
   }
 
-  /** Scrolls each pane's code so its cited line stands in the middle of what shows, however short the pane is. */
+  /**
+   * Makes each pane's cited line read whole, then scrolls its code so the line stands in the middle
+   * of what shows. The line wraps past its number (the number's width measured as the font draws
+   * it); stacked, each pane's row is at least as tall as its head, actions and whole cited line
+   * (--need-near, --need-far); a line wrapped taller than its code starts at the code's top.
+   */
   private centre() {
-    for (const pre of this.root.querySelectorAll<HTMLElement>('.w-pane .w-code')) {
-      const at = pre.querySelector<HTMLElement>('.w-at')
-      if (!at) continue
-      const a = at.getBoundingClientRect(), p = pre.getBoundingClientRect()
-      pre.scrollTop += a.top - p.top - (pre.clientHeight - a.height) / 2
+    const body = this.root.querySelector<HTMLElement>('.w-body')
+    const panes = [...this.root.querySelectorAll<HTMLElement>('.w-pane')].flatMap(pane => {
+      const pre = pane.querySelector<HTMLElement>('.w-code'), at = pre?.querySelector<HTMLElement>('.w-at')
+      return pre && at ? [{ pane, pre, at }] : []
+    })
+    for (const { pane, pre, at } of panes) {
+      const num = at.querySelector('i')
+      if (num) at.style.setProperty('--gut', `${num.getBoundingClientRect().width + parseFloat(getComputedStyle(num).marginRight)}px`)
+      // Layout sizes, not drawn ones: a pane may be mid-way through unfolding (a transform).
+      const cs = getComputedStyle(pre), need = pane.offsetHeight - pre.clientHeight + at.offsetHeight + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
+      body?.style.setProperty(pane.classList.contains('w-near') ? '--need-near' : '--need-far', `${Math.ceil(need)}px`)
     }
+    // The code box is the line's offset parent (wire.css): its place in the code, whatever transform the pane is in.
+    for (const { pre, at } of panes) pre.scrollTop = at.offsetTop - Math.max(0, (pre.clientHeight - at.offsetHeight) / 2)
   }
 
   /** Draws the wires again on the settled layout: once the boxes and panes have finished moving, as their rects are measured. */

@@ -2,7 +2,9 @@
 // its service splits it into its calls, a call opens on its two cited lines side by side, Esc and
 // Back fold it up a step at a time to the same camera, a link reopens it, and a phone stacks it.
 // Also: after a search, ] and Enter step from the selection's heading to what it uses; and a first
-// visit's one question, followed on a desktop, a phone and at 200%.
+// visit's one question, followed on a desktop, a phone and at 200%. On those three sizes a cited
+// line reads whole, and with the Changed lens and an investigation up the open wire keeps its
+// rectangle; the citation shown survives a reload and Back.
 // usage: node scripts/wire-test.mjs [outDir]   (dev server running)
 import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
@@ -327,6 +329,88 @@ try {
   await sleep(500)
   await shot('12-hand-written')
 
+  // Each cited line reads whole where it is shown, on every size: every piece of its text inside its pane and the screen, nothing to scroll to.
+  const citedWhole = () => page.evaluate(() => [...document.querySelectorAll('.wire .w-pane')].flatMap(p => {
+    const at = p.querySelector('.w-at'), code = p.querySelector('.w-code')
+    if (!at) return []
+    const c = code.getBoundingClientRect(), range = document.createRange()
+    range.selectNodeContents(at)
+    const rects = [...range.getClientRects()].filter(r => r.width > 0)
+    const cut = rects.filter(r => r.left < c.left - 1 || r.right > c.right + 1 || r.top < c.top - 1 || r.bottom > c.bottom + 1 || r.left < 0 || r.top < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1).length
+    const last = rects.at(-1), hit = last && document.elementFromPoint(last.right - 2, (last.top + last.bottom) / 2)
+    // What shows is the line as written: no reader tag ("call") glued to its end.
+    const tags = [...at.querySelectorAll('b')].filter(b => b.getClientRects().length).map(b => b.textContent)
+    return [{ where: p.querySelector('.w-where')?.textContent, cut, end: !!hit && at.contains(hit), scrolledAside: code.scrollLeft, tags }]
+  }))
+  const sizes = [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]
+  for (const [label, vp] of sizes) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&wire=service~viewer&call=viewer.code.code~service.store~runtime')
+    for (const step of ['first', 'next']) {
+      if (step === 'next') await page.evaluate(() => [...document.querySelectorAll('.wire .w-step')].find(b => /Next/.test(b.textContent)).click())
+      await page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length >= 1, { timeout: 15000 }).catch(() => {})
+      // The coach's toast has gone and the panes have settled.
+      await sleep(3200)
+      const whole = await citedWhole()
+      check(`on ${label}, the ${step} call's cited lines read whole, nothing past the pane's edge`, whole.length >= 1 && whole.every(x => x.cut === 0 && x.end && x.scrolledAside === 0 && x.tags.length === 0), JSON.stringify(whole))
+      await shot(`13-whole-${step}-${label.replace('%', 'pct')}`)
+    }
+  }
+
+  // With the Changed lens and an investigation's path up, the open wire owns its rectangle: no legend or bar over it, its cited rows in view.
+  const owned = () => page.evaluate(() => {
+    const w = document.querySelector('.wire').getBoundingClientRect()
+    const over = [...document.querySelectorAll('.lens-legend, #journey, #arrows')].filter(e => {
+      if (!e.getClientRects().length) return false
+      const r = e.getBoundingClientRect()
+      return r.left < w.right && r.right > w.left && r.top < w.bottom && r.bottom > w.top
+    }).map(e => e.id || e.className)
+    const rows = [...document.querySelectorAll('.wire .w-pane')].map(p => {
+      const at = p.querySelector('.w-at'), code = p.querySelector('.w-code')
+      if (!at) return { at: false }
+      const r = at.getBoundingClientRect(), c = code.getBoundingClientRect()
+      const hit = document.elementFromPoint(Math.min(r.left + 40, r.right - 2), (r.top + Math.min(r.bottom, r.top + 20)) / 2)
+      return { at: true, inCode: r.top >= c.top - 1 && r.bottom <= c.bottom + 1, hit: !!hit && at.contains(hit) }
+    })
+    return { over, rows }
+  })
+  for (const [label, vp] of sizes) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.investigations~viewer.model&call=viewer.investigations.investigate~viewer.model.changes~code')
+    await page.waitForFunction(() => document.querySelector('.wire .w-near .w-at') && !document.querySelector('.wire .w-far .w-code')?.textContent.endsWith('…'), { timeout: 15000 }).catch(() => {})
+    await sleep(3200)
+    const o = await owned()
+    // The far end of this import line is a related file, with no row of its own: every cited row there is, the caller's first.
+    check(`on ${label}, with Changed on, no legend or bar stands over the open wire and its cited rows are in view`, o.over.length === 0 && o.rows.length === 2 && o.rows[0].at && o.rows.every(x => !x.at || (x.inCode && x.hit)), JSON.stringify(o))
+    await shot(`14-changed-${label.replace('%', 'pct')}`)
+  }
+  await page.setViewport({ width: 1440, height: 900 })
+
+  // The citation shown is part of the place: a reload and Back return to it.
+  const cite = () => page.evaluate(() => ({ at: document.querySelector('.wire .w-near .w-cites span')?.textContent ?? null, where: document.querySelector('.wire .w-near .w-where')?.textContent ?? null, url: location.search }))
+  await open('model=zoom-in-architecture&wire=viewer.investigations~viewer.model&call=viewer.investigations.investigate~viewer.model.changes~code')
+  const total = Number((await cite()).at?.split(' of ')[1] ?? 0)
+  check('the caller cites several lines', total >= 2, String(total))
+  const fifth = Math.min(5, total)
+  for (let n = 1; n < fifth; n++) { await page.click('.wire .w-near .w-cites button[aria-label="Next cited line"]'); await sleep(200) }
+  await sleep(1000)
+  const citedAt = await cite()
+  check(`stepping to citation ${fifth} names it in the address`, citedAt.at === `${fifth} of ${total}` && new URLSearchParams(citedAt.url).get('cite') === `${fifth}~1`, JSON.stringify(citedAt))
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+  await page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length >= 1, { timeout: 15000 }).catch(() => {})
+  await sleep(1500)
+  const reloaded = await cite()
+  check(`a reload returns to citation ${fifth}`, reloaded.at === citedAt.at && reloaded.where === citedAt.where, JSON.stringify({ citedAt, reloaded }))
+  await page.keyboard.press('Escape')
+  await sleep(1200)
+  const left = await page.evaluate(() => document.querySelector('.wire')?.hidden !== false || !document.querySelector('.wire .w-pane'))
+  await page.goBack()
+  await page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length >= 1, { timeout: 15000 }).catch(() => {})
+  await sleep(1500)
+  const back = await cite()
+  check(`the browser's Back from the folded wire returns to citation ${fifth}`, left && back.at === citedAt.at && back.where === citedAt.where, JSON.stringify({ left, citedAt, back }))
+
   // A trace-only store call says what the tests saw and that no source line makes it; no line-to-line wire.
   await open('model=knights-of-darkness&view=requests&wire=backend.kingdom.notifications.e1.s1~db&call=backend.kingdom.notifications.e1.s1~db~runtime')
   await sleep(1500)
@@ -348,7 +432,10 @@ try {
     seenUses.push(await reach())
   }
   await shot('14-use-per-line')
-  const want = { 66: 'ChangeItem', 205: 'changeItems', 207: 'sinceText', 336: 'ghostPairs' }
+  // The caller lines, found in the served source as they read, not by numbers that move with the code.
+  const lineOf = async (path, re) => (await (await fetch(new URL(`source/zoom-in-architecture?path=${encodeURIComponent(path)}`, base))).text()).replace(/\r/g, '').split('\n').findIndex(l => re.test(l)) + 1
+  const inv = 'spike/src/investigate.ts'
+  const want = Object.fromEntries([[await lineOf(inv, /\bChangeItem\[/), 'ChangeItem'], [await lineOf(inv, /= changeItems\(/), 'changeItems'], [await lineOf(inv, /\bsinceText\(/), 'sinceText'], [await lineOf(inv, /\bghostPairs\(items\)/), 'ghostPairs']])
   for (const [line, name] of Object.entries(want)) {
     const r = seenUses.find(u => u.caller === `spike/src/investigate.ts:${line}`), at = await declared('spike/src/changes.ts', name)
     check(`investigate.ts:${line} uses ${name}: its far end is changes.ts:${at}, wired line to line`, !!r && at > 0 && r.far === `spike/src/changes.ts:${at} · declares ${name}` && r.firm && !r.related, JSON.stringify(r))
@@ -370,8 +457,9 @@ try {
     if (j) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
     viewUse.push(await reach())
   }
-  const at31 = viewUse.find(u => u.caller === 'spike/src/places.ts:31'), viewAt = await declared('spike/src/controls/logic.ts', 'View')
-  check(`places.ts:31 uses View: its far end is controls/logic.ts:${viewAt}, not same`, !!at31 && viewAt > 0 && at31.far === `spike/src/controls/logic.ts:${viewAt} · declares View` && at31.firm, JSON.stringify(viewUse))
+  const entryLine = await lineOf('spike/src/places.ts', /extends View\b/)
+  const at31 = viewUse.find(u => u.caller === `spike/src/places.ts:${entryLine}`), viewAt = await declared('spike/src/controls/logic.ts', 'View')
+  check(`places.ts:${entryLine} uses View: its far end is controls/logic.ts:${viewAt}, not same`, !!at31 && viewAt > 0 && at31.far === `spike/src/controls/logic.ts:${viewAt} · declares View` && at31.firm, JSON.stringify(viewUse))
 
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {
