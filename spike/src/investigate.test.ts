@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { requestRoute } from './endpoints'
+import { requestRoute, UNMARKED_ROUTE } from './endpoints'
 import { importance, rankKey, rankParts, ranks, siblingPartners } from './layout'
 import { Tree, type ModelJson } from './model'
 import { offsetPath, revealed } from './overlay'
@@ -69,6 +69,25 @@ describe("a request's route", () => {
       ['step', 'OrderRepository', 5, 'PostgreSQL · orders', false],
       ['response', 'Response · List<Order>', 0, '', null],
     ])
+  })
+
+  it('has no gap when its steps are marked', () => {
+    expect(requestRoute(model(true), 'api.e1')!.gap).toBe(null)
+  })
+
+  it('says an upload without step marks has no route, and that publishing again fixes it', () => {
+    const old = model(false)
+    old.elements = old.elements.map(e => (e.metadata?.role ? { ...e, metadata: Object.fromEntries(Object.entries(e.metadata).filter(([k]) => k !== 'role' && k !== 'step')) } : e))
+    const r = requestRoute(old, 'api.e1')!
+    expect(r.stops.filter(s => s.kind === 'step')).toEqual([])
+    expect(r.gap).toBe(UNMARKED_ROUTE)
+    expect(r.gap).toMatch(/older version of the tool.*Publishing the map again/)
+  })
+
+  it('says a marked upload whose request shows none of its files has nothing to follow', () => {
+    const m = model(false)
+    m.elements = m.elements.filter(e => e.metadata?.role !== 'step')
+    expect(requestRoute(m, 'api.e1')!.gap).toMatch(/none of the code files/)
   })
 
   it('says nothing of what ran on a map not traced, and nothing for an id that is no endpoint', () => {

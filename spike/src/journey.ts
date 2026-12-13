@@ -28,6 +28,8 @@ export interface Journey {
   leave: () => void
   /** What the tones mean here, beside the title. */
   legend?: string
+  /** Why there are no stops to show, said where they would be. */
+  note?: string
   /** One more action beside Previous and Next ("Resume in Requests"). */
   extra?: { text: string; label: string; href?: string; run?: () => void }
 }
@@ -114,20 +116,21 @@ export class JourneyBar {
     const nav = el('div', 'j-nav')
     const button = (text: string, label: string, run: () => void, cls = '') => { const b = el('button', cls, text); b.type = 'button'; b.setAttribute('aria-label', label); b.onclick = run; return b }
     const n = j.stops.length
-    const pos = el('span', 'j-pos')
-    pos.setAttribute('aria-live', 'polite')
-    nav.append(
-      button('←', 'Previous stop', () => this.step(-1), 'j-prev'), pos, button('→', 'Next stop', () => this.step(1), 'j-next'),
-    )
+    if (n) {
+      const pos = el('span', 'j-pos')
+      pos.setAttribute('aria-live', 'polite')
+      nav.append(button('←', 'Previous stop', () => this.step(-1), 'j-prev'), pos, button('→', 'Next stop', () => this.step(1), 'j-next'))
+    }
     if (j.extra) {
       const x = j.extra
       if (x.href) { const a = el('a', 'j-extra', x.text); a.href = x.href; a.setAttribute('aria-label', x.label); nav.append(a) }
       else nav.append(button(x.text, x.label, () => x.run?.(), 'j-extra'))
     }
     nav.append(button('×', 'Leave this investigation (Esc)', () => j.leave(), 'j-close'))
-    this.el.replaceChildren(head, list, nav)
-    this.el.hidden = !n
-    document.body.classList.toggle('journeying', !!n)
+    const shown = !!n || !!j.note
+    this.el.replaceChildren(head, n || !j.note ? list : el('p', 'j-note', j.note), nav)
+    this.el.hidden = !shown
+    document.body.classList.toggle('journeying', shown)
     this.mark(j.at)
     if (focusedAt >= 0) this.el.querySelectorAll<HTMLElement>('.j-stop')[Math.min(focusedAt, n - 1)]?.focus({ preventScroll: true })
   }

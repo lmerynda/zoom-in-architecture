@@ -5,7 +5,7 @@
 // Changed lens, then a request's route.
 import type { Camera } from './camera'
 import { changeItems, ghostPairs, sinceText, type ChangeItem } from './changes'
-import { requestRoute, type RouteStop } from './endpoints'
+import { endpointOf, requestRoute, type RouteStop } from './endpoints'
 import { JourneyBar, type Journey, type Stop } from './journey'
 import { importance, rankKey, ranks } from './layout'
 import type { ModelJson, Tree } from './model'
@@ -49,7 +49,7 @@ export interface Host {
 /** The endpoint a Requests element is in: its own id when it is one, else the nearest ancestor that is. */
 const endpointIn = (m: ModelJson, id: string) => {
   const byId = new Map(m.elements.map(e => [e.id, e]))
-  for (let e = byId.get(id); e; e = e.parent ? byId.get(e.parent) : undefined) if (e.metadata?.method) return e.id
+  for (let e = byId.get(id); e; e = e.parent ? byId.get(e.parent) : undefined) if (endpointOf(e, e.parent ? byId.get(e.parent)?.title : '')) return e.id
   return null
 }
 
@@ -67,7 +67,7 @@ export class Investigations {
   readonly bar = new JourneyBar()
   private overlay: OverlayState = emptyOverlay()
   /** The request whose route is followed: its endpoint's Requests id; dismissed ones stay down until another is picked. */
-  private route: { endpoint: string; stops: RouteStop[]; title: string; traced: boolean } | null = null
+  private route: { endpoint: string; stops: RouteStop[]; title: string; traced: boolean; gap: string | null } | null = null
   private dismissed: string | null = null
   private changeAt = -1
   /** A what-if being previewed: the problem (by its place in the list now) and the graph's answer. */
@@ -107,7 +107,8 @@ export class Investigations {
     const ep = endpointIn(m, id)
     if (!ep || ep === this.route?.endpoint || ep === this.dismissed) return
     const r = requestRoute(m, ep)
-    if (!r || !r.stops.length) return
+    if (!r) return
+    // A request with no route still takes the bar, to say why there is none.
     this.route = { endpoint: ep, ...r }
     this.dismissed = null
   }
@@ -126,11 +127,11 @@ export class Investigations {
     const r = this.route
     if (!r) return null
     const sel = this.host.renderer().selected
-    const at = sel > 0 ? r.stops.findIndex(s => this.stopCard(s) === sel) : -1
+    const at = sel > 0 && !r.gap ? r.stops.findIndex(s => this.stopCard(s) === sel) : -1
     const arch = this.host.view !== 'requests'
     return {
-      kind: 'request', title: r.title, route: true, at, stops: r.stops.map(stopOf),
-      legend: r.traced ? '● seen in tests · ○ read from code' : 'read from code: not traced',
+      kind: 'request', title: r.title, route: true, at,
+      ...(r.gap ? { stops: [], note: r.gap } : { stops: r.stops.map(stopOf), legend: r.traced ? '● seen in tests · ○ read from code' : 'read from code: not traced' }),
       go: k => {
         const j = this.stopCard(r.stops[k])
         if (j > 0) this.host.select(j)
@@ -346,7 +347,7 @@ export class Investigations {
     }
     // A request's route on the map, from stop to stop, wherever both ends have a card and no selection draws it already.
     const rt = this.route
-    if (rt && !(this.host.view === 'requests' && r.selected > 0 && endpointIn(this.host.requests()!, t.els[r.selected].id) === rt.endpoint)) {
+    if (rt && !rt.gap && !(this.host.view === 'requests' && r.selected > 0 && endpointIn(this.host.requests()!, t.els[r.selected].id) === rt.endpoint)) {
       const cards = rt.stops.map(s => this.stopCard(s)).filter(i => i > 0)
       for (let j = 0; j + 1 < cards.length; j++) if (cards[j] !== cards[j + 1]) o.routes.push({ a: cards[j], b: cards[j + 1], color: 0x6ee7b7, alpha: 0.8, width: 2.5, side: 0 })
     }

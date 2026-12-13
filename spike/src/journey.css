@@ -34,6 +34,10 @@
 #journey .t-grain { border-left: 3px solid var(--out); }
 #journey .t-coupling { border-left: 3px solid rgba(148, 163, 184, 0.6); }
 
+/* No stops to show: why, in their place. */
+#journey .j-note { flex: 1; min-width: 0; margin: 0; font-size: 13px; line-height: 1.35; color: var(--text); }
+@media (max-width: 899px), (max-height: 520px) { #journey .j-note { font-size: 12px; max-height: 3.2em; overflow-y: auto; } }
+
 #journey .j-nav { display: flex; align-items: center; gap: 4px; flex: none; }
 #journey .j-nav button, #journey .j-nav a { min-width: 32px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; background: none; border: 1px solid var(--line); border-radius: 7px; color: var(--text); font: inherit; padding: 0 8px; cursor: pointer; text-decoration: none; white-space: nowrap; }
 #journey .j-nav button:hover, #journey .j-nav a:hover { background: var(--sel); }
