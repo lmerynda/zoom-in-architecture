@@ -514,14 +514,27 @@ export class WireView {
     this.redraw(gen)
   }
 
-  /** Scrolls each pane's code so its cited line stands in the middle of what shows, however short the pane is. */
+  /**
+   * Makes each pane's cited line read whole, then scrolls its code so the line stands in the middle
+   * of what shows. The line wraps past its number (the number's width measured as the font draws
+   * it); stacked, each pane's row is at least as tall as its head, actions and whole cited line
+   * (--need-near, --need-far); a line wrapped taller than its code starts at the code's top.
+   */
   private centre() {
-    for (const pre of this.root.querySelectorAll<HTMLElement>('.w-pane .w-code')) {
-      const at = pre.querySelector<HTMLElement>('.w-at')
-      if (!at) continue
-      const a = at.getBoundingClientRect(), p = pre.getBoundingClientRect()
-      pre.scrollTop += a.top - p.top - (pre.clientHeight - a.height) / 2
+    const body = this.root.querySelector<HTMLElement>('.w-body')
+    const panes = [...this.root.querySelectorAll<HTMLElement>('.w-pane')].flatMap(pane => {
+      const pre = pane.querySelector<HTMLElement>('.w-code'), at = pre?.querySelector<HTMLElement>('.w-at')
+      return pre && at ? [{ pane, pre, at }] : []
+    })
+    for (const { pane, pre, at } of panes) {
+      const num = at.querySelector('i')
+      if (num) at.style.setProperty('--gut', `${num.getBoundingClientRect().width + parseFloat(getComputedStyle(num).marginRight)}px`)
+      // Layout sizes, not drawn ones: a pane may be mid-way through unfolding (a transform).
+      const cs = getComputedStyle(pre), need = pane.offsetHeight - pre.clientHeight + at.offsetHeight + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
+      body?.style.setProperty(pane.classList.contains('w-near') ? '--need-near' : '--need-far', `${Math.ceil(need)}px`)
     }
+    // The code box is the line's offset parent (wire.css): its place in the code, whatever transform the pane is in.
+    for (const { pre, at } of panes) pre.scrollTop = at.offsetTop - Math.max(0, (pre.clientHeight - at.offsetHeight) / 2)
   }
 
   /** Draws the wires again on the settled layout: once the boxes and panes have finished moving, as their rects are measured. */

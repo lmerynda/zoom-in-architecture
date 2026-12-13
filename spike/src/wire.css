@@ -62,8 +62,15 @@ body:has(.wire:not([hidden]):not(.closing)) :is(#arrows, .lens-legend) { display
 .wire .w-where { flex-basis: 100%; color: var(--dim); font: 12px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 .wire .w-cites { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); font-size: 12px; }
 .wire .w-cites button { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); border-radius: 6px; min-width: 28px; min-height: 28px; cursor: pointer; }
-.wire .w-code { margin: 0; padding: 10px 0; overflow: auto; font: 13px/20px ui-monospace, Consolas, monospace; color: var(--syn-text); white-space: pre; }
-.wire .w-code > span { display: block; padding: 0 12px; }
+.wire .w-code { position: relative; margin: 0; padding: 10px 0; overflow: auto; font: 13px/20px ui-monospace, Consolas, monospace; color: var(--syn-text); white-space: pre; }
+/* Context rows keep to the pane, an ellipsis where they go on; Read file has them whole. */
+.wire .w-code > span { display: block; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; }
+/*
+ * The cited row is read whole: it wraps under its own text, past its number (--gut, the number's
+ * width and gap, measured by wire.ts), and each row it runs on to is marked ↪ in the number column.
+ */
+.wire .w-code > .w-at { position: relative; white-space: pre-wrap; word-break: break-all; text-overflow: clip; padding-left: calc(12px + var(--gut, 0px)); text-indent: calc(-1 * var(--gut, 0px)); }
+.wire .w-code > .w-at::after { content: '\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪'; position: absolute; left: 12px; top: 0; bottom: 0; width: calc(var(--gut, 0px) - 12px); overflow: hidden; white-space: pre; text-indent: 0; text-align: right; color: var(--runtime); pointer-events: none; }
 .wire .w-code i { color: var(--faint); font-style: normal; margin-right: 12px; user-select: none; }
 .wire .w-code em { font-style: normal; }
 .wire .w-code .kw { color: var(--syn-kw); } .wire .w-code .str { color: var(--syn-str); } .wire .w-code .com { color: var(--faint); } .wire .w-code .num { color: var(--syn-num); } .wire .w-code .ty { color: var(--syn-ty); }
@@ -86,7 +93,8 @@ body:has(.wire:not([hidden]):not(.closing)) :is(#arrows, .lens-legend) { display
 .wire.narrow .w-via { display: none; }
 .wire.narrow .w-body { padding: 10px; overflow: auto; }
 .wire.narrow .w-body.split { grid-template-columns: 1fr; grid-template-rows: auto auto auto; gap: 28px 0; align-items: stretch; }
-.wire.narrow .w-body.paired { grid-template-columns: 1fr; grid-template-rows: minmax(140px, 1fr) 44px minmax(140px, 1fr); }
+/* Each stacked pane's row holds at least its whole cited line (--need-*, measured by wire.ts). */
+.wire.narrow .w-body.paired { grid-template-columns: 1fr; grid-template-rows: minmax(max(140px, var(--need-near, 0px)), 1fr) 44px minmax(max(140px, var(--need-far, 0px)), 1fr); }
 .wire.narrow .w-end { padding: 10px 12px; }
 .wire.narrow .w-desc { -webkit-line-clamp: 2; }
 /* Room either side of the calls for the rails their strands run down. */
@@ -97,7 +105,7 @@ body:has(#thumb-back:not([hidden])) .wire .w-foot { padding-left: 60px; }
 /* Short (200% zoom): a pane is its head and code; Read file sits in the head, the card's name goes to the map. */
 .wire.short .w-head { padding: 4px 8px; }
 .wire.short .w-body { padding: 8px 10px; }
-.wire.short .w-body.paired { grid-template-rows: minmax(0, 1fr) 30px minmax(0, 1fr); }
+.wire.short .w-body.paired { grid-template-rows: minmax(var(--need-near, 0px), 1fr) 30px minmax(var(--need-far, 0px), 1fr); }
 .wire.short .w-pane { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); }
 .wire.short .w-pane-head { grid-column: 1; grid-row: 1; padding: 6px 10px 4px; }
 .wire.short .w-pane-head .w-kind { display: none; }
