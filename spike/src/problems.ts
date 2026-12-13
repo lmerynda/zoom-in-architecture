@@ -547,6 +547,8 @@ export function problemNote(tree: Tree, p: Problem, k: number, total: number, ac
     const what = act.whatIf
     const label = p.kind === 'coupling' ? 'What if these uses disappeared?' : `What if ${p.rels.length === 1 ? 'this use' : `these ${p.rels.length} uses`} disappeared?`
     const toggle = el('button', 'd-whatif-toggle', label)
+    // A toggle says it is off before it is first pressed, as assistive technology reads it.
+    toggle.setAttribute('aria-pressed', 'false')
     const out = el('div', 'd-whatif')
     out.setAttribute('role', 'status')
     const show = (on: boolean) => {
