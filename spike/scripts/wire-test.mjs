@@ -304,7 +304,7 @@ try {
   check('a pane with only its cited line uploaded offers no Read file; one with its file does', reads.length === 2 && reads.some(p => p.only) && reads.every(p => p.read === !p.only), JSON.stringify(reads))
   await shot('11-only-line')
 
-  // A hand-written link in a sample is said to be hand-written, and its panes settle at once.
+  // A hand-written link in a sample is said to be hand-written, and its panes settle at once on the link itself.
   await open('model=bigbank&wire=customer~bigbank')
   await sleep(1200)
   const hand = await page.evaluate(() => {
@@ -312,11 +312,66 @@ try {
     return b ? { tags: [...b.querySelectorAll('.w-prov')].map(x => x.textContent) } : null
   })
   check('a hand-written link is listed as written by hand, not scanned', !!hand && !hand.tags.includes('Scanned') && hand.tags.includes('Hand-written'), JSON.stringify(hand))
+  const handPanes = async title => {
+    await page.evaluate(t => [...document.querySelectorAll('.wire .w-strand')].find(x => x.querySelector('b')?.textContent === t)?.click(), title)
+    await sleep(500)
+    const p = await page.evaluate(() => ({ prov: [...document.querySelectorAll('.wire .w-foot .w-prov')].map(x => x.textContent), names: [...document.querySelectorAll('.wire .w-pane .w-name')].map(c => c.textContent), code: [...document.querySelectorAll('.wire .w-pane .w-code')].map(c => c.textContent), read: [...document.querySelectorAll('.wire .w-read')].filter(b => !b.hidden).length }))
+    await page.keyboard.press('Escape')
+    await sleep(700)
+    return p
+  }
+  const atm = await handPanes('Withdraws cash using'), web = await handPanes('Visits bigbank.com using HTTPS')
+  check('a hand-written link shows the link itself as its evidence: its sentence and its own endpoints, nothing to read', atm.names[1] === 'ATM' && /Withdraws cash using/.test(atm.code[0]) && /by hand/.test(atm.code[0]) && atm.read === 0 && !atm.prov.includes('Scanned') && !atm.code.some(t => /no line to show|Looking/.test(t)), JSON.stringify(atm))
+  check('two hand-written links into one card read apart: ATM, then Web Application', web.names[1] === 'Web Application' && /Visits bigbank\.com using HTTPS/.test(web.code[0]) && JSON.stringify(web.code) !== JSON.stringify(atm.code), JSON.stringify({ atm, web }))
   await page.evaluate(() => [...document.querySelectorAll('.wire .w-strand')].find(x => x.querySelector('b')?.textContent === 'Withdraws cash using')?.click())
   await sleep(500)
-  const panes = await page.evaluate(() => ({ prov: [...document.querySelectorAll('.wire .w-foot .w-prov')].map(x => x.textContent), code: [...document.querySelectorAll('.wire .w-pane .w-code')].map(c => c.textContent), read: [...document.querySelectorAll('.wire .w-read')].filter(b => !b.hidden).length }))
-  check('its panes say at once that no code backs it, with nothing to read', panes.code.length === 2 && panes.code.every(t => /by hand/.test(t) && !/Looking/.test(t)) && panes.read === 0 && !panes.prov.includes('Scanned'), JSON.stringify(panes))
   await shot('12-hand-written')
+
+  // A trace-only store call says what the tests saw and that no source line makes it; no line-to-line wire.
+  await open('model=knights-of-darkness&view=requests&wire=backend.kingdom.notifications.e1.s1~db&call=backend.kingdom.notifications.e1.s1~db~runtime')
+  await sleep(1500)
+  const traced = await page.evaluate(() => ({ code: [...document.querySelectorAll('.wire .w-pane .w-code')].map(c => c.textContent), firm: !!document.querySelector('.wire .w-one') }))
+  check('a trace-only call says tests observed the store activity and the map has no source location, never that the other end’s line makes it', traced.code.length === 2 && /Tests observed/.test(traced.code[1]) && /no source location/.test(traced.code[1]) && !traced.code.some(t => /other end’s line/.test(t)) && !traced.firm, JSON.stringify(traced))
+  await shot('13-trace-only')
+
+  // A use's far end is the declaration of the name its selected caller line uses; where no one name is
+  // established, a related file with the names to choose from, and no line-to-line wire.
+  const settled = () => page.waitForFunction(() => { const f = document.querySelector('.wire .w-far .w-code'); return document.querySelector('.wire .w-near .w-at') && f && !/^Finding/.test(f.textContent) }, { timeout: 15000 }).then(() => sleep(400)).catch(() => {})
+  const reach = () => page.evaluate(() => ({ caller: document.querySelector('.wire .w-near .w-where')?.textContent, far: document.querySelector('.wire .w-far .w-where')?.textContent, related: document.querySelector('.wire .w-far')?.classList.contains('w-related'), cands: [...document.querySelectorAll('.wire .w-far .w-cand')].map(b => b.textContent), firm: !!document.querySelector('.wire .w-one'), loose: !!document.querySelector('.wire .w-loose') }))
+  // Where a file declares a name, read from the served source on its own.
+  const declared = async (path, name) => (await (await fetch(new URL(`source/zoom-in-architecture?path=${encodeURIComponent(path)}`, base))).text()).replace(/\r/g, '').split('\n').findIndex(l => new RegExp(`^\\s*(export\\s+)?(async\\s+)?(function|const|let|interface|type|class)\\s+${name}\\b`).test(l)) + 1
+  await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.investigations~viewer.model&call=viewer.investigations.investigate~viewer.model.changes~code')
+  await settled()
+  const seenUses = []
+  for (let j = 0; j < 5; j++) {
+    if (j) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
+    seenUses.push(await reach())
+  }
+  await shot('14-use-per-line')
+  const want = { 66: 'ChangeItem', 205: 'changeItems', 207: 'sinceText', 336: 'ghostPairs' }
+  for (const [line, name] of Object.entries(want)) {
+    const r = seenUses.find(u => u.caller === `spike/src/investigate.ts:${line}`), at = await declared('spike/src/changes.ts', name)
+    check(`investigate.ts:${line} uses ${name}: its far end is changes.ts:${at}, wired line to line`, !!r && at > 0 && r.far === `spike/src/changes.ts:${at} · declares ${name}` && r.firm && !r.related, JSON.stringify(r))
+  }
+  const imports = seenUses.find(u => !Object.keys(want).some(l => u.caller === `spike/src/investigate.ts:${l}`))
+  check('a caller line that uses several of the names is a related file, its names to choose from, with no line-to-line wire', !!imports && imports.related && /Related file/.test(imports.far) && imports.cands.length > 1 && !imports.firm && imports.loose, JSON.stringify(imports))
+  // Round again to the import line, the one that uses several names, and pick one of them.
+  await page.click('.wire .w-near .w-cites button:last-child')
+  await settled()
+  await shot('15-related-file')
+  await page.evaluate(n => [...document.querySelectorAll('.wire .w-far .w-cand')].find(b => b.textContent === n)?.click(), imports?.cands[0])
+  await settled()
+  const picked = await reach()
+  check('picking one of the names it uses shows that declaration, wired line to line', new RegExp(`declares ${imports?.cands[0]} · your pick$`).test(picked.far ?? '') && picked.firm, JSON.stringify(picked))
+  await open('model=zoom-in-architecture&wire=viewer.shell.places~viewer.controls.logic&call=viewer.shell.places~viewer.controls.logic~code')
+  await settled()
+  const viewUse = []
+  for (let j = 0; j < 3; j++) {
+    if (j) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
+    viewUse.push(await reach())
+  }
+  const at31 = viewUse.find(u => u.caller === 'spike/src/places.ts:31'), viewAt = await declared('spike/src/controls/logic.ts', 'View')
+  check(`places.ts:31 uses View: its far end is controls/logic.ts:${viewAt}, not same`, !!at31 && viewAt > 0 && at31.far === `spike/src/controls/logic.ts:${viewAt} · declares View` && at31.firm, JSON.stringify(viewUse))
 
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {

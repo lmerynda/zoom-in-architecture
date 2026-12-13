@@ -51,6 +51,9 @@ describe('buildModel', () => {
   it('draws relations between files from the graph only, and links from the map', () => {
     const rel = (a, b) => r.model.relations.find(x => x.source === a && x.target === b)
     expect(rel(at(r, 'web/src/main.ts').id, at(r, 'web/src/ui/cart.ts').id).title).toBe('cart')
+    // Every name a use imports, for the viewer to tell which one a cited line uses.
+    expect(rel(at(r, 'web/src/main.ts').id, at(r, 'web/src/ui/cart.ts').id).names).toEqual(['cart'])
+    expect(rel('customer', 'web').names).toBeUndefined()
     expect(rel('customer', 'web').title).toBe('shops in a browser')
     expect(rel(at(r, 'web/src/api.ts').id, at(r, 'server/src/main/java/com/shop/orders/OrderController.java').id).evidence).toHaveLength(2)
   })

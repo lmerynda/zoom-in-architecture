@@ -39,6 +39,8 @@ export interface RelationJson {
   via?: string
   /** Lines of the source's file that name what it uses there: why the relation exists. */
   lines?: number[]
+  /** On a use in code: every name it imports, all of them (its title may list only the first few). */
+  names?: string[]
   /**
    * What the project's own end-to-end tests showed near this runtime call (zoom trace); absent: not
    * seen, or not traced. Never a count of calls across this one link: `seenOf` says what it counts.
@@ -154,6 +156,8 @@ export class Tree {
   /** Per relation: its kind, and the lines of its source file that make it (empty for runtime links). */
   readonly relKind: RelKind[]
   readonly relLines: number[][]
+  /** Per relation: the names a use in code imports, to tell which one a cited line uses (empty for runtime links). */
+  readonly relNames: string[][]
   /** Per relation: how often the project's own tests made it; 0 when not seen. */
   readonly relSeen: number[]
   /** Per relation: what its `seen` counts ('' when not seen), the tables its requests touched, and who says it exists. */
@@ -205,6 +209,7 @@ export class Tree {
     this.relEvidence = []
     this.relKind = []
     this.relLines = []
+    this.relNames = []
     this.relSeen = []
     this.relSeenOf = []
     this.relTables = []
@@ -226,6 +231,7 @@ export class Tree {
       this.relEvidence.push(r.evidence)
       this.relKind.push(kind)
       this.relLines.push(r.lines ?? [])
+      this.relNames.push(r.names ?? [])
       this.relSeen.push(r.seen ?? 0)
       this.relSeenOf.push(r.seen ? r.seenOf ?? '' : '')
       this.relTables.push(r.tables ?? '')
