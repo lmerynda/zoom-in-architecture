@@ -39,14 +39,34 @@ export function provenanceWords(p: Provenance): { label: string; title: string }
 
 /**
  * What one end of an open call can show: a cited `line`; for a scanned use's far end, the
- * `declaration` of what it imports, looked up in that file's source; a `file` with no line named on
- * this end; or `nothing`, said at once with why (a hand-written link has no code behind it).
+ * `declaration` of what it imports, looked up in that file's source once the caller's line says which
+ * name it uses; a `file` with no line named on this end; or `nothing`, said at once with why (a
+ * hand-written link has no code behind it).
  */
 export type End =
   | { show: 'line'; cite: Cite }
   | { show: 'declaration'; path: string; names: string[] }
   | { show: 'file'; path: string }
   | { show: 'nothing'; why: string }
+
+/**
+ * Which declaration one cited caller line of a use reaches: the one `name` it uses, or `unknown`
+ * with the names to choose from and why no single one is established (the line uses `none` of them
+ * by name, uses `several`, or could not be `unread`). Only a `name` earns a line-to-line wire.
+ */
+export type Resolution =
+  | { to: 'name'; name: string }
+  | { to: 'unknown'; why: 'none' | 'several' | 'unread'; names: string[] }
+
+/** The names among `names` that caller line `line` uses (null: the line could not be read). */
+export function resolveUse(line: string | null, names: string[]): Resolution {
+  // A use that imports one name reaches it from every line it cites.
+  if (names.length === 1) return { to: 'name', name: names[0] }
+  if (line == null) return { to: 'unknown', why: 'unread', names }
+  const used = names.filter(n => new RegExp(`(?<![\\p{L}\\p{N}_$])${n.replace(/[$]/g, '\\$')}(?![\\p{L}\\p{N}_$])`, 'u').test(line))
+  if (used.length === 1) return { to: 'name', name: used[0] }
+  return used.length ? { to: 'unknown', why: 'several', names: used } : { to: 'unknown', why: 'none', names }
+}
 
 /** What side `side` of call x shows, its `pick`-th cited line where it cites several. */
 export function endOf(tree: Tree, x: Strand, side: 'near' | 'far', pick = 0): End {
@@ -126,8 +146,7 @@ export function strands(tree: Tree, s: number, t: number, rels: number[]): Stran
     // A line in a file the map shows nowhere (the dev server's route, a config): a link's evidence
     // names the call and then what answers it, so it is the far end's while that end cites nothing.
     for (const c of loose) (kind === 'runtime' && !far.length && near.length ? far : near).push(c)
-    const names = kind === 'runtime' ? [] : tree.relTitles[k].split(/,\s*/).map(n => n.trim()).filter(n => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(n))
-    return { k, from: a, to: b, dir, kind, origin: tree.relOrigin[k], word: relWord(tree, k), via: tree.relVia[k], title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, names, provenance: provenanceOf(tree, k) }
+    return { k, from: a, to: b, dir, kind, origin: tree.relOrigin[k], word: relWord(tree, k), via: tree.relVia[k], title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, names: tree.relNames[k], provenance: provenanceOf(tree, k) }
   })
   // A call cited on both ends (what calls and what answers) is the best evidence: it leads its kind.
   const both = (x: Strand) => (x.near.length && x.far.length ? 0 : 1)
@@ -196,6 +215,8 @@ export class WireView {
   private call: number | null = null
   /** The citation shown on each side of the open call, when a side cites several lines. */
   private pick = { near: 0, far: 0 }
+  /** The name the reader picked to look up where the cited caller line does not establish one. */
+  private chosen: string | null = null
   private drawn = 0
   /** Counts folds: a wire opened again while one folds up (Back to it) keeps the fold from hiding it. */
   private folds = 0
@@ -257,6 +278,7 @@ export class WireView {
     this.call = call == null ? null : Math.max(0, this.list.findIndex(x => x.k === call))
     if (this.call != null && this.call < 0) this.call = null
     this.pick = { near: 0, far: 0 }
+    this.chosen = null
     // A wire of one call has nothing to choose between: it opens on its code.
     if (this.call == null && this.list.length === 1) this.call = 0
     this.folds++
@@ -311,6 +333,7 @@ export class WireView {
     const before = this.state
     this.call = j
     this.pick = { near: 0, far: 0 }
+    this.chosen = null
     this.render(false, 'pair')
     this.host.onChange(before, this.state)
   }
@@ -424,8 +447,8 @@ export class WireView {
       const at = this.pick[side]
       const prev = el('button', '', '‹'), next = el('button', '', '›')
       prev.setAttribute('aria-label', 'Previous cited line'); next.setAttribute('aria-label', 'Next cited line')
-      prev.onclick = () => { this.pick[side] = (at - 1 + cites.length) % cites.length; this.render(false) }
-      next.onclick = () => { this.pick[side] = (at + 1) % cites.length; this.render(false) }
+      prev.onclick = () => { this.pick[side] = (at - 1 + cites.length) % cites.length; this.chosen = null; this.render(false) }
+      next.onclick = () => { this.pick[side] = (at + 1) % cites.length; this.chosen = null; this.render(false) }
       nav.append(prev, el('span', '', `${at + 1} of ${cites.length}`), next)
       head.append(nav)
     }
@@ -442,12 +465,14 @@ export class WireView {
     const say = (text: string) => { code.classList.add('w-none'); code.textContent = text }
     if (end.show === 'line') { where.textContent = `${end.cite.path}:${end.cite.line}`; code.textContent = end.cite.code ?? '' }
     else if (end.show === 'nothing') say(end.why)
-    else { where.textContent = end.path; say(end.show === 'declaration' ? `Finding where it declares ${end.names.join(', ') || 'what is used'}…` : 'Reading its file…') }
+    else { where.textContent = end.path; say(end.show === 'declaration' ? 'Finding which name the cited line uses…' : 'Reading its file…') }
     return pane
   }
 
   /** Settles each pane on what its end shows, read from the uploaded source: the code around its line, or why there is none. */
   private async fill(x: Strand, ends: { near: End; far: End }, gen: number) {
+    // The caller's cited line as written, read with the near end: it says which name a use reaches.
+    let caller: { line: number; text: string | null } | null = null
     for (const side of ['near', 'far'] as const) {
       const end = ends[side]
       const pane = this.root.querySelector<HTMLElement>(`.w-${side}`)
@@ -465,14 +490,45 @@ export class WireView {
         continue
       }
       if (end.show === 'declaration') {
-        const names = end.names.join(', ')
-        if (!src) { say(`Its file was not uploaded with the map, so where it declares ${names || 'what is used'} cannot be shown.`); continue }
-        const line = end.names.map(n => declLine(src.text, n)).find(Boolean) ?? 0
+        const file = path.split('/').pop()
+        const r = resolveUse(caller?.text ?? null, end.names)
+        let name: string
+        if (r.to === 'name') name = r.name
+        else {
+          // Not established by the caller's line: the far end is only a related file, its names to choose from.
+          const picked = this.chosen != null && r.names.includes(this.chosen) ? this.chosen : null
+          pane.classList.add('w-related')
+          where.textContent = `${path} · Related file`
+          const pickFrom = el('span', 'w-cands')
+          for (const n of r.names) {
+            const b = el('button', 'w-cand', n)
+            b.setAttribute('aria-pressed', String(n === picked))
+            b.title = `Look up where ${file} declares ${n}`
+            b.onclick = () => { this.chosen = n; this.render(false) }
+            pickFrom.append(b)
+          }
+          where.after(pickFrom)
+          if (!picked) {
+            const list = r.names.join(', '), at = caller ? `Line ${caller.line}` : ''
+            say(!r.names.length ? 'The map lists no names this use imports, so which declaration it reaches is not established.'
+              : r.why === 'several' ? `${at} uses ${list}: which one this link follows is not established. Pick one to see where ${file} declares it.`
+                : r.why === 'none' ? `${at} uses none of ${list} by name, so which declaration in ${file} it reaches is not established. Pick one to look.`
+                  : `${caller ? `${at} could not be read` : 'No caller line is cited'}, so which of ${list} it reaches is not established. Pick one to look.`)
+            if (src) offer(1)
+            continue
+          }
+          name = picked
+          // A pick the caller's line names among several is established by it; one it names none of is not.
+          if (r.why === 'several') pane.classList.remove('w-related')
+        }
+        if (!src) { say(`Its file was not uploaded with the map, so where it declares ${name} cannot be shown.`); continue }
+        const line = declLine(src.text, name)
         offer(line || 1)
-        if (!line) { say(names ? `${path.split('/').pop()} declares none of ${names} itself: it may pass them on from another file.` : 'The use names nothing to look for in this file: its file is one click away.'); continue }
+        if (!line) { say(`${file} declares no ${name} itself: it may pass it on from another file.`); continue }
         cite = { path, line }
-        where.textContent = `${path}:${line} · declares ${names}`
+        where.textContent = `${path}:${line} · declares ${name}${r.to === 'unknown' ? ' · your pick' : ''}`
       } else cite = end.cite
+      if (side === 'near') caller = { line: cite.line, text: cite.code ?? src?.text.replace(/\r/g, '').split('\n')[cite.line - 1] ?? null }
       // Not uploaded (a file the map shows nowhere): the line the map copied when it was published, and nothing to open.
       if (!src) {
         pre.classList.remove('w-none')
@@ -567,7 +623,9 @@ export class WireView {
     const a = rel(at(near).getBoundingClientRect()), b = rel(at(far).getBoundingClientRect())
     const np = rel(near.getBoundingClientRect()), fp = rel(far.getBoundingClientRect())
     const d = narrow ? curve(Math.min(a.r, np.cx), np.b, Math.min(b.l + 40, fp.cx), fp.t, true) : curve(np.r, a.cy, fp.l, b.cy, false)
-    const line = svg('path', { class: `w-line w-one k-${x.kind}`, d, 'marker-end': `url(#w-arrow-${x.kind})` })
+    // Line to line only where both ends have a line that is established; else a loose wire, pane to pane.
+    const firm = [near, far].every(p => p.querySelector('.w-at') && !p.classList.contains('w-related'))
+    const line = svg('path', { class: `w-line ${firm ? 'w-one' : 'w-loose'} k-${x.kind}`, d, 'marker-end': `url(#w-arrow-${x.kind})` })
     svgEl.append(line)
     const mid = narrow ? { x: (np.cx + fp.cx) / 2, y: (np.b + fp.t) / 2 } : { x: (np.r + fp.l) / 2, y: (a.cy + b.cy) / 2 }
     const label = svg('text', { class: 'w-label', x: mid.x, y: mid.y - 8, 'text-anchor': 'middle' })

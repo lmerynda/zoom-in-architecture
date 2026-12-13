@@ -318,6 +318,45 @@ try {
   check('its panes say at once that no code backs it, with nothing to read', panes.code.length === 2 && panes.code.every(t => /by hand/.test(t) && !/Looking/.test(t)) && panes.read === 0 && !panes.prov.includes('Scanned'), JSON.stringify(panes))
   await shot('12-hand-written')
 
+  // A use's far end is the declaration of the name its selected caller line uses; where no one name is
+  // established, a related file with the names to choose from, and no line-to-line wire.
+  const settled = () => page.waitForFunction(() => { const f = document.querySelector('.wire .w-far .w-code'); return document.querySelector('.wire .w-near .w-at') && f && !/^Finding/.test(f.textContent) }, { timeout: 15000 }).then(() => sleep(400)).catch(() => {})
+  const reach = () => page.evaluate(() => ({ caller: document.querySelector('.wire .w-near .w-where')?.textContent, far: document.querySelector('.wire .w-far .w-where')?.textContent, related: document.querySelector('.wire .w-far')?.classList.contains('w-related'), cands: [...document.querySelectorAll('.wire .w-far .w-cand')].map(b => b.textContent), firm: !!document.querySelector('.wire .w-one'), loose: !!document.querySelector('.wire .w-loose') }))
+  // Where a file declares a name, read from the served source on its own.
+  const declared = async (path, name) => (await (await fetch(new URL(`source/zoom-in-architecture?path=${encodeURIComponent(path)}`, base))).text()).replace(/\r/g, '').split('\n').findIndex(l => new RegExp(`^\\s*(export\\s+)?(async\\s+)?(function|const|let|interface|type|class)\\s+${name}\\b`).test(l)) + 1
+  await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.investigations~viewer.model&call=viewer.investigations.investigate~viewer.model.changes~code')
+  await settled()
+  const seenUses = []
+  for (let j = 0; j < 5; j++) {
+    if (j) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
+    seenUses.push(await reach())
+  }
+  await shot('14-use-per-line')
+  const want = { 66: 'ChangeItem', 205: 'changeItems', 207: 'sinceText', 336: 'ghostPairs' }
+  for (const [line, name] of Object.entries(want)) {
+    const r = seenUses.find(u => u.caller === `spike/src/investigate.ts:${line}`), at = await declared('spike/src/changes.ts', name)
+    check(`investigate.ts:${line} uses ${name}: its far end is changes.ts:${at}, wired line to line`, !!r && at > 0 && r.far === `spike/src/changes.ts:${at} · declares ${name}` && r.firm && !r.related, JSON.stringify(r))
+  }
+  const imports = seenUses.find(u => !Object.keys(want).some(l => u.caller === `spike/src/investigate.ts:${l}`))
+  check('a caller line that uses several of the names is a related file, its names to choose from, with no line-to-line wire', !!imports && imports.related && /Related file/.test(imports.far) && imports.cands.length > 1 && !imports.firm && imports.loose, JSON.stringify(imports))
+  // Round again to the import line, the one that uses several names, and pick one of them.
+  await page.click('.wire .w-near .w-cites button:last-child')
+  await settled()
+  await shot('15-related-file')
+  await page.evaluate(n => [...document.querySelectorAll('.wire .w-far .w-cand')].find(b => b.textContent === n)?.click(), imports?.cands[0])
+  await settled()
+  const picked = await reach()
+  check('picking one of the names it uses shows that declaration, wired line to line', new RegExp(`declares ${imports?.cands[0]} · your pick$`).test(picked.far ?? '') && picked.firm, JSON.stringify(picked))
+  await open('model=zoom-in-architecture&wire=viewer.shell.places~viewer.controls.logic&call=viewer.shell.places~viewer.controls.logic~code')
+  await settled()
+  const viewUse = []
+  for (let j = 0; j < 3; j++) {
+    if (j) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
+    viewUse.push(await reach())
+  }
+  const at31 = viewUse.find(u => u.caller === 'spike/src/places.ts:31'), viewAt = await declared('spike/src/controls/logic.ts', 'View')
+  check(`places.ts:31 uses View: its far end is controls/logic.ts:${viewAt}, not same`, !!at31 && viewAt > 0 && at31.far === `spike/src/controls/logic.ts:${viewAt} · declares View` && at31.firm, JSON.stringify(viewUse))
+
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {
   await browser.close()
