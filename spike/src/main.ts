@@ -16,12 +16,13 @@ import { renderModelTabs } from './models'
 import { describeDiff, diffModels, reuseLayouts, stableOrder, startRects } from './live'
 import { Tree, type ModelJson } from './model'
 import { placeUrl, Places, type PlaceWords } from './places'
-import { findProblem, findProblems, problemKey, problemNote, problemsAt, problemsSection, type ProblemKey, type ProblemReport } from './problems'
+import { findProblem, findProblems, problemFromWords, problemKey, problemNote, problemsAt, problemsSection, problemWords, type ProblemKey, type ProblemReport } from './problems'
 import { Investigations } from './investigate'
 import { Reader } from './reader'
 import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './render'
 import { synthetic } from './synthetic'
 import { WireView, type WireState } from './wire'
+import type { ProblemPlace } from './controls/logic'
 import { demoWire, demoWords, startPart, type Demo } from './coach'
 import './endpoints.css'
 import './wire.css'
@@ -81,6 +82,8 @@ const values = (r: Ring) => Array.from(r.full ? r.a : r.a.slice(0, r.k))
 const pct = (v: number[], p: number) => { if (!v.length) return 0; const s = [...v].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))] }
 
 const INTRO_SEEN = 'zoom.introSeen'
+/** The address words that name a destination (places.ts): a place, a selection, code, a lens, a followed arrow, a request, a problem. */
+const DESTINATION = ['at', 'in', 'file', 'line', 'lens', 'wire', 'call', 'req', 'problem', 'whatif']
 /** Set while the page crosses to another view, so the new page focuses what it opens at. */
 const CROSSED = 'zoom.crossed'
 /** What the first visit can offer: a connection to follow (coach.ts), else a part to go into; the API; and putting it away. */
@@ -1381,6 +1384,8 @@ async function main() {
    * holding it, when that was a file, which lists none), and that problem, whose row takes focus when
    * the one open now has none there. Kept by identity: a live update may reorder the list.
    */
+  /** The live model's version (swapModel): a place kept from before an update frames afresh. */
+  let liveVersion = 0
   let listHome: { id: string; view: ReturnType<typeof controls.view>; version: number; size: string } | null = null, originKey: ProblemKey | null = null
   /** A problem whose row takes keyboard focus once the outline lists it again (after Esc or Back to the list), the flight there done. */
   let problemFocus: ProblemKey | null = null
@@ -1413,10 +1418,17 @@ async function main() {
       let home = path[path.length - 1] ?? 0
       while (home > 0 && !tree.children[home].length) home = tree.parent[home]
       // The view it was opened from shows that outline when nothing has moved since; the part's id finds it otherwise.
-      listHome = { id: tree.els[home].id, view: { ...controls.view(), selected: null }, version: liveVersion, size: `${cam.w}x${cam.h}` }
+      listHome = { id: tree.els[home].id, view: { ...controls.view(), selected: null, problem: null }, version: liveVersion, size: `${cam.w}x${cam.h}` }
       originKey = problemKey(tree, p)
     }
     controls.leave()
+    showOpen(k)
+    controls.toast.show(`Problem ${k + 1}/${problems.list.length} · ${p.title}`, '] next · [ previous')
+    flyToCards([p.a, p.b])
+  }
+  /** Problem k open in the panel, its list behind it in the outline, and its marks on the map. */
+  const showOpen = (k: number) => {
+    const p = problems!.list[k]
     problemAt = k
     problemsOpen = true
     // Problems are walked from the outline's list: it is there to come back to.
@@ -1424,10 +1436,26 @@ async function main() {
     $('outline').setAttribute('aria-expanded', 'true')
     problemFocus = null
     showProblem(k)
-    $('announce').textContent = `Problem ${k + 1} of ${problems.list.length}: ${p.title}. ${p.why}`
-    controls.toast.show(`Problem ${k + 1}/${problems.list.length} · ${p.title}`, '] next · [ previous')
+    $('announce').textContent = `Problem ${k + 1} of ${problems!.list.length}: ${p.title}. ${p.why}`
     markProblems()
-    flyToCards([p.a, p.b])
+  }
+  /** The problem open in the panel, for the place: by its words, so a link or a reload finds it in the map as it is then. */
+  const problemState = () => (problemShown() ? { key: problemWords(tree, problems!.list[problemAt]), whatIf: inv.previewing(problemAt) } : null)
+  /**
+   * A place's open problem, set back with its what-if: from history (the camera is the entry's) or
+   * from a link (its two cards framed). Back to the list then goes to the part it sits in. A problem
+   * the map no longer lists leaves the panel as the place drew it.
+   */
+  const restoreProblem = (s: ProblemPlace | null, frame: boolean) => {
+    const k = s && problems ? problemFromWords(tree, problems, s.key) : -1
+    if (!s || k < 0) return
+    const p = problems!.list[k]
+    listHome = { id: tree.els[p.level].id, view: { ...controls.view(), selected: null, problem: null }, version: -1, size: '' }
+    originKey = problemKey(tree, p)
+    // Previewed before the note is drawn, so the note opens previewing; a place without it ends one.
+    if (s.whatIf || inv.previewing(k)) inv.whatIf(k, s.whatIf)
+    showOpen(k)
+    if (frame) flyToCards([p.a, p.b])
   }
   /** ] and [ with nothing selected: the next or previous problem, on from the last one opened; 0 the first. False when the map has none. */
   const stepProblem = (dir: 1 | -1 | 0) => {
@@ -1564,7 +1592,7 @@ async function main() {
     const r = reading && (v.selected === reading.id || v.here === reading.id) ? reading : null
     const path = r ? tree.els[tree.byId.get(r.id) ?? 0]?.metadata?.path : null
     // The request carried from the Requests view stays in the other views' address; Requests names its own.
-    return { at: v.selected, in: v.here, file: path, line: r?.line, lens: renderer.lens?.name ?? null, req: view === 'requests' ? null : undefined, ...wireWords(v.wire ?? null) }
+    return { at: v.selected, in: v.here, file: path, line: r?.line, lens: renderer.lens?.name ?? null, req: view === 'requests' ? null : undefined, ...wireWords(v.wire ?? null), problem: v.problem?.key ?? null, whatif: v.problem?.whatIf }
   }, () => cam.w)
   const overview = new Overview(cam, { tree: () => tree, here: () => renderer.breadcrumb().at(-1) ?? 0, frame: i => frameNow(i), now, blocked: () => reader.isOpen || wire.isOpen })
   controls = installControls({
@@ -1572,7 +1600,7 @@ async function main() {
     // One layer at a time: the reader, then a followed wire a step at a time.
     // then an investigation preview or journey.
     closeTop: () => { if (reader.isOpen) { reader.close(); return true } return wire.back() || inv.escape() },
-    wireState: () => wire.state, restoreWire, leaveJourney: () => inv.leave(),
+    wireState: () => wire.state, restoreWire, problemState, restoreProblem: p => restoreProblem(p, false), leaveJourney: () => inv.leave(),
     api: () => surface.api, requests: view === 'requests', endpoint: id => openEndpoint(id), list: f => showApi(f), showFeature,
   })
   resize()
@@ -1607,7 +1635,9 @@ async function main() {
     else { guiding = false; controls.toast.show('Back where you started: scroll for depth, click an arrow to follow it · every control', '?') }
   }
   refreshSurface()
-  intro()
+  // A link that names where to open is its own introduction: the welcome stays away on that visit,
+  // unmarked as seen, so a plain visit later still gets it.
+  if (!DESTINATION.some(k => new URLSearchParams(location.search).has(k))) intro()
   // The other view's model: the Requests model gives Architecture its endpoints, Architecture gives Requests its features and marks.
   if (modelName !== 'synthetic') void (async () => {
     try {
@@ -1686,6 +1716,9 @@ async function main() {
     // An arrow being followed, with its call open, as the link names it.
     const w = wireFromWords(q.get('wire'), q.get('call'))
     if (w) restoreWire(w)
+    // An open problem, with its what-if when the link says so.
+    const named = q.get('problem')
+    if (named) restoreProblem({ key: named, whatIf: q.get('whatif') === '1' }, !w)
     places.update(controls.view())
     // Arrived from another view by a pick in the panel or search: focus is on what was picked.
     let crossed = false
@@ -1756,8 +1789,8 @@ async function main() {
 
   // Live models: the dev server pushes an event when a workspace's LikeC4 files change. The new
   // version replaces the old in place: unchanged containers keep their layout, survivors glide
-  // to their new places, new cards grow out of their parent, and changes glow for a moment.
-  let liveVersion = 0
+  // to their new places, new cards grow out of their parent, and changes glow for a moment. Its
+  // version count (liveVersion) is declared with the problems, which read it from the first place.
   const swapModel = async (json: ModelJson, buildMs = 0, said?: string) => {
     raw = json
     const swapStart = performance.now()

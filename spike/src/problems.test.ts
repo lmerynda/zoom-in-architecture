@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson, type RelKind } from './model'
-import { COUPLING_MIN, findProblem, findProblems, isEntry, judgedRelations, MAX_COUPLINGS, namedLayer, problemKey, problemLine, problemsAt, ringCuts, sccs, whatIf, whatIfText } from './problems'
+import { COUPLING_MIN, findProblem, findProblems, isEntry, judgedRelations, MAX_COUPLINGS, namedLayer, problemFromWords, problemKey, problemLine, problemWords, problemsAt, ringCuts, sccs, whatIf, whatIfText } from './problems'
 
 /** A part (with children) or a file (with a path), titled by the last word of its id unless given. */
 const part = (id: string, title?: string, extra = {}) => ({ id, parent: id.includes('.') ? id.slice(0, id.lastIndexOf('.')) : null, title: title ?? id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
@@ -62,6 +62,22 @@ describe('findProblems: cycles', () => {
     expect(findProblems(runtime).list).toEqual([])
     const typed = new Tree({ name: 'm', elements: pair(), relations: [...uses('app.a.x', 'app.b.y', 4), ...uses('app.b.y', 'app.a.x', 1, 'types')] } as ModelJson, { types: true })
     expect(findProblems(typed).list).toEqual([])
+  })
+
+  it('names a problem in words an address can carry, and finds it by them again', () => {
+    const t = build(pair(), [...uses('app.a.x', 'app.b.y', 9), ...uses('app.b.y', 'app.a.x', 1)])
+    const r = findProblems(t)
+    expect(problemWords(t, r.list[0])).toBe('cycle~app.a~app.b')
+    expect(problemFromWords(t, r, 'cycle~app.a~app.b')).toBe(0)
+    expect(problemFromWords(t, r, 'grain~app.a~app.b')).toBe(-1)
+    expect(problemFromWords(t, r, '')).toBe(-1)
+    // A tangle whose ends swap as its counts change keeps its words.
+    const tangle = (n: number) => build(pair(), [...uses('app.a.x', 'app.b.y', n), ...uses('app.b.y', 'app.a.x', 5 - n)])
+    expect(problemWords(tangle(3), findProblems(tangle(3)).list[0])).toBe(problemWords(tangle(2), findProblems(tangle(2)).list[0]))
+    // A ring of three carries its ring in order, from the part whose use closes it.
+    const els = [part('app'), ...['a', 'b', 'c'].flatMap(k => [part(`app.${k}`, k.toUpperCase()), file(`app.${k}.f`, `${k}F`)])]
+    const ring = build(els, [...uses('app.a.f', 'app.b.f', 5), ...uses('app.b.f', 'app.c.f', 5), ...uses('app.c.f', 'app.a.f', 1)])
+    expect(problemWords(ring, findProblems(ring).list[0])).toBe('cycle~app.a~app.c~app.c>app.a>app.b>app.c')
   })
 
   it('lists the clearest cycles first: a few uses against many before an even pair', () => {

@@ -94,7 +94,59 @@ const state = () => page.evaluate(() => {
   }
 })
 
+/**
+ * An open problem and its what-if preview are in the address: a reload opens both again, and Back
+ * from the next problem returns to this one with its preview, on the self-map's App shell ↔
+ * Controls cycle.
+ */
+async function problemInAddress() {
+  await open('model=zoom-in-architecture')
+  const k = await page.evaluate(() => {
+    const s = window.__spike, id = i => s.tree.els[i].id
+    return s.problems.list.findIndex(p => p.kind === 'cycle' && [id(p.a), id(p.b)].sort().join() === 'viewer.controls,viewer.shell')
+  })
+  check('the self-map lists the App shell ↔ Controls cycle', k >= 0, String(k))
+  await page.evaluate(k => window.__spike.openProblem(k), k)
+  await landed()
+  await page.click('.d-whatif-toggle')
+  // The address follows the view on the next tick of the page's timer.
+  await sleep(1000)
+  const now = () => page.evaluate(() => {
+    const s = window.__spike, d = document.getElementById('details'), q = new URLSearchParams(location.search)
+    return {
+      at: s.problemAt, note: d.querySelector('.d-problem .d-kindtag')?.textContent ?? null, heading: d.querySelector('h2')?.textContent ?? null,
+      pressed: d.querySelector('.d-whatif-toggle')?.getAttribute('aria-pressed') ?? null, verdict: d.querySelector('.d-whatif p')?.textContent ?? null,
+      mute: s.renderer.mute ? [...s.renderer.mute].sort().join() : null, problem: q.get('problem'), whatif: q.get('whatif'),
+    }
+  })
+  const before = await now()
+  check('the address names the open problem and its preview', before.problem === 'cycle~viewer.controls~viewer.shell' && before.whatif === '1' && before.pressed === 'true', JSON.stringify(before))
+  await shot('self-whatif')
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+  await landed()
+  const reloaded = await now()
+  check('a reload opens the same problem with its what-if previewed', JSON.stringify(reloaded) === JSON.stringify(before), JSON.stringify({ before, reloaded }))
+  await shot('self-whatif-reloaded')
+  await page.evaluate(() => document.querySelector('#journey .j-next').click())
+  await landed()
+  await sleep(1000)
+  const next = await now()
+  check('the next problem replaces it in the address, with no preview', next.at !== before.at && next.problem && next.problem !== before.problem && next.whatif === null, JSON.stringify(next))
+  await page.evaluate(() => history.back())
+  await sleep(300)
+  await landed()
+  const back = await now()
+  check('Back returns to the problem with its preview', JSON.stringify(back) === JSON.stringify(before), JSON.stringify({ before, back }))
+  await page.evaluate(() => history.forward())
+  await sleep(300)
+  await landed()
+  const forward = await now()
+  check('Forward returns to the next problem, its preview not carried over', forward.at === next.at && forward.pressed === 'false' && forward.mute === null, JSON.stringify(forward))
+}
+
 try {
+  await problemInAddress()
   // Knights of Darkness: a game server whose parts use each other.
   // Not asked for, no panel takes room; the bar's problems button opens the outline on the list.
   await page.goto(`${base}?model=knights-of-darkness`, { waitUntil: 'load' })

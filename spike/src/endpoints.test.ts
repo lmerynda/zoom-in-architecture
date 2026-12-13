@@ -460,4 +460,11 @@ describe('placeUrl', () => {
     expect(placeUrl('?model=m&req=r1', { at: null, req: null })).toBe('?model=m')
     expect(placeUrl('?model=m', { at: null, file: 'src/a b.ts', req: 'r2' })).toBe('?model=m&file=src/a+b.ts&req=r2')
   })
+
+  it('names an open problem, its what-if only with it, and drops both once it is put down', () => {
+    expect(placeUrl('?model=m', { at: null, in: 'app', problem: 'cycle~app.a~app.b', whatif: true })).toBe('?model=m&in=app&problem=cycle~app.a~app.b&whatif=1')
+    expect(placeUrl('?model=m', { at: null, problem: 'cycle~app.a~app.b', whatif: false })).toBe('?model=m&problem=cycle~app.a~app.b')
+    expect(placeUrl('?model=m', { at: null, whatif: true })).toBe('?model=m')
+    expect(placeUrl('?model=m&problem=cycle~app.a~app.b&whatif=1', { at: 'app.a' })).toBe('?model=m&at=app.a')
+  })
 })
