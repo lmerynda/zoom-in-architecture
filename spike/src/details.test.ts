@@ -116,10 +116,10 @@ describe('store arrows: a mapped relation apart from what the trace measured', (
   }
   const tree = new Tree(model)
 
-  it('carries what a count counts, the tables, and whether only the trace knows the link', () => {
+  it('carries what a count counts, the tables, and who says the link exists', () => {
     expect(tree.relSeenOf).toEqual(['requests', 'requests', ''])
     expect(tree.relTables).toEqual(['updates and reads offers', 'inserts offers', ''])
-    expect(tree.relTraceOnly).toEqual([false, true, false])
+    expect(tree.relOrigin).toEqual(['mapped', 'trace', 'authored'])
   })
 
   it('counts a row’s seen relations, never a sum of counts that measure different things', () => {
@@ -128,7 +128,7 @@ describe('store arrows: a mapped relation apart from what the trace measured', (
   })
 
   it('counts mapped calls apart from those the trace added', () => {
-    expect(arrowSummary(tree, [0, 1, 2])).toBe('1 mapped runtime link · 1 the trace added · 1 use in code')
+    expect(arrowSummary(tree, [0, 1, 2])).toBe('1 mapped runtime link · 1 the trace added · 1 hand-written link')
     expect(arrowSummary(tree, [0])).toBe('1 mapped runtime link')
     expect(arrowSummary(tree, [1])).toBe('1 the trace added')
     expect(arrowSummary(tree, [])).toBe('')
