@@ -375,10 +375,11 @@ try {
   for (const [label, vp] of sizes) {
     await page.setViewport(vp)
     await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.investigations~viewer.model&call=viewer.investigations.investigate~viewer.model.changes~code')
-    await page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length === 2, { timeout: 15000 }).catch(() => {})
+    await page.waitForFunction(() => document.querySelector('.wire .w-near .w-at') && !document.querySelector('.wire .w-far .w-code')?.textContent.endsWith('…'), { timeout: 15000 }).catch(() => {})
     await sleep(3200)
     const o = await owned()
-    check(`on ${label}, with Changed on, no legend or bar stands over the open wire and both cited rows are in view`, o.over.length === 0 && o.rows.length === 2 && o.rows.every(x => x.at && x.inCode && x.hit), JSON.stringify(o))
+    // The far end of this import line is a related file, with no row of its own: every cited row there is, the caller's first.
+    check(`on ${label}, with Changed on, no legend or bar stands over the open wire and its cited rows are in view`, o.over.length === 0 && o.rows.length === 2 && o.rows[0].at && o.rows.every(x => !x.at || (x.inCode && x.hit)), JSON.stringify(o))
     await shot(`14-changed-${label.replace('%', 'pct')}`)
   }
   await page.setViewport({ width: 1440, height: 900 })
@@ -429,7 +430,10 @@ try {
     seenUses.push(await reach())
   }
   await shot('14-use-per-line')
-  const want = { 66: 'ChangeItem', 205: 'changeItems', 207: 'sinceText', 336: 'ghostPairs' }
+  // The caller lines, found in the served source as they read, not by numbers that move with the code.
+  const lineOf = async (path, re) => (await (await fetch(new URL(`source/zoom-in-architecture?path=${encodeURIComponent(path)}`, base))).text()).replace(/\r/g, '').split('\n').findIndex(l => re.test(l)) + 1
+  const inv = 'spike/src/investigate.ts'
+  const want = Object.fromEntries([[await lineOf(inv, /\bChangeItem\[/), 'ChangeItem'], [await lineOf(inv, /= changeItems\(/), 'changeItems'], [await lineOf(inv, /\bsinceText\(/), 'sinceText'], [await lineOf(inv, /\bghostPairs\(items\)/), 'ghostPairs']])
   for (const [line, name] of Object.entries(want)) {
     const r = seenUses.find(u => u.caller === `spike/src/investigate.ts:${line}`), at = await declared('spike/src/changes.ts', name)
     check(`investigate.ts:${line} uses ${name}: its far end is changes.ts:${at}, wired line to line`, !!r && at > 0 && r.far === `spike/src/changes.ts:${at} · declares ${name}` && r.firm && !r.related, JSON.stringify(r))
@@ -451,8 +455,9 @@ try {
     if (j) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
     viewUse.push(await reach())
   }
-  const at31 = viewUse.find(u => u.caller === 'spike/src/places.ts:31'), viewAt = await declared('spike/src/controls/logic.ts', 'View')
-  check(`places.ts:31 uses View: its far end is controls/logic.ts:${viewAt}, not same`, !!at31 && viewAt > 0 && at31.far === `spike/src/controls/logic.ts:${viewAt} · declares View` && at31.firm, JSON.stringify(viewUse))
+  const entryLine = await lineOf('spike/src/places.ts', /extends View\b/)
+  const at31 = viewUse.find(u => u.caller === `spike/src/places.ts:${entryLine}`), viewAt = await declared('spike/src/controls/logic.ts', 'View')
+  check(`places.ts:${entryLine} uses View: its far end is controls/logic.ts:${viewAt}, not same`, !!at31 && viewAt > 0 && at31.far === `spike/src/controls/logic.ts:${viewAt} · declares View` && at31.firm, JSON.stringify(viewUse))
 
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {
