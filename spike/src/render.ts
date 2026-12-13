@@ -220,6 +220,8 @@ export class Renderer {
   private clip = { ...SAFE }
   /** Where text held on screen may start: below the bar, or below the frame's titles. */
   private holdTop = SAFE.top
+  /** The band the framed containers' tabs take at the screen's top left this frame: another tab held there steps below it. */
+  private frameTabs = { right: 0, bottom: 0 }
   private edgeG = new Graphics()
   private hotEdgeG = new Graphics()
   private chipLayer = new Container()
@@ -531,6 +533,7 @@ export class Renderer {
     this.framed = this.here.filter(i => this.tree.children[i].length > 0).slice(-2)
     this.clip = { ...SAFE }
     this.holdTop = SAFE.top
+    this.frameTabs = { right: 0, bottom: 0 }
     const k0 = this.framed.length === 2 ? 0 : 1
     this.framed.forEach((i, k) => {
       const lv = k + k0, [x, y, w, h] = this.screenRect(i), ins = FRAME_INSET[lv], top = SAFE.top + FRAME_TOP[lv]
@@ -1074,6 +1077,8 @@ export class Renderer {
     const underBar = lv < 0 && fy < SAFE.top - 6
     let titleRight = 0
     let tabX = 0, tabW = 0
+    // Where the tab stands: on the boundary, unless that is where a frame's tab is held, then just below it.
+    let ty = fy
     if (px >= 6 && !underBar) {
       const shown = fitText(full, v.titleEm, room - lead * px, px)
       if (title.text !== shown) title.text = shown
@@ -1082,10 +1087,11 @@ export class Renderer {
       title.scale.set(px / FONT_PX)
       const tw = title.width + lead * px
       const tx = Math.max(fx + pad, Math.min(SAFE.left + 8, fx + fw - pad - tw))
+      if (lv < 0 && fy < this.frameTabs.bottom && tx - px * 0.5 < this.frameTabs.right) ty = this.frameTabs.bottom + 4
       titleRight = tx + tw
-      title.position.set(tx + lead * px, fy + (tabH - px * 1.25) / 2)
+      title.position.set(tx + lead * px, ty + (tabH - px * 1.25) / 2)
       title.alpha = la
-      if (glyph && lead) this.icon(v, glyph, texts, tx, fy + (tabH - px * ICON) / 2, px * ICON, color, la)
+      if (glyph && lead) this.icon(v, glyph, texts, tx, ty + (tabH - px * ICON) / 2, px * ICON, color, la)
       tabX = tx - px * 0.5
       tabW = tw + px
       st.texts++
@@ -1106,7 +1112,7 @@ export class Renderer {
     if (!outer && titleRight && mpx >= MIN_TEXT && fw > 160 && titleRight + gap + meta.width < metaRight) {
       meta.visible = true
       meta.tint = MUTED
-      meta.position.set(titleRight + gap, fy + (tabH - mpx * 1.25) / 2 + (px - mpx) * 0.18)
+      meta.position.set(titleRight + gap, ty + (tabH - mpx * 1.25) / 2 + (px - mpx) * 0.18)
       meta.alpha = la
       tabW = meta.x + meta.width + px * 0.5 - tabX
       st.texts++
@@ -1122,10 +1128,11 @@ export class Renderer {
       if (tabW > 0) {
         // The tab: an application's in its own colour, a component's in its interior's, so it reads as a label on the edge.
         const plate = structure ? mix(color, SURFACE, 0.7) : this.inner[i]
-        gr.roundRect(tabX, fy, Math.min(tabW, fx + fw - tabX), tabH, Math.min(4, tabH / 3)).fill({ color: plate, alpha: Math.min(1, la * 1.2) })
+        gr.roundRect(tabX, ty, Math.min(tabW, fx + fw - tabX), tabH, Math.min(4, tabH / 3)).fill({ color: plate, alpha: Math.min(1, la * 1.2) })
         // Chips and labels keep off it, as off any text on the map.
-        this.badges.push([tabX, fy, tabW, tabH])
-        if (structure) gr.rect(tabX, fy + tabH - 1.5, Math.min(tabW, fx + fw - tabX), 1.5).fill({ color: mix(color, ICE, 0.35), alpha: la * 0.8 })
+        this.badges.push([tabX, ty, tabW, tabH])
+        if (lv >= 0) this.frameTabs = { right: Math.max(this.frameTabs.right, tabX + tabW), bottom: Math.max(this.frameTabs.bottom, ty + tabH) }
+        if (structure) gr.rect(tabX, ty + tabH - 1.5, Math.min(tabW, fx + fw - tabX), 1.5).fill({ color: mix(color, ICE, 0.35), alpha: la * 0.8 })
       }
     }
   }

@@ -118,7 +118,8 @@ try {
 
   // Reduced motion: the overview cuts there and back.
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
-  await sleep(100)
+  // The page hears of the change by an event: wait until its camera cuts, not a guess at how long that takes.
+  await page.waitForFunction(() => window.__spike.cam.maxFlightMs === 0, { timeout: 5000 })
   await focusMap()
   // A flight still under way (closing Help under load) is not the overview's: let it land first.
   await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 15000 })
@@ -183,7 +184,6 @@ try {
   const dragged = await page.evaluate(() => ({ crumbs: window.__spike.renderer.breadcrumb().map(i => window.__spike.tree.els[i].title), inView: window.__spike.last().inView, empty: !document.getElementById('empty').hidden }))
   check('a drag on the local map keeps the frame it was pressed in', frames.every(f => f.startsWith(own.frame)), JSON.stringify({ frame: own.frame, frames }))
   check('a drag on the local map lands on the sibling dragged to, not empty space', dragged.crumbs.includes(own.to.title) && dragged.inView > 0 && !dragged.empty, JSON.stringify({ dragged, to: own.to.title }))
-
   // Resting on an ancestor's crumb shows it among its siblings.
   const crumb = (await page.$$('#crumbs button'))[1]
   await crumb.hover()
@@ -193,6 +193,17 @@ try {
   await page.mouse.move(600, 500)
   await sleep(100)
   check('resting on a crumb shows its neighbourhood under it, gone on leaving', near && (await page.evaluate(() => document.querySelector('.neighbourhood').hidden)), JSON.stringify({ near }))
+
+  // Deep in the 10k landscape, an open part whose corner is off the screen (Search API, after a drag on the
+  // minimap) keeps its name tab off the frames' tabs held at the top left (Orders Area, Pricing Hub).
+  await page.setViewport({ width: 1440, height: 900 })
+  await open('model=synthetic&n=10000')
+  await page.evaluate(() => window.__spike.cam.set(183.895, 178.7005, 59.8492))
+  await sleep(600)
+  const tabs = await page.evaluate(() => window.__spike.renderer.badges.filter(b => b[3] >= 15 && b[1] < 220).map(b => b.map(Math.round)))
+  const stacked = tabs.flatMap((a, k) => tabs.slice(k + 1).filter(b => a[0] < b[0] + b[2] - 1 && b[0] < a[0] + a[2] - 1 && a[1] < b[1] + b[3] - 1 && b[1] < a[1] + a[3] - 1).map(b => [a, b]))
+  check('name tabs at the top of the map never sit on one another', tabs.length >= 3 && stacked.length === 0, JSON.stringify({ tabs, stacked }))
+  await page.setViewport({ width: 1600, height: 1000 })
   await open('model=knights-of-darkness')
   await page.evaluate(() => window.__spike.fit(window.__spike.id('backend')))
   await landed()
