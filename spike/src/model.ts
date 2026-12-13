@@ -1,4 +1,4 @@
-import { newRelations, type Changes } from './changes'
+import { newRelations, parseChanges, type Changes } from './changes'
 
 export interface ElementJson {
   id: string
@@ -216,7 +216,7 @@ export class Tree {
       this.relTraceable.push(kind === 'runtime' && ran.has(top(s)) && !!this.els[s].metadata?.path)
     }
     this.rels = Int32Array.from(pairs)
-    this.changed = model.changed ?? null
+    this.changed = parseChanges(model.changed)
     this.relNew = newRelations(this, this.changed)
   }
 

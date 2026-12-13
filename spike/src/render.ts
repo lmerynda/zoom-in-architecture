@@ -6,6 +6,7 @@ import { drawGlyph, glyphOf, GLYPHS, type Glyph } from './icons'
 import { heatColor, type Lens } from './lens'
 import { CARD_W, HEADER, openScale, PAD, type World } from './layout'
 import { aggregateEdges, arrowLabel, kindName, type EvidenceJson, type ShownEdge, type Tree } from './model'
+import { revealed } from './overlay'
 
 const FONT = 'ui'
 const FONT_PX = 32
@@ -217,7 +218,7 @@ export class Renderer {
     this.glyphs = tree.els.map((e, i) => (i ? glyphOf(e) : null))
     this.makeTextures()
     for (let d = 0; d <= tree.maxDepth; d++) { const c = new Container(); this.cardLayers.push(c); this.stage.addChild(c) }
-    this.stage.addChild(this.edgeG, this.hotEdgeG, this.fxG, this.chipLayer)
+    this.stage.addChild(this.edgeG, this.hotEdgeG, this.overlay, this.fxG, this.chipLayer)
     for (let d = 0; d <= tree.maxDepth; d++) { const c = new Container(); this.textLayers.push(c); this.stage.addChild(c) }
   }
 
@@ -882,9 +883,11 @@ export class Renderer {
     const sel = this.selected > 0
 
     const drawn: { e: ShownEdge; kind: Kind; pts: number[]; sOn: boolean; tOn: boolean }[] = []
+    const muted = this.mutedLines()
     for (const e of edges) {
       const sOn = this.onScreen(e.s), tOn = this.onScreen(e.t)
       if (!sOn && !tOn) continue
+      if ((muted.get(Math.min(e.s, e.t) * this.tree.size + Math.max(e.s, e.t)) ?? 0) >= e.count) continue
       const sr = this.screenRect(e.s), tr = this.screenRect(e.t)
       if (Math.max(sr[2], tr[2]) < 6) continue
       // Only relations crossing the focus boundary light up, decided per folded relation.
@@ -940,7 +943,8 @@ export class Renderer {
       paths[kind].push(clipped)
       const w = warned.get(Math.min(e.s, e.t) * this.tree.size + Math.max(e.s, e.t))
       // A new arrow keeps its dash: a call no test made is still one, new or not.
-      if (e.fresh && this.lens?.name === 'changed') fresh.push(...(e.typesOnly || (e.runtime && e.traceable && !e.seen) ? dashes(clipped) : [clipped]))
+      // It draws into place from its source while freshReveal grows (overlay.ts).
+      if (e.fresh && this.lens?.name === 'changed') { const p = revealed(clipped, this.freshReveal); if (p.length >= 4) fresh.push(...(e.typesOnly || (e.runtime && e.traceable && !e.seen) ? dashes(p) : [p])) }
       this.lines.push({ s: e.s, t: e.t, count: hot ? e.focusCount : e.count, pts: clipped })
       // A line is as thick as what it carries: the weight shows without reading labels.
       const tier = weightTier(hot ? e.focusCount : e.count)
@@ -1118,6 +1122,27 @@ export class Renderer {
         const key = Math.min(a, b) * n + Math.max(a, b)
         if ((out.get(key) ?? 0) < level) out.set(key, level)
       }
+    }
+    return out
+  }
+
+  // --- Investigations (overlay.ts draws into `overlay`): what a preview takes off the map.
+  /** Drawn with the arrows, under the focus outlines: ghost routes, a cycle's two ways, highlighted siblings. */
+  readonly overlay = new Graphics()
+  /** Relations a preview takes away (a what-if, the structure before): a line carrying only these is not drawn. */
+  mute: Set<number> | null = null
+  /** How much of each arrow new since the upload before is drawn green, 0 to 1: they draw into place. */
+  freshReveal = 1
+  /** Per shown line, by its ends' key, how many muted relations it carries. */
+  private mutedLines(): Map<number, number> {
+    const out = new Map<number, number>()
+    if (!this.mute) return out
+    const n = this.tree.size, r = this.tree.rels
+    for (const k of this.mute) {
+      const a = this.rep(r[k * 2]), b = this.rep(r[k * 2 + 1])
+      if (a === b) continue
+      const key = Math.min(a, b) * n + Math.max(a, b)
+      out.set(key, (out.get(key) ?? 0) + 1)
     }
     return out
   }

@@ -21,6 +21,7 @@
     { "id": "viewer.rendering", "kind": "component", "title": "Rendering", "description": "Draws only what the camera sees at its zoom, with lenses (size, coupling, churn).", "files": ["spike/src/render.ts", "spike/src/camera.ts", "spike/src/lens.ts", "spike/src/icons.ts"] },
     { "id": "viewer.code", "kind": "component", "title": "Code view", "description": "Past a file card, its own source: a minimap first, then coloured, readable lines with the graph's marked and cited lines.", "files": ["spike/src/code.ts", "spike/src/syntax.ts"] },
     { "id": "viewer.problems", "kind": "component", "title": "Problems", "description": "Finds cycles between parts, uses against the grain of the layers the map's names give, and the heaviest couplings; lists them under the outline and marks them on the map.", "files": ["spike/src/problems.ts"] },
+    { "id": "viewer.investigations", "kind": "component", "title": "Investigations", "description": "The journey bar under the top bar (a request's route, the problems, what changed), what they draw over the map (routes, ghost routes, the structure before), a what-if that previews a cycle without its flagged uses, and why a card ranks where it does by coupling.", "files": ["spike/src/investigate.ts", "spike/src/journey.ts", "spike/src/overlay.ts", "spike/src/rank.ts"] },
     { "id": "viewer.recorder", "kind": "component", "title": "Video recorder", "description": "A second page that encodes frames sent by the recording script into a video with WebCodecs.", "files": ["spike/src/recorder.ts"] },
     { "id": "viewer.controls", "kind": "component", "title": "Controls", "description": "The controls: search, Back and Parent, stepping through a selection's relations, a context menu and the minimap.", "files": ["spike/src/controls/**", "spike/src/minimap.ts"] }
   ],
@@ -35,6 +36,7 @@
     { "title": "Lenses: size, coupling, churn", "nodes": ["viewer.rendering"] },
     { "title": "Coupling layout: each level ranked by connection", "nodes": ["viewer.layout"] },
     { "title": "Changed since the last upload", "nodes": ["service", "spike/src/changes.ts"] },
+    { "title": "Investigations: journey bar, what-if, why a rank", "nodes": ["viewer.investigations", "viewer.problems", "viewer.shell"] },
     { "title": "What the tests ran: end-to-end traces", "nodes": ["mapper.traces", "spike/src/traces.ts"] },
     { "title": "Live updates", "nodes": ["viewer.model", "mapper.cli", "service"] },
     { "title": "Video recording", "nodes": ["viewer.recorder"] }
@@ -55,14 +57,14 @@
     { "from": "spike/scripts/zoom.mjs", "to": "spike/scripts/store.mjs", "title": "uploads bundles, pulls maps (/upload, /maps)", "via": "HTTP",
       "evidence": ["spike/scripts/zoom.mjs:65", "spike/scripts/zoom.mjs:247", "spike/scripts/zoom.mjs:267", "spike/scripts/zoom.mjs:271", "spike/vite.config.ts:55", "spike/vite.config.ts:81", "spike/vite.config.ts:90"] },
     { "from": "spike/scripts/store.mjs", "to": "spike/src/main.ts", "title": "keeps models/<name>.json and index.json", "via": "HTTP",
-      "evidence": ["spike/scripts/store.mjs:39", "spike/src/main.ts:61", "spike/src/main.ts:135", "spike/src/main.ts:146", "spike/src/main.ts:1128", "spike/src/main.ts:1427"] },
+      "evidence": ["spike/scripts/store.mjs:39", "spike/src/main.ts:62", "spike/src/main.ts:136", "spike/src/main.ts:147", "spike/src/main.ts:1153", "spike/src/main.ts:1454"] },
     { "from": "spike/src/main.ts", "to": "spike/scripts/store.mjs", "title": "reads cited lines for the details panel (/source)", "via": "HTTP",
-      "evidence": ["spike/src/main.ts:661", "spike/vite.config.ts:107"] },
+      "evidence": ["spike/src/main.ts:684", "spike/vite.config.ts:107"] },
     { "from": "spike/scripts/store.mjs", "to": "spike/src/models.ts", "title": "lists models in index.json", "via": "HTTP",
       "evidence": ["spike/scripts/store.mjs:39", "spike/src/models.ts:14"] },
     { "from": "spike/src/code.ts", "to": "spike/scripts/store.mjs", "title": "reads a file's uploaded source (/source)", "via": "HTTP",
       "evidence": ["spike/src/code.ts:230", "spike/vite.config.ts:107"] },
     { "from": "spike/scripts/extract-likec4.mjs", "to": "spike/src/main.ts", "title": "extracts sample models", "via": "File",
-      "evidence": ["spike/scripts/store.mjs:39", "spike/src/main.ts:61"] }
+      "evidence": ["spike/scripts/store.mjs:39", "spike/src/main.ts:62"] }
   ]
 }

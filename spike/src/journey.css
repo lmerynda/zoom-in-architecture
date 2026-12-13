@@ -1,0 +1,82 @@
+/* The investigation path (journey.ts): one row under the top bar, over the map's own column. */
+#journey { position: fixed; z-index: 13; top: calc(var(--bar, 52px) + 6px); left: 12px; right: 12px; display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; background: #090c14; border: 1px solid var(--line); border-radius: 10px; box-sizing: border-box; min-width: 0; }
+#journey[hidden] { display: none; }
+@media (min-width: 1100px) { #journey { right: calc(var(--pw) + 36px); } }
+/* Under the journey, the lens legend keeps clear of it on a narrow screen. */
+@media (max-width: 1099px) { body.journeying .lens-legend { top: calc(var(--bar, 52px) + var(--journey, 0px) + 12px); } }
+
+#journey .j-head { display: flex; flex-direction: column; flex: none; max-width: 30%; min-width: 0; }
+#journey .j-kind { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+#journey .j-title { color: var(--focus); font: 600 13px/1.3 ui-monospace, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#journey .j-legend { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+#journey .j-stops { display: flex; gap: 6px; list-style: none; margin: 0; padding: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+#journey .j-stops li { display: flex; align-items: center; flex: none; }
+/* A route's stops follow one another: an arrow between each. */
+#journey .j-route li + li::before { content: '→'; color: var(--dim); margin-right: 6px; }
+#journey .j-stop { display: flex; flex-direction: column; align-items: flex-start; max-width: 260px; min-height: 36px; justify-content: center; text-align: left; background: none; border: 1px solid var(--line); border-radius: 7px; color: var(--text); font: inherit; padding: 2px 9px; cursor: pointer; }
+#journey .j-stop:hover { background: var(--sel); }
+#journey .j-stop .j-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#journey .j-stop small { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#journey .j-stop[aria-current="step"] { border-color: var(--focus); background: rgba(248, 250, 252, 0.1); color: var(--focus); }
+#journey .j-stop[aria-current="step"] .j-label { font-weight: 600; }
+/* Seen running in the project's tests: green, solid. Read from code only: dashed and dim. */
+#journey .t-observed { border-color: rgba(110, 231, 183, 0.55); }
+#journey .t-observed .j-label::before { content: '● '; color: var(--ok); }
+#journey .t-inferred { border-style: dashed; }
+#journey .t-inferred .j-label::before { content: '○ '; color: var(--dim); }
+#journey .t-added { border-color: rgba(74, 222, 128, 0.55); }
+#journey .t-added .j-label::before { content: '+ '; color: #4ade80; }
+#journey .t-removed { border-style: dashed; }
+#journey .t-removed .j-label { text-decoration: line-through; color: var(--dim); }
+#journey .t-moved .j-label::before { content: '↷ '; color: var(--runtime); }
+#journey .t-cycle { border-left: 3px solid #f43f5e; }
+#journey .t-grain { border-left: 3px solid var(--out); }
+#journey .t-coupling { border-left: 3px solid rgba(148, 163, 184, 0.6); }
+
+#journey .j-nav { display: flex; align-items: center; gap: 4px; flex: none; }
+#journey .j-nav button, #journey .j-nav a { min-width: 32px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; background: none; border: 1px solid var(--line); border-radius: 7px; color: var(--text); font: inherit; padding: 0 8px; cursor: pointer; text-decoration: none; white-space: nowrap; }
+#journey .j-nav button:hover, #journey .j-nav a:hover { background: var(--sel); }
+#journey .j-pos { min-width: 44px; text-align: center; color: var(--dim); font: 11px ui-monospace, Consolas, monospace; }
+#journey .j-extra { color: var(--focus); }
+
+/* A phone, a short screen or 200%: one row, so the map keeps its room. The stops scroll sideways
+   (the current one in view); the title is in each stop's tooltip and the panel, so it gives way. */
+@media (max-width: 899px), (max-height: 520px) {
+  #journey { left: 6px; right: 6px; top: calc(var(--bar, 52px) + 4px); gap: 4px; padding: 3px 4px; }
+  #journey .j-head { display: none; }
+  #journey .j-stops { order: 0; }
+  #journey .j-nav { order: 1; gap: 2px; }
+  #journey .j-pos { min-width: 36px; }
+  #journey .j-stop { min-height: 32px; max-width: 180px; }
+  #journey .j-extra { max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (pointer: coarse) { #journey .j-nav button, #journey .j-nav a, #journey .j-stop { min-height: 40px; } }
+
+/* Held C: which structure the map shows. */
+.compare-banner { position: fixed; z-index: 14; left: 50%; transform: translateX(-50%); top: calc(var(--bar, 52px) + var(--journey, 0px) + 14px); padding: 6px 14px; background: #0b1220; border: 1px dashed var(--ghost, #cbd5e1); border-radius: 999px; color: var(--focus); font-size: 13px; white-space: nowrap; max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis; }
+.compare-banner[hidden] { display: none; }
+@media (min-width: 1100px) { .compare-banner { left: calc((100vw - var(--pw) - 24px) / 2); } }
+
+/* Panel controls the investigations add: a what-if, the Changed hold, Why #n?. */
+.d-whatif-toggle, .d-hold { margin-top: 8px; background: rgba(148, 163, 184, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 13px; padding: 4px 10px; min-height: 32px; border-radius: 6px; cursor: pointer; }
+.d-whatif-toggle[aria-pressed="true"], .d-hold[aria-pressed="true"] { background: var(--act); color: var(--act-ink); border-color: var(--act); }
+.d-hold { touch-action: none; user-select: none; -webkit-user-select: none; }
+.d-whatif p { margin: 6px 0 0; font-size: 13px; line-height: 1.45; }
+.d-whatif .d-whatif-gone { color: var(--ok); font-weight: 600; }
+.d-whatif .d-whatif-kept { color: var(--warn); font-weight: 600; }
+.d-why-rank { margin: 6px 0 4px; }
+.d-why-rank > summary { cursor: pointer; color: var(--focus); font-weight: 600; min-height: 28px; display: list-item; }
+.d-why-rank p { margin: 6px 0 0; font-size: 13px; line-height: 1.45; }
+.d-why-rank .d-rank-sum { color: var(--focus); }
+.d-why-rank .d-rank-part { font: 13px/1.45 ui-monospace, Consolas, monospace; font-size: 12px; }
+.d-why-rank ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.d-link { background: none; border: 0; padding: 0; color: var(--focus); font: inherit; text-decoration: underline; cursor: pointer; }
+.d-rank-table { margin-top: 8px; border-collapse: collapse; font-size: 13px; width: 100%; }
+.d-rank-table th, .d-rank-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); font-weight: 400; }
+.d-rank-table td.more { color: var(--focus); font-weight: 600; }
+.d-rank-table tr:first-child th { color: var(--dim); font-size: 11px; }
+@media (pointer: coarse) { .d-whatif-toggle, .d-hold, .d-why-rank > summary { min-height: 44px; } }
+.d-why-rank .d-rank-partners .d-rel { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; background: none; border: 0; border-radius: 5px; color: var(--text); font: inherit; padding: 4px 6px; cursor: pointer; }
+.d-why-rank .d-rank-partners .d-rel:hover { background: var(--sel); }
+.d-why-rank .d-rank-partners .d-rel span { color: var(--dim); white-space: nowrap; }

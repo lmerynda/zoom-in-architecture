@@ -98,6 +98,55 @@ try {
   check('the arrows new since then are drawn green', fresh.known >= 2 && fresh.drawn >= 2, JSON.stringify(fresh))
   await shot('3-changed-lens')
 
+  check('the store names the part that came and the file that moved', stored.parts?.added.some(p => p.id === 'server.store') && stored.moved?.some(m => m.path.endsWith('OrderRepository.java') && m.from === 'server.orders' && m.to === 'server.store'), JSON.stringify({ parts: stored.parts, moved: stored.moved }))
+  // What is gone: the arrow Orders → PostgreSQL, drawn as a ghost route between the two cards still here.
+  const drawn = await page.evaluate(() => {
+    const s = window.__spike, id = i => s.tree.els[i].id
+    return { ghosts: s.inv.drawn.routes.filter(r => r.ghost).map(r => `${id(r.a)}>${id(r.b)}`), reveal: s.renderer.freshReveal }
+  })
+  check('a removed arrow whose ends are still on the map is drawn as a ghost route', drawn.ghosts.includes('server.orders>db'), JSON.stringify(drawn))
+  check('the new arrows have drawn into place', drawn.reveal === 1, JSON.stringify(drawn))
+  // The changes as a journey under the bar, each a stop.
+  const jbar = () => page.evaluate(() => { const j = document.getElementById('journey'); return { shown: !j.hidden, kind: j.className, stops: [...j.querySelectorAll('.j-stop')].map(b => b.className.replace('j-stop ', '') + ':' + b.querySelector('.j-label').textContent), current: [...j.querySelectorAll('.j-stop')].findIndex(b => b.getAttribute('aria-current') === 'step') } })
+  const jb = await jbar()
+  check('the Changed lens puts every change on the journey bar, new, removed and moved told apart', jb.shown && jb.kind === 'j-changes' && jb.stops.length === Number(live.text.split(' ')[0]) && jb.stops.some(s => s.startsWith('t-removed:Orders → PostgreSQL')) && jb.stops.some(s => s.startsWith('t-moved:OrderRepository')) && jb.stops.some(s => s.startsWith('t-added:Order store')), JSON.stringify(jb))
+  // Holding C shows the structure before: the new arrows go, the removed one is back, the new part veiled, the moved file points home.
+  await page.evaluate(() => document.querySelector('#stage canvas').focus())
+  await page.keyboard.down('c')
+  await sleep(400)
+  const held = await page.evaluate(() => {
+    const s = window.__spike, id = i => s.tree.els[i].id
+    return { mute: s.renderer.mute?.size ?? 0, fresh: s.tree.relNew.filter(Boolean).length, drawnFresh: s.last().fresh, banner: document.querySelector('.compare-banner')?.hidden === false ? document.querySelector('.compare-banner').textContent : null, solid: s.inv.drawn.routes.filter(r => !r.ghost).map(r => `${id(r.a)}>${id(r.b)}`), veils: s.inv.drawn.veils.map(id), moved: s.inv.drawn.routes.filter(r => r.ghost && r.color === 0xc084fc).map(r => `${id(r.a)}>${id(r.b)}`) }
+  })
+  check('holding C takes the new arrows off the map and says the structure before is showing', held.mute === held.fresh && held.fresh > 0 && held.drawnFresh === 0 && /^The structure before/.test(held.banner ?? ''), JSON.stringify(held))
+  check('held, the removed arrow is drawn as it was, the new part veiled and the moved file pointing back to the part it left', held.solid.includes('server.orders>db') && held.veils.includes('server.store') && held.moved.some(m => m.endsWith('>server.orders')), JSON.stringify(held))
+  await shot('3b-hold-c')
+  await page.keyboard.up('c')
+  await sleep(300)
+  const released = await page.evaluate(() => ({ mute: window.__spike.renderer.mute, banner: document.querySelector('.compare-banner').hidden, fresh: window.__spike.last().fresh }))
+  check('letting go of C brings the structure now back', released.mute === null && released.banner && released.fresh > 0, JSON.stringify(released))
+  // The panel's hold button does the same for a pointer or a finger.
+  const btn = await page.evaluate(() => { const b = document.querySelector('#details .d-hold'); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })
+  await page.mouse.move(btn[0], btn[1])
+  await page.mouse.down()
+  await sleep(300)
+  const pressed = await page.evaluate(() => window.__spike.renderer.mute?.size ?? 0)
+  await page.mouse.up()
+  await sleep(200)
+  check('pressing and holding the panel’s button shows the structure before, letting go ends it', pressed > 0 && (await page.evaluate(() => window.__spike.renderer.mute === null)), String(pressed))
+  // A moved file's stop selects the file, and outlines it and the part it left.
+  await page.evaluate(() => [...document.querySelectorAll('#journey .j-stop')].find(b => b.classList.contains('t-moved')).click())
+  await sleep(1200)
+  const mv = await page.evaluate(() => { const s = window.__spike, id = i => s.tree.els[i].id; return { sel: s.tree.els[s.renderer.selected]?.metadata?.path ?? null, rings: s.inv.drawn.rings.length, current: [...document.querySelectorAll('#journey .j-stop')].findIndex(b => b.getAttribute('aria-current') === 'step') } })
+  check('a moved file’s stop selects it, outlines it and the part it left, and marks it current', mv.sel?.endsWith('OrderRepository.java') && mv.rings === 2 && mv.current >= 0, JSON.stringify(mv))
+  await page.evaluate(() => [...document.querySelectorAll('#journey .j-stop')].find(b => b.classList.contains('t-removed')).click())
+  await sleep(1300)
+  const rm = await page.evaluate(() => { const s = window.__spike, id = i => s.tree.els[i].id; return s.inv.drawn.rings.map(r => id(r.i)).sort() })
+  check('a removed arrow’s stop frames its two ends, outlined, with its ghost between them', JSON.stringify(rm) === JSON.stringify(['db', 'server.orders']), JSON.stringify(rm))
+  await shot('3c-removed-stop')
+  await page.evaluate(() => window.__spike.select(0))
+  await sleep(300)
+
   // A new endpoint in the list is a jump to the file that serves it.
   const jumped = await page.evaluate(async () => {
     const b = [...document.querySelectorAll('#details .d-changes button')].find(x => x.textContent.startsWith('DELETE'))

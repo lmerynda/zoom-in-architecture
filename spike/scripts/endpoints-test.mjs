@@ -296,6 +296,42 @@ try {
   await open(`${map}&view=requests&at=backend.market.e1`)
   check('a table written and read counts as both', /In tests: writes 4 tables, reads 3/.test((await panel()).text), (await panel()).text.slice(0, 900))
 
+  // The request as a journey under the bar: who calls it, its steps in order with their lines and stores, its response.
+  const route = () => page.evaluate(() => {
+    const j = document.getElementById('journey')
+    return { shown: !j.hidden, kind: j.className, route: !!j.querySelector('.j-stops.j-route'), title: j.querySelector('.j-title')?.textContent, stops: [...j.querySelectorAll('.j-stop')].map(b => ({ tone: [...b.classList].find(c => c.startsWith('t-')), label: b.querySelector('.j-label').textContent, sub: b.querySelector('small')?.textContent ?? '' })), current: [...j.querySelectorAll('.j-stop')].findIndex(b => b.getAttribute('aria-current') === 'step'), extra: j.querySelector('.j-extra')?.getAttribute('href') ?? null }
+  })
+  let jr = await route()
+  const steps = jr.stops.filter(s => s.tone === 't-observed' || s.tone === 't-inferred')
+  const want = await page.evaluate(() => { const s = window.__spike, t = s.tree, e = t.byId.get('backend.market.e1'); return { n: t.children[e].filter(c => t.els[c].metadata?.role === 'step').length, title: t.els[e].title } })
+  check('a selected request puts its route on the journey bar, a step per stop in order', jr.shown && jr.kind === 'j-request' && jr.route && jr.title === want.title && steps.length === want.n && want.n > 0, JSON.stringify(jr))
+  check('each step names its line, steps the tests ran set apart from steps read from code', steps.every(s => /line \d+/.test(s.sub)) && steps.some(s => s.tone === 't-observed'), JSON.stringify(steps))
+  check('the route ends in its response, and starts with who calls it', /^Response/.test(jr.stops.at(-1).label) && jr.stops.some(s => s.sub === 'calls it'), JSON.stringify(jr.stops.map(s => s.label)))
+  check('a store a step reaches is named on its stop', steps.some(s => / · .+/.test(s.sub)), JSON.stringify(steps.map(s => s.sub)))
+  const at = jr.stops.findIndex(s => s.tone === 't-observed' || s.tone === 't-inferred')
+  await page.evaluate(k => document.querySelectorAll('#journey .j-stop')[k].click(), at)
+  await sleep(1200)
+  const stepSel = await page.evaluate(() => { const s = window.__spike; return { role: s.tree.els[s.renderer.selected]?.metadata?.role, current: [...document.querySelectorAll('#journey .j-stop')].findIndex(b => b.getAttribute('aria-current') === 'step') } })
+  check('a step on the bar selects that step on the map and marks it current', stepSel.role === 'step' && stepSel.current === at, JSON.stringify(stepSel))
+  await page.focus('#journey .j-next')
+  await page.keyboard.press('Enter')
+  await sleep(900)
+  check('the bar’s → goes on to the next stop', (await route()).current === at + 1)
+  // Back in Architecture, the route stays on the bar, drawn between the cards it passes, with a way back.
+  const arch = await page.evaluate(() => [...document.querySelectorAll('#views a')].find(a => !/view=requests/.test(a.href))?.href)
+  await page.goto(arch, { waitUntil: 'load' })
+  await ready()
+  await page.waitForFunction(() => !document.getElementById('journey').hidden, { timeout: 15000 }).catch(() => {})
+  jr = await route()
+  const drawn = await page.evaluate(() => window.__spike.inv.drawn.routes.length)
+  check('switching to Architecture keeps the request’s route on the bar, current stop kept', jr.shown && jr.kind === 'j-request' && jr.title === want.title && jr.current === at + 1 && drawn > 0, JSON.stringify({ ...jr, drawn }))
+  check('and offers Resume in Requests, back at that request', /view=requests/.test(jr.extra ?? '') && /at=backend\.market\.e1/.test(jr.extra ?? ''), jr.extra)
+  await page.evaluate(() => document.querySelector('#stage canvas').focus())
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await sleep(300)
+  check('Esc leaves the route', !(await route()).shown)
+
   // A surface that arrives after a selection by keyboard is drawn, and focus stays on the heading.
   await page.setRequestInterception(true)
   const slow = r => { if (r.url().includes('knights-of-darkness.requests.json')) setTimeout(() => r.continue(), 2500); else r.continue() }

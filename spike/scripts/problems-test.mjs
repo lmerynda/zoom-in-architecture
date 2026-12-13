@@ -625,6 +625,75 @@ try {
   check('a use against the grain opens with its why, its flagged uses first, and its lines', /Against the grain$/.test(st.note ?? '') && /against the grain/.test(st.why ?? '') && st.flagged.length === st.flaggedWant && st.flagged.every(f => f.first && f.tag === 'flagged') && st.strongDrawn > 0, JSON.stringify(st))
   await shot('gw-grain')
 
+  // The problems as a journey under the bar, a cycle as its two ways, and what the graph says without its flagged uses.
+  await open('model=knights-of-darkness')
+  await page.evaluate(() => window.__spike.openProblem(0))
+  await landed()
+  const bar = () => page.evaluate(() => {
+    const j = document.getElementById('journey'), s = window.__spike
+    return { shown: !j.hidden, kind: j.className, stops: j.querySelectorAll('.j-stop').length, current: [...j.querySelectorAll('.j-stop')].findIndex(b => b.getAttribute('aria-current') === 'step'), pos: j.querySelector('.j-pos')?.textContent, routes: s.inv.drawn.routes.map(r => ({ ghost: !!r.ghost, red: r.color === 0xf87171, side: r.side })) }
+  })
+  let jb = await bar()
+  const count = (await state()).total
+  check('an open problem puts the list of problems on the journey bar, this one current', jb.shown && jb.kind === 'j-problems' && jb.stops === count && jb.current === 0 && jb.pos === `1 / ${count}`, JSON.stringify(jb))
+  const ring = await page.evaluate(() => window.__spike.problems.list[0].ring.length - 1)
+  check('a cycle is drawn as its ways round, the flagged one red, side by side', jb.routes.length === ring && jb.routes.filter(r => r.red).length >= 1 && jb.routes.every(r => r.side === 6 && !r.ghost), JSON.stringify(jb.routes))
+  await page.evaluate(() => document.querySelectorAll('#journey .j-stop')[2].click())
+  await landed()
+  check('a stop on the bar opens that problem', (await state()).at === 2 && (await bar()).current === 2)
+  await page.evaluate(() => document.querySelector('#journey .j-prev').click())
+  await landed()
+  check('the bar’s ← opens the previous problem', (await state()).at === 1)
+  await page.evaluate(() => window.__spike.openProblem(0))
+  await landed()
+  const listed = (await state()).total
+  await page.click('.d-whatif-toggle')
+  await sleep(400)
+  const wi = await page.evaluate(() => {
+    const s = window.__spike, p = s.problems.list[0], d = document.querySelector('.d-whatif')
+    return { mute: s.renderer.mute ? [...s.renderer.mute].sort().join() : null, rels: [...p.rels].sort().join(), text: d?.innerText ?? '', pressed: document.querySelector('.d-whatif-toggle').getAttribute('aria-pressed'), open: s.renderer.warn?.open.size, routes: s.inv.drawn.routes.map(r => !!r.ghost) }
+  })
+  check('What if takes the flagged uses off the map and says whether the cycle survives, as the graph’s answer only', wi.mute === wi.rels && wi.pressed === 'true' && /this cycle (is gone|is still found)/.test(wi.text) && /Cycles in .+: \d+ now, \d+ after/.test(wi.text) && /cannot say a refactoring/.test(wi.text), JSON.stringify(wi))
+  check('the flagged way turns into a ghost route and loses its strong mark', wi.open === 0 && wi.routes.includes(true), JSON.stringify(wi))
+  check('the preview changes neither the map nor its problems', (await state()).total === listed && (await page.evaluate(() => window.__spike.problems.list.length)) === listed)
+  await shot('kod-whatif')
+  await key('Escape')
+  const ended = await page.evaluate(() => ({ mute: window.__spike.renderer.mute, note: !!document.querySelector('.d-problem'), pressed: document.querySelector('.d-whatif-toggle')?.getAttribute('aria-pressed'), strong: window.__spike.renderer.warn?.open.size }))
+  check('Esc ends the preview first, the problem still open with its marks back', ended.mute === null && ended.note && ended.pressed === 'false' && ended.strong > 0, JSON.stringify(ended))
+  await page.click('.d-whatif-toggle')
+  await sleep(200)
+  await page.evaluate(() => document.querySelector('#journey .j-next').click())
+  await landed()
+  check('moving to another problem ends the preview', await page.evaluate(() => window.__spike.renderer.mute === null && window.__spike.problemAt === 1))
+  await key('Escape')
+  check('Esc puts the problem down, and its journey with it', !(await bar()).shown && !(await state()).note)
+
+  // Coupling: why a card ranks where it does, apart from any problem.
+  await open('model=knights-of-darkness&layout=coupling')
+  await key('.')
+  const why = await page.evaluate(() => {
+    const d = document.querySelector('.d-why-rank')
+    if (!d) return null
+    d.open = true
+    return { summary: d.querySelector('summary').textContent, rank: window.__spike.renderer.ranking.rank[window.__spike.renderer.selected] }
+  })
+  await sleep(300)
+  const told = await page.evaluate(() => {
+    const d = document.querySelector('.d-why-rank'), s = window.__spike
+    return { text: d.innerText, partners: d.querySelectorAll('.d-rank-partners li').length, rings: s.inv.drawn.rings.length }
+  })
+  check('a card ranked by coupling explains its rank: breadth, volume and their sum', why?.summary === `Why #${why?.rank}?` && /Breadth \d\.\d\d: reaches \d+ of \d+ siblings/.test(told.text) && /Volume \d\.\d\d: \d+ relations? across its edge/.test(told.text) && /Rank score \d\.\d\d = breadth/.test(told.text), JSON.stringify({ why, told }))
+  check('open, the siblings it reaches are outlined on the map, one per row', told.partners > 0 && told.rings === told.partners, JSON.stringify(told))
+  check('it names its strongest relationship, and tells the Coupling lens apart from rank, and centrality from guilt', /Strongest relationship: with .+, \d+ relations?/.test(told.text) && /Coupling colour lens shades by relations crossing/.test(told.text) && /Central is not guilty/.test(told.text), told.text)
+  await page.evaluate(() => [...document.querySelectorAll('.d-why-rank button')].find(b => b.textContent.startsWith('Compare with'))?.click())
+  await sleep(300)
+  const cmp = await page.evaluate(() => ({ rows: [...document.querySelectorAll('.d-rank-table tr')].map(r => r.firstElementChild.textContent), cols: document.querySelectorAll('.d-rank-table tr:first-child th').length, cyan: window.__spike.inv.drawn.rings.filter(r => r.color === 0x22d3ee).length }))
+  check('Compare with #2 sets the next card’s parts beside it and outlines its siblings too', cmp.cols === 3 && ['Siblings reached', 'Relations', 'Breadth', 'Volume', 'Score'].every(r => cmp.rows.includes(r)) && cmp.cyan > 0, JSON.stringify(cmp))
+  await shot('kod-why-rank')
+  await page.evaluate(() => [...document.querySelectorAll('.d-why-rank .d-link')].find(b => b.textContent.startsWith('Open its'))?.click())
+  await sleep(400)
+  check('the strongest relationship opens its arrow, with its lines', await page.evaluate(() => document.querySelector('#details .d-kind')?.textContent === 'Arrow' && document.querySelectorAll('#details .d-edge li[data-rel]').length > 0))
+
   check('no page errors', errors.length === 0, errors.join('\n'))
 } catch (e) {
   failed++
