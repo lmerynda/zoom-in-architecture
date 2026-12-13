@@ -387,7 +387,8 @@ async function main() {
     let opens = 0
     for (const n of nodes) for (let c = tree.parent[n]; c > 0; c = tree.parent[c]) opens = Math.max(opens, ((OPEN_A + OPEN_B) / 2 + 6) / (CARD_W * openScale(world, c)))
     let best = { z: 0, x: 0, y: 0 }
-    for (const [l, t, rr, b] of freeFrames()) {
+    // Cards, not the whole map: the minimap shows once the view lands, so they keep clear of it.
+    for (const [l, t, rr, b] of freeFrames(false)) {
       const all = box(nodes), fw = Math.max(40, rr - l) - 32, fh = Math.max(40, b - t) - 32
       const fits = Math.min(most, fw / Math.max(1e-9, all.x1 - all.x0), fh / Math.max(1e-9, all.y1 - all.y0))
       // Too far apart to show both open: the first (a problem's flagged side) is framed in half the
@@ -1568,7 +1569,7 @@ async function main() {
   }, () => cam.w)
   const overview = new Overview(cam, { tree: () => tree, here: () => renderer.breadcrumb().at(-1) ?? 0, frame: i => frameNow(i), now, blocked: () => reader.isOpen || wire.isOpen })
   controls = installControls({
-    app, tree, world, cam, renderer, minimap, overview, lenses, coupling, setLens, select, fit, now, zoomLimit, zoomFloor, read, code, rows: () => rows, places, pickEdge: l => pickEdge(l, { follow: true }), edgeOpen, stepProblem, focusPanel: () => focusHeading(),
+    app, tree, world, cam, renderer, minimap, overview, lenses, coupling, setLens, select, frameCards: flyToCards, freeFrames: () => freeFrames(), fit, now, zoomLimit, zoomFloor, read, code, rows: () => rows, places, pickEdge: l => pickEdge(l, { follow: true }), edgeOpen, stepProblem, focusPanel: () => focusHeading(),
     // One layer at a time: the reader, then a followed wire a step at a time.
     // then an investigation preview or journey.
     closeTop: () => { if (reader.isOpen) { reader.close(); return true } return wire.back() || inv.escape() },

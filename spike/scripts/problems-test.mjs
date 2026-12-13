@@ -711,6 +711,34 @@ try {
   await sleep(400)
   check('the strongest relationship opens its arrow, with its lines', await page.evaluate(() => document.querySelector('#details .d-kind')?.textContent === 'Arrow' && document.querySelectorAll('#details .d-edge li[data-rel]').length > 0))
 
+  // Rank, its Why and its comparison frame the cards compared, at their level, clear of the panel:
+  // never the selected card's inside (this repo's own map, where #1 is a large container).
+  await page.setViewport({ width: 1440, height: 900 })
+  await open('model=zoom-in-architecture&layout=coupling')
+  await landed()
+  const framedRank = () => page.evaluate(() => {
+    const s = window.__spike, R = s.renderer, t = s.tree, sel = R.selected, rank = R.ranking.rank, frames = s.freeFrames()
+    const seen = i => { const [x, y, w, h] = R.screenRectOf(i); return frames.some(([l, top, r, b]) => x >= l - 1 && y >= top - 1 && x + w <= r + 1 && y + h <= b + 1) }
+    const want = rank[sel] === 1 ? 2 : rank[sel] - 1, rival = t.children[t.parent[sel]].find(k => rank[k] === want)
+    const partners = [...document.querySelectorAll('.d-rank-partners b')].map(b => t.children[t.parent[sel]].find(k => t.els[k].title === b.textContent))
+    return { sel: t.els[sel].title, rival: t.els[rival].title, inside: R.breadcrumb().includes(sel), pair: seen(sel) && seen(rival), partners: partners.filter(k => k > 0 && !seen(k)).map(k => t.els[k].title) }
+  })
+  await key('.')
+  const ranked = await framedRank()
+  await page.click('.d-why-rank summary')
+  await sleep(200)
+  await landed()
+  const whyFramed = await framedRank()
+  await page.evaluate(() => [...document.querySelectorAll('.d-why-rank button')].find(b => b.textContent.startsWith('Compare with')).click())
+  await sleep(200)
+  await landed()
+  const compared = await framedRank()
+  await shot('coupling-compare-framed')
+  check('. frames the #1 beside the card it is compared with, not its inside', !ranked.inside && ranked.pair, JSON.stringify(ranked))
+  check('Why frames the card with the siblings it reaches', !whyFramed.inside && whyFramed.partners.length === 0, JSON.stringify(whyFramed))
+  check('Compare frames the two cards compared together', !compared.inside && compared.pair, JSON.stringify(compared))
+  await page.setViewport({ width: 1600, height: 1000 })
+
   check('no page errors', errors.length === 0, errors.join('\n'))
 } catch (e) {
   failed++

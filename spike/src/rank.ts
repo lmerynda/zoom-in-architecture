@@ -37,11 +37,14 @@ export interface WhyActions {
   /** Opens the arrow between two cards: every relation it carries, each with its lines. */
   inspect: (a: number, b: number) => void
   select: (i: number) => void
+  /** Frames cards together at their level: the card and those its Why or its comparison is about. */
+  frame: (cards: number[]) => void
 }
 
 /**
  * "Why #1?": a fold under the card's rank in its panel. Open, it explains the rank and the map
- * outlines the siblings it reaches; Compare with #2 sets the next card's parts beside it.
+ * outlines the siblings it reaches and frames the card among them; Compare with #2 sets the next
+ * card's parts beside it and frames the two together.
  */
 export function whyRank(tree: Tree, i: number, w: Float64Array, key: Float64Array, rank: Int32Array, act: WhyActions, open = false): HTMLElement {
   const p = rankParts(tree, i, w, key, rank)
@@ -90,11 +93,18 @@ export function whyRank(tree: Tree, i: number, w: Float64Array, key: Float64Arra
       cmp.textContent = on ? `Hide #${rank[other]}` : `Compare with #${rank[other]}`
       compareBox.replaceChildren(...(on ? [compareTable(tree, p, i, rankParts(tree, other, w, key, rank), other, act)] : []))
       act.highlight(p.partners.map(q => q.sibling), on ? rankParts(tree, other, w, key, rank).partners.map(q => q.sibling) : null)
+      if (on) act.frame([i, other])
     }
     lines.push(cmp, compareBox)
   }
   box.append(...lines)
-  box.addEventListener('toggle', () => act.highlight(box.open ? p.partners.map(q => q.sibling) : [], null))
+  // Opened by the reader, not rebuilt open with the panel, the map shows the card among the siblings it reaches.
+  let rebuilt = open
+  box.addEventListener('toggle', () => {
+    act.highlight(box.open ? p.partners.map(q => q.sibling) : [], null)
+    if (box.open && !rebuilt) act.frame([i, ...p.partners.map(q => q.sibling)])
+    rebuilt = false
+  })
   box.open = open
   return box
 }

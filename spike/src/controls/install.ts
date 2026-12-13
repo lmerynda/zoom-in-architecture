@@ -10,6 +10,7 @@ import type { PanelRows } from '../details'
 import { endpointOf, type Api, type ApiFilter } from '../endpoints'
 import type { Renderer } from '../render'
 import type { Places } from '../places'
+import { rival } from '../rank'
 import { same, type View } from './logic'
 import { Help, Menu, Palette, Toast, Tooltip, type Command } from './ui'
 import type { WireState } from '../wire'
@@ -28,6 +29,10 @@ export interface Ctx {
   coupling: boolean
   setLens: (name: LensName) => void
   select: (i: number) => void
+  /** Flight to cards framed together in the screen's free frame, each drawn as itself (no history). */
+  frameCards: (nodes: number[]) => void
+  /** The screen's free frames, as [left, top, right, bottom]: what the bar, the panels and the minimap leave. */
+  freeFrames: () => [number, number, number, number][]
   /** Flight to an element, framing it (no history; use `go`). */
   fit: (i: number) => void
   /** How far the wheel may zoom in at a screen point: past it, what is under the cursor has nothing more to show. */
@@ -150,12 +155,10 @@ export function installControls(c: Ctx) {
     for (const n of nodes) { x0 = Math.min(x0, r[n * 4]); y0 = Math.min(y0, r[n * 4 + 1]); x1 = Math.max(x1, r[n * 4] + r[n * 4 + 2]); y1 = Math.max(y1, r[n * 4 + 1] + r[n * 4 + 3]) }
     cam.flyTo(x0, y0, x1 - x0, y1 - y0, c.now(), 0.7)
   }
-  /** Whether card n is wholly on screen, clear of the panels. */
+  /** Whether card n is wholly in one of the screen's free frames: below the bar, clear of the panels and the minimap. */
   const inView = (n: number) => {
     const [x, y, w, h] = renderer.screenRectOf(n)
-    const panel = document.getElementById('details')
-    const right = panel && !panel.hidden ? panel.getBoundingClientRect().left : cam.w
-    return x >= 0 && y >= 0 && x + w <= right && y + h <= cam.h
+    return c.freeFrames().some(([l, t, r, b]) => x >= l && y >= t && x + w <= r && y + h <= b)
   }
 
   /**
@@ -176,7 +179,11 @@ export function installControls(c: Ctx) {
     const next = siblings[at < 0 ? 0 : (at + step + siblings.length) % siblings.length]
     leave()
     c.select(next)
-    if (!inView(next)) frame([next])
+    // A rank compares a card with its siblings: it is framed beside the one it is compared with, at
+    // their level, not on its own (a large container would fill the view with its inside).
+    const other = rival(tree, next, rank)
+    const pair = other > 0 ? [next, other] : [next]
+    if (!pair.every(inView)) c.frameCards(pair)
     toast.show(`#${rank[next]} of ${siblings.length} · ${tree.els[next].title} · ${weight[next]} relation${weight[next] === 1 ? '' : 's'}`, '. next · , back')
   }
 
