@@ -27,7 +27,10 @@ export interface PanelActions extends ApiActions {
   /** The pages whose code calls an endpoint (by its Requests id), as Architecture cards. */
   callingPages: (endpoint: string) => Promise<{ id: string; title: string }[]>
   /** Goes to an Architecture card by id: selected here, or across to Architecture from Requests. */
-  part: (id: string) => void}
+  part: (id: string) => void
+  /** Lights on the map the wire between a and b (b -1: none), as a row of a's panel is pointed at. */
+  hover: (a: number, b: number, dir: 'out' | 'in') => void
+}
 
 /** Every relation between the subtrees of a and b, both directions, as relation indices. */
 export function relationsAcross(tree: Tree, a: number, b: number): number[] {
@@ -117,8 +120,12 @@ export interface PanelRows { uses: number[]; usedBy: number[]; mark: (dir: 'uses
 const EMPTY: PanelRows = { uses: [], usedBy: [], mark: () => {} }
 
 /**
- * The details panel for the selected element: what it is, where it sits, its file, and every
- * relation it has as one line each, Uses then Used by. A line's cited code opens on click.
+ * The inspector for the selected element, most telling first: what it is (kind, and its
+ * technology or a file's path), one line on what it does, the way in (Enter, Read code), a row
+ * of counts, then its connections, Outgoing then Incoming, one row per card on the other side. A
+ * row's name travels there, its count of relations inspects them, and pointing at it lights its
+ * wire on the map. What the tests saw, its surface, tags and steps follow; an endpoint's effect
+ * comes before its connections, as it is what an endpoint is for.
  */
 export function renderDetails(panel: HTMLElement, tree: Tree, relationsOf: (i: number) => { out: Rel[]; inn: Rel[] }, i: number, act: PanelActions, rank?: string, surface: Surface | null = null): PanelRows {
   panel.classList.remove('outline')
@@ -127,8 +134,11 @@ export function renderDetails(panel: HTMLElement, tree: Tree, relationsOf: (i: n
   const e = tree.els[i]
   const path: number[] = []
   for (let a = tree.parent[i]; a > 0; a = tree.parent[a]) path.unshift(a)
+  const file = e.metadata?.path
   const head = el('div', 'd-head')
   head.append(el('span', 'd-kind', kindWord(tree, i)), el('h2', '', e.title))
+  const sub = file ? el('code', 'd-filepath', file) : e.technology ? el('span', 'd-sub', e.technology) : null
+  if (sub) { sub.title = sub.textContent ?? ''; head.append(sub) }
   const crumbs = el('nav', 'd-path')
   crumbs.setAttribute('aria-label', 'Inside')
   for (const a of path) {
@@ -136,17 +146,25 @@ export function renderDetails(panel: HTMLElement, tree: Tree, relationsOf: (i: n
     b.onclick = () => act.go(a)
     crumbs.append(b)
   }
+  const endpoint = !!endpointOf(e) && tree.children[i].length > 0
 
-  // A file: where it is, how big, and the way into its code.
-  const file = e.metadata?.path
-  const fileBox: HTMLElement[] = []
+  // One line on what it does; the rest one press away, so the connections come up.
+  const desc: HTMLElement[] = []
+  const text = e.description?.replace(/\s+/g, ' ').trim()
+  if (text && !endpoint) {
+    const p = el('p', 'd-desc', text)
+    desc.push(p)
+    if (text.length > 110) {
+      const more = el('button', 'd-more-text', 'More')
+      more.setAttribute('aria-expanded', 'false')
+      more.onclick = () => { const open = p.classList.toggle('open'); more.textContent = open ? 'Less' : 'More'; more.setAttribute('aria-expanded', String(open)) }
+      desc.push(more)
+    }
+  }
+
+  // The way in: Read code for a file, Enter for a part.
+  const actions = el('div', 'd-actions')
   if (file) {
-    const box = el('div', 'd-file')
-    const lines = Number(e.metadata?.lines), ext = file.match(/\.(\w+)$/)?.[1]
-    const p = el('code', 'd-filepath', file)
-    p.title = file
-    const facts = el('span', 'd-facts', [lines > 0 ? `${lines} line${lines === 1 ? '' : 's'}` : '', ext ?? ''].filter(Boolean).join(' · '))
-    const actions = el('div', 'd-actions')
     const read = el('button', 'primary', 'Read code')
     read.onclick = () => act.read(i)
     const start = Number(e.metadata?.span?.split('-')[0]) || 0
@@ -156,22 +174,31 @@ export function renderDetails(panel: HTMLElement, tree: Tree, relationsOf: (i: n
       void navigator.clipboard?.writeText(text).then(() => { copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy path' }, 1200) }, () => {})
     }
     actions.append(read, copy)
-    box.append(p, facts, actions)
-    fileBox.push(box)
   } else if (tree.children[i].length) {
-    const actions = el('div', 'd-actions')
-    const inBtn = el('button', 'primary', 'Go in')
+    const inBtn = el('button', 'primary', `Enter ${kindName(e) || 'it'}`)
     inBtn.onclick = () => act.enter(i)
     actions.append(inBtn)
-    fileBox.push(actions)
   }
 
   const tags = el('div', 'd-tags')
   for (const f of e.features ?? []) tags.append(el('span', 'feat', f))
-  for (const t of [e.technology, ...e.tags.map(t => '#' + t)].filter(Boolean)) tags.append(el('span', '', t))
+  for (const t of [file ? e.technology : '', ...e.tags.map(t => '#' + t)].filter(Boolean)) tags.append(el('span', '', t))
 
   const { out, inn } = relationsOf(i)
   const uses = relationRows(tree, i, out), usedBy = relationRows(tree, i, inn)
+
+  // The counts: how big (its files, or a file's lines), how many cards use it, how many it uses.
+  const stat = (n: number, one: string, many = `${one}s`) => { const s = el('span'); s.append(el('b', '', count(n)), ` ${n === 1 ? one : many}`); return s }
+  const lines = Number(e.metadata?.lines)
+  let nfiles = 0
+  const walk = (n: number) => { for (const k of tree.children[n]) { if (tree.els[k].metadata?.path) nfiles++; walk(k) } }
+  walk(i)
+  const stats = el('div', 'd-stats')
+  stats.setAttribute('aria-label', 'Counts')
+  if (file && lines > 0) stats.append(stat(lines, 'line'))
+  else if (nfiles) stats.append(stat(nfiles, 'file'))
+  stats.append(stat(usedBy.length, 'consumer'), stat(uses.length, 'use'))
+
   const buttons: Record<'uses' | 'usedBy', HTMLElement[]> = { uses: [], usedBy: [] }
   const section = (title: string, cls: 'out' | 'in', key: 'uses' | 'usedBy', rows: RelationRow[]) => {
     const box = el('section', `d-rels ${cls}`)
@@ -180,10 +207,12 @@ export function renderDetails(panel: HTMLElement, tree: Tree, relationsOf: (i: n
     const list = el('ul')
     for (const r of rows) {
       const li = el('li')
+      const other = tree.els[r.other].title
+      // The name: travel there.
       const b = el('button', 'd-rel')
-      b.append(el('i', '', cls === 'out' ? '→' : '←'), el('b', '', tree.els[r.other].title))
+      b.append(el('i', '', cls === 'out' ? '→' : '←'), el('b', '', other))
       if (r.names.length) b.append(el('span', '', r.names.length > 3 ? `${r.names.slice(0, 3).join(', ')} +${r.names.length - 3}` : r.names.join(', ')))
-      b.title = `${title === 'Uses' ? 'Uses' : 'Used by'} ${tree.els[r.other].title}: go there`
+      b.title = `${cls === 'out' ? 'Uses' : 'Used by'} ${other}: go there`
       const across = relationsAcross(tree, i, r.other), n = across.length
       // A partly tested arrow says so: how many of the calls the trace could see it saw.
       const tally = traceTally(tree, across)
@@ -191,9 +220,9 @@ export function renderDetails(panel: HTMLElement, tree: Tree, relationsOf: (i: n
       else if (r.seen) { const tag = el('em', 'd-seen-tag', 'seen in tests'); tag.title = `The project's own tests left evidence of ${plural(r.seen, 'relation')} here. Inspect says what the trace counted for each.`; b.append(tag) }
       b.onclick = () => act.go(r.other)
       li.append(b)
-      // The arrow's own evidence, by keyboard as well as by clicking the arrow on the map.
-      const why = el('button', 'd-inspect', `Inspect ${n} relation${n === 1 ? '' : 's'}`)
-      why.setAttribute('aria-label', `Inspect the ${n} relation${n === 1 ? '' : 's'} between ${e.title} and ${tree.els[r.other].title}`)
+      // The relation: every relation between the two, both directions, and the lines that make it.
+      const why = el('button', 'd-inspect', `${n} relation${n === 1 ? '' : 's'}`)
+      why.setAttribute('aria-label', `Inspect the ${n} relation${n === 1 ? '' : 's'} between ${e.title} and ${other}`)
       why.title = 'Every relation between the two, both directions, and the lines that make it'
       why.onclick = () => act.inspect(i, r.other)
       li.append(why)
@@ -210,6 +239,12 @@ export function renderDetails(panel: HTMLElement, tree: Tree, relationsOf: (i: n
         }
         li.append(toggle)
       }
+      // Pointing at the row, by pointer or by focus, lights its wire and the card at its far end.
+      const light = (on: boolean) => { li.classList.toggle('hot', on); act.hover(i, on ? r.other : -1, cls) }
+      li.addEventListener('pointerenter', () => light(true))
+      li.addEventListener('pointerleave', () => light(false))
+      li.addEventListener('focusin', () => light(true))
+      li.addEventListener('focusout', ev => { if (!li.contains(ev.relatedTarget as Node | null)) light(false) })
       list.append(li)
       buttons[key].push(li)
     }
@@ -241,27 +276,29 @@ export function renderDetails(panel: HTMLElement, tree: Tree, relationsOf: (i: n
     path2.push(box)
   }
   // An endpoint is told by its effect first, its steps one expand away; a file that handles
-  // requests leads with what it serves; a part with a surface says what it offers.
-  const endpoint = !!endpointOf(e) && tree.children[i].length > 0
+  // requests says what it serves; a part with a surface says what it offers.
   const api = surface?.api ?? null
   const lead = surface && !endpoint ? surfaceLead(tree, i, surface, act) : []
+  const connections = [section('Outgoing', 'out', 'uses', uses), section('Incoming', 'in', 'usedBy', usedBy)]
   panel.replaceChildren(
     head,
     ...(path.length ? [crumbs] : []),
-    ...fileBox,
+    ...desc,
+    ...(actions.childElementCount ? [actions] : []),
+    stats,
     ...(rank ? [el('p', 'd-rank', rank)] : []),
+    ...(endpoint ? endpointEffects(tree, i, act, api, path2) : []),
+    // What it offers (a controller's Serves, an app's endpoints) comes before what it is wired to.
     ...lead,
+    ...connections,
     ...seenLines(tree, i, !endpoint),
     ...(lead.length ? [] : unseenList(tree, i, act)),
     ...(tags.childElementCount ? [tags] : []),
-    ...(e.description && !endpoint ? [el('p', '', e.description.replace(/\s+/g, ' ').trim())] : []),
     // What the scanner saw here but could not follow: the map has no arrow for it.
     ...(e.metadata?.missed ? [el('p', 'd-missed', `Not followed by the scanner, so not on the map: ${e.metadata.missed.split('; ').map(x => { const [line, ...spec] = x.split(' '); return `${spec.join(' ')} (line ${line})` }).join(', ')}`)] : []),
-    ...(endpoint ? endpointEffects(tree, i, act, api, path2) : path2),
+    ...(endpoint ? [] : path2),
     // Which pages and tests made its requests (traces.ts).
     ...traceSections(tree, i, act),
-    section('Uses', 'out', 'uses', uses),
-    section('Used by', 'in', 'usedBy', usedBy),
   )
   panel.hidden = false
   return {
@@ -348,7 +385,7 @@ export function renderOutline(panel: HTMLElement, tree: Tree, here: number, rela
     if (ev.key === 'ArrowUp') { items[Math.max(0, at - 1)]?.focus(); ev.preventDefault() }
   })
   box.append(ul)
-  panel.replaceChildren(head, ...(e.description ? [el('p', '', e.description.replace(/\s+/g, ' ').trim())] : []), ...lead, el('p', 'd-hint', 'Nothing selected: click a card, or pick one here, to see what it uses and what uses it.'), box)
+  panel.replaceChildren(head, ...(e.description ? [el('p', '', e.description.replace(/\s+/g, ' ').trim())] : []), ...lead, el('p', 'd-hint', 'Pick a card here, or click one on the map, to see what it uses and what uses it.'), box)
   panel.classList.add('outline')
   panel.hidden = false
 }

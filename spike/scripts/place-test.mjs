@@ -185,6 +185,10 @@ try {
   // part found, and Back brings the old selection back.
   await open('model=knights-of-darkness&at=devtools')
   await landed()
+  // The outline, asked for from the bar, is the panel that names the place found.
+  await page.evaluate(() => document.getElementById('outline').click())
+  await page.evaluate(i => window.__spike.select(i), await page.evaluate(() => window.__spike.id('devtools')))
+  await landed()
   await page.evaluate(() => document.querySelector('#stage canvas').focus())
   await page.keyboard.press('/')
   await page.keyboard.type('War')
@@ -244,6 +248,10 @@ try {
   // still names that part, because the bar frames as the bar it is at rest.
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
   await open('model=knights-of-darkness&at=devtools')
+  await landed()
+  // The outline, asked for from the bar, is the panel that names the place found.
+  await page.evaluate(() => document.getElementById('outline').click())
+  await page.evaluate(i => window.__spike.select(i), await page.evaluate(() => window.__spike.id('devtools')))
   await landed()
   await page.mouse.move(200, 820)
   await page.evaluate(() => document.querySelector('#stage canvas').focus())

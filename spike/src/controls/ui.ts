@@ -366,7 +366,7 @@ export class Help {
 
   constructor(coupling: boolean) {
     // A touch screen gets its own gestures first; the mouse and keys still apply with a keyboard attached.
-    const touch: [string, [string, string][]] = ['Touch', [['Tap', 'Select: amber arrows it uses, cyan what uses it'], ['Double-tap', 'Go into a card; on a file, read its code'], ['Drag', 'Pan'], ['Pinch', 'Zoom'], ['Tap the bar at the foot', 'Show or hide the panel'], ['Search', 'Find any part by name']]]
+    const touch: [string, [string, string][]] = ['Touch', [['Tap', 'Select: amber arrows it uses, cyan what uses it'], ['Double-tap', 'Go into a card; on a file, read its code'], ['Drag', 'Pan'], ['Pinch', 'Zoom'], ['Drag the panel by its head', 'Fold it, half or full; ▴ ▾ do the same'], ['‹ at the bottom left', 'Back to the place before'], ['Search', 'Find any part by name']]]
     const coarse = matchMedia('(pointer: coarse)').matches
     const groups: [string, [string, string][]][] = [
       ...(coarse ? [touch] : []),

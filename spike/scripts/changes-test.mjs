@@ -143,8 +143,9 @@ try {
   await open('&lens=changed')
   await page.click('#changes')
   await sleep(500)
-  const off = await page.evaluate(() => ({ lens: window.__spike.renderer.lens?.name ?? null, outline: !!document.querySelector('#details .d-outline:not(.d-changes)') }))
-  check('the count turns the lens off, and the outline comes back', off.lens === null && off.outline, JSON.stringify(off))
+  const off = await page.evaluate(() => ({ lens: window.__spike.renderer.lens?.name ?? null, outline: !!document.querySelector('#details .d-outline:not(.d-changes)'), panel: !document.getElementById('details').hidden }))
+  // The changes list goes with the lens; the outline was not asked for, so the map takes the room back.
+  check('the count turns the lens off, and the panel goes with its list', off.lens === null && !off.outline && !off.panel, JSON.stringify(off))
 
   check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '))
 } finally {

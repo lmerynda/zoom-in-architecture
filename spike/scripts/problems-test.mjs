@@ -27,6 +27,9 @@ const open = async q => {
   await page.goto(`${base}?${q}`, { waitUntil: 'load' })
   await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
   await sleep(400)
+  // The outline, where the problems are listed, opens from the bar and stays until closed.
+  await page.evaluate(() => document.getElementById('outline').click())
+  await sleep(200)
 }
 const landed = async () => { await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 30000 }); await sleep(400) }
 const focusMap = () => page.evaluate(() => document.querySelector('#stage canvas').focus())
@@ -52,14 +55,14 @@ const state = () => page.evaluate(() => {
     // Drawn lines carrying the open problem's mark, and whether one runs above a phone's sheet.
     strongDrawn: (() => { const w = r.warnedLines(), n = s.tree.size; return r.lines.filter(l => w.get(Math.min(l.s, l.t) * n + Math.max(l.s, l.t)) === 2).length })(),
     strongAboveSheet: (() => {
-      const w = r.warnedLines(), n = s.tree.size, sheet = d.getBoundingClientRect(), bottom = sheet.top > innerHeight / 2 ? sheet.top : innerHeight
-      const right = sheet.top > innerHeight / 2 ? innerWidth : Math.min(innerWidth, sheet.left), top = document.getElementById('top').getBoundingClientRect().bottom
+      const w = r.warnedLines(), n = s.tree.size, sheet = d.getBoundingClientRect(), bottom = sheet.top >= innerHeight / 2 ? sheet.top : innerHeight
+      const right = sheet.top >= innerHeight / 2 ? innerWidth : Math.min(innerWidth, sheet.left), top = document.getElementById('top').getBoundingClientRect().bottom
       const inside = (x, y) => x >= 0 && x <= right && y >= top && y <= bottom
       return r.lines.some(l => w.get(Math.min(l.s, l.t) * n + Math.max(l.s, l.t)) === 2 && l.pts.some((_, j) => j % 2 === 0 && j + 3 < l.pts.length && Array.from({ length: 21 }, (_, q) => q / 20).some(u => inside(l.pts[j] + (l.pts[j + 2] - l.pts[j]) * u, l.pts[j + 1] + (l.pts[j + 3] - l.pts[j + 1]) * u))))
     })(),
     strongVisible: (() => {
-      const w = r.warnedLines(), n = s.tree.size, sheet = d.getBoundingClientRect(), bottom = sheet.top > innerHeight / 2 ? sheet.top : innerHeight
-      const right = sheet.top > innerHeight / 2 ? innerWidth : Math.min(innerWidth, sheet.left), top = document.getElementById('top').getBoundingClientRect().bottom
+      const w = r.warnedLines(), n = s.tree.size, sheet = d.getBoundingClientRect(), bottom = sheet.top >= innerHeight / 2 ? sheet.top : innerHeight
+      const right = sheet.top >= innerHeight / 2 ? innerWidth : Math.min(innerWidth, sheet.left), top = document.getElementById('top').getBoundingClientRect().bottom
       const inside = (x, y) => x >= 0 && x <= right && y >= top && y <= bottom
       let len = 0, full = 0
       for (const l of r.lines) {
@@ -78,7 +81,7 @@ const state = () => page.evaluate(() => {
     sourceHeading: (() => {
       if (s.problemAt < 0) return null
       const p = s.problems.list[s.problemAt], [x, y] = r.screenRectOf(p.a), sheet = d.getBoundingClientRect()
-      const bottom = sheet.top > innerHeight / 2 ? sheet.top : innerHeight, right = sheet.top > innerHeight / 2 ? innerWidth : sheet.left
+      const bottom = sheet.top >= innerHeight / 2 ? sheet.top : innerHeight, right = sheet.top >= innerHeight / 2 ? innerWidth : sheet.left
       return x >= -2 && x <= right - 40 && y >= document.getElementById('top').getBoundingClientRect().bottom - 2 && y <= bottom - 20
     })(),
     drawnWarned: (() => { const w = r.warnedLines(), n = s.tree.size; return r.lines.filter(l => w.has(Math.min(l.s, l.t) * n + Math.max(l.s, l.t))).length })(),
@@ -93,6 +96,16 @@ const state = () => page.evaluate(() => {
 
 try {
   // Knights of Darkness: a game server whose parts use each other.
+  // Not asked for, no panel takes room; the bar's problems button opens the outline on the list.
+  await page.goto(`${base}?model=knights-of-darkness`, { waitUntil: 'load' })
+  await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+  await sleep(400)
+  const chip = await page.evaluate(() => ({ panel: !document.getElementById('details').hidden, chip: document.getElementById('problems').textContent, shown: !document.getElementById('problems').hidden, total: window.__spike.problems.list.length }))
+  check('at load no panel is open and the bar names how many problems', !chip.panel && chip.shown && chip.chip === `${chip.total} problem${chip.total === 1 ? '' : 's'}`, JSON.stringify(chip))
+  await page.evaluate(() => document.getElementById('problems').click())
+  await sleep(300)
+  const fromChip = await page.evaluate(() => ({ panel: !document.getElementById('details').hidden, open: document.querySelector('.d-problems')?.open, focus: document.activeElement?.matches('.d-problems > summary'), expanded: document.getElementById('outline').getAttribute('aria-expanded') }))
+  check('the problems button opens the outline on its list, open, focus on it', fromChip.panel && fromChip.open === true && fromChip.focus && fromChip.expanded === 'true', JSON.stringify(fromChip))
   await open('model=knights-of-darkness')
   let st = await state()
   check('the whole map’s outline ends with a folded Problems list naming how many', /^Problems · \d+$/.test(st.summary ?? '') && st.listOpen === false && st.total > 0 && st.summary === `Problems · ${st.total}`, JSON.stringify(st))

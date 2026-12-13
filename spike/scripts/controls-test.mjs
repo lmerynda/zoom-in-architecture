@@ -32,6 +32,10 @@ const open = async q => {
 const landed = async () => { await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 30000 }); await sleep(200) }
 const camera = () => page.evaluate(() => { const c = window.__spike.cam; return [c.x, c.y, c.z] })
 const sameCam = (a, b) => a.every((v, k) => Math.abs(v - b[k]) < 1e-6 * Math.max(1, Math.abs(v)))
+/** Opens the outline from the bar (behind More when the bar is full). */
+const outline = async () => { await page.evaluate(() => { if (document.getElementById('outline').getAttribute('aria-expanded') !== 'true') document.getElementById('outline').click() }); await sleep(200) }
+/** Clicks a bar control, opening More first when it went behind it. */
+const barClick = async sel => { if (await page.evaluate(sel => !!document.querySelector('#more-menu')?.querySelector(sel) && document.getElementById('more-menu').hidden, sel)) await page.click('#more-btn'); await page.click(sel) }
 const focusMap = () => page.evaluate(() => document.querySelector('#stage canvas').focus())
 
 try {
@@ -178,6 +182,9 @@ try {
     return false
   }
   const title = await page.evaluate(() => document.title)
+  // The outline opens from the bar, by Tab and Enter like any button.
+  const reachedOutline = await tabTo(() => document.activeElement?.id === 'outline')
+  await page.keyboard.press('Enter')
   const reachedShow = await tabTo(() => document.activeElement?.textContent === 'Show what it uses')
   await page.keyboard.press('Enter')
   await landed()
@@ -194,8 +201,8 @@ try {
   await sleep(300)
   await landed()
   const backTo = await page.evaluate(() => window.__spike.tree.els[window.__spike.renderer.selected]?.title)
-  const kb = { title, reachedShow, sel, reachedCite, dependency, reachedLine, reading, backTo }
-  check('keyboard only: find War, name a dependency, open its citation, return to War', /^War · /.test(title) && reachedShow && sel === 'War' && reachedCite && !!dependency && reachedLine && reading && backTo === 'War', JSON.stringify(kb))
+  const kb = { title, reachedOutline, reachedShow, sel, reachedCite, dependency, reachedLine, reading, backTo }
+  check('keyboard only: find War, name a dependency, open its citation, return to War', /^War · /.test(title) && reachedOutline && reachedShow && sel === 'War' && reachedCite && !!dependency && reachedLine && reading && backTo === 'War', JSON.stringify(kb))
   await shot('04-keyboard')
 
   // A lens legend never sits on the details panel.
@@ -253,6 +260,7 @@ try {
   await open('model=knights-of-darkness')
 
   // One visible focus ring everywhere, and selecting from the outline keeps focus in the panel.
+  await outline()
   await page.evaluate(() => document.querySelector('#details .d-outline button').focus())
   await page.keyboard.press('ArrowDown')
   const ring = await page.evaluate(() => { const s = getComputedStyle(document.activeElement); return { cls: document.activeElement.className, style: s.outlineStyle, width: s.outlineWidth, color: s.outlineColor } })
@@ -268,7 +276,7 @@ try {
 
   // State in words: the open view, and whether a menu is open.
   const state = await page.evaluate(async () => {
-    const current = [...document.querySelectorAll('#views a[aria-current="page"]')].map(a => a.textContent)
+    const current = [...document.querySelectorAll('#views a[aria-current="page"], #layout a[aria-current="page"]')].map(a => a.textContent)
     const lens = document.querySelector('.lens-current'), model = document.querySelector('.model-current')
     const before = [lens.getAttribute('aria-expanded'), model.getAttribute('aria-expanded')]
     lens.click(); await new Promise(r => setTimeout(r, 50))
@@ -297,35 +305,44 @@ try {
   check('the map list opens on the open map and Tab out closes it; Colour by closes on Tab out; the card menu gives focus back', onOpen && modelClosed && lensClosed && menuOpen && menuBack, JSON.stringify({ onOpen, modelClosed, lensClosed, menuOpen, menuBack }))
   check('the open view and layout are aria-current and menus say whether they are open', state.current.join() === 'Architecture,As mapped' && state.before.join() === 'false,false' && state.lensOpen === 'true' && state.modelOpen === 'true' && state.after.join() === 'false,false', JSON.stringify(state))
 
-  // A phone, and 200% zoom (800 CSS px): the bar wraps and every control in it stays on screen and
-  // reachable; the arrow legend folds into one button; cards and labels start below the bar.
+  // A phone, and 200% zoom (800 CSS px): the bar stays one row, what does not fit behind More, every
+  // control reachable; the arrow legend folds into one button; cards and labels start below the bar.
   for (const [width, height] of [[390, 800], [320, 568], [800, 500]]) {
     await page.setViewport({ width, height, isMobile: width < 700, hasTouch: width < 700 })
     await open('model=knights-of-darkness&in=backend')
     const bar = await page.evaluate(() => {
       const top = document.getElementById('top').getBoundingClientRect()
       const off = [...document.querySelectorAll('#top button, #top a')].filter(e => e.getClientRects().length && !e.closest('[hidden]')).map(e => [e.textContent.trim().slice(0, 20), e.getBoundingClientRect()]).filter(([, r]) => r.left < 0 || r.right > innerWidth + 0.5 || r.bottom > top.bottom + 0.5).map(([t]) => t)
-      const want = ['Search', 'Help', 'Architecture', 'As mapped', 'Requests'].filter(t => ![...document.querySelectorAll('#top button, #top a')].some(e => e.getClientRects().length && e.textContent.includes(t)))
-      const lens = document.querySelector('.lens-current')?.getClientRects().length > 0
+      // Each control is in the bar, or behind More.
+      const reach = e => !!e && (e.getClientRects().length > 0 || !!e.closest('#more-menu'))
+      const want = ['travel', 'help', 'outline', 'models', 'layout'].filter(id => !reach(document.getElementById(id)))
+      if (!reach(document.querySelector('#views a'))) want.push('views')
+      const lens = reach(document.querySelector('.lens-current'))
       const legend = [...document.querySelectorAll('#arrows > *')].filter(e => e.getClientRects().length).map(e => e.textContent)
-      return { off, want, lens, legend, welcome: !document.getElementById('welcome').hidden, barBottom: top.bottom, bar: getComputedStyle(document.documentElement).getPropertyValue('--bar') }
+      return { off, want, lens, legend, height: top.height, more: [...document.querySelectorAll('#more-menu > *')].map(e => e.id || e.className), welcome: !document.getElementById('welcome').hidden, barBottom: top.bottom, bar: getComputedStyle(document.documentElement).getPropertyValue('--bar') }
     })
-    check(`at ${width} px every bar control is on screen`, !bar.off.length && !bar.want.length && bar.lens && Math.abs(parseFloat(bar.bar) - bar.barBottom) < 1.5, JSON.stringify(bar))
-    // Sticky titles and off-screen chips start below the bar, however tall it wraps.
+    check(`at ${width} px the bar is one row, every control on screen or behind More`, bar.height <= 56 && !bar.off.length && !bar.want.length && bar.lens && Math.abs(parseFloat(bar.bar) - bar.barBottom) < 1.5, JSON.stringify(bar))
+    // Sticky titles and off-screen chips start below the bar.
     const safe = await page.evaluate(() => ({ safeTop: window.__spike.safeTop(), bar: document.getElementById('top').getBoundingClientRect().bottom }))
     check(`at ${width} px titles and chips keep below the bar`, safe.safeTop >= safe.bar, JSON.stringify(safe))
-    // The lens menu opens on screen wherever its button wrapped to.
+    // The lens menu opens on screen, from the bar or from inside More.
+    if (await page.evaluate(() => !!document.querySelector('#more-menu .lens-current'))) {
+      await page.click('#more-btn')
+      check(`at ${width} px More opens its menu, focus inside it`, await page.evaluate(() => !document.getElementById('more-menu').hidden && document.getElementById('more-btn').getAttribute('aria-expanded') === 'true' && document.getElementById('more-menu').contains(document.activeElement)))
+    }
     await page.click('.lens-current')
-    const lensMenu = await page.evaluate(() => { const r = document.querySelector('.lens-menu').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)] })
+    const lensMenu = await page.evaluate(() => { const r = document.querySelector('.lens-menu').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), r.height > 0] })
     await page.keyboard.press('Escape')
-    check(`at ${width} px the Colour by menu opens on screen`, lensMenu[0] >= 0 && lensMenu[1] <= width, JSON.stringify(lensMenu))
+    check(`at ${width} px the Colour by menu opens on screen`, lensMenu[0] >= 0 && lensMenu[1] <= width && lensMenu[2], JSON.stringify(lensMenu))
+    await page.keyboard.press('Escape')
+    check(`at ${width} px Esc closes the lens menu, then More`, await page.evaluate(() => document.querySelector('.lens-menu').hidden && document.getElementById('more-menu').hidden))
     check(`at ${width} px the arrow legend is one button until opened`, bar.legend.length === 1 && bar.legend[0] === 'Arrows', JSON.stringify(bar))
     await page.click('#arrows .a-toggle')
     const opened = await page.evaluate(() => ({ items: [...document.querySelectorAll('#arrows > *')].filter(e => e.getClientRects().length).length, expanded: document.querySelector('#arrows .a-toggle').getAttribute('aria-expanded') }))
     check(`at ${width} px the arrow legend opens on its button`, opened.items > 2 && opened.expanded === 'true', JSON.stringify(opened))
 
     // Help keeps all its columns on screen: one column, scrolling, nothing cut on either side.
-    await page.click('#help')
+    await barClick('#help')
     await sleep(200)
     const help = await page.evaluate(() => [...document.querySelectorAll('.help-col')].map(c => { const r = c.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)] }))
     check(`at ${width} px Help keeps every column on screen`, help.length >= 3 && help.every(([l, r]) => l >= 0 && r <= width), JSON.stringify(help))
@@ -407,8 +424,9 @@ try {
       const titles = s.tree.children[s.id('backend')].map(k => { const v = s.renderer.views[k], t = v?.title2?.visible ? v.title2 : v?.title; return t?.visible ? +(t.scale.y * 32).toFixed(1) : 0 })
       return { across: +((r[2] * z) / stage.width).toFixed(2), down: +((r[3] * z) / (bottom - top)).toFixed(2), titles }
     })
-    // Upright and wide screens fill the stage on one side; a phone on its side fills its width.
-    const fills = mobile ? whole.across >= 0.9 : Math.max(whole.across, whole.down) >= 0.9
+    // The whole map opens at about four fifths of the stage on one side (a phone on its side, its width), with room round it.
+    // (How much room is left round the cards is chrome-test's check: this rect is the layout's, margins and all.)
+    const fills = mobile ? whole.across >= 0.75 : Math.max(whole.across, whole.down) >= 0.75
     check(`at ${width}×${height} the whole map fills the stage${mobile ? "'s width" : ' on one side'}`, fills, JSON.stringify(whole))
     if (width === 1920) check('at 1920 every card inside the server is titled at 10 px or more', whole.titles.every(px => px >= 10), JSON.stringify(whole))
   }
@@ -527,6 +545,7 @@ try {
   const tabs = []
   for (const q of ['model=knights-of-darkness', 'model=knights-of-darkness&layout=coupling', 'model=knights-of-darkness&view=requests']) {
     await open(q)
+    await outline()
     await sleep(400)
     tabs.push(await page.evaluate(() => ({ tab: document.title, heading: document.querySelector('#details h2')?.textContent })))
   }
@@ -547,6 +566,7 @@ try {
   check('amber marks what goes out, not the kind badge or the action to take', look.out === amber && look.kind !== amber && look.primary !== amber, JSON.stringify(look))
   check('no text in the panel is under 11 px', look.smallest >= 11, JSON.stringify(look))
   await open('model=knights-of-darkness')
+  await outline()
   await sleep(800)
   const column = await page.evaluate(() => ({ bottom: Math.round(innerHeight - document.getElementById('details').getBoundingClientRect().bottom), whole: document.getElementById('minimap').classList.contains('whole') }))
   check('with the minimap away, the details column runs to the foot', column.whole && column.bottom <= 14, JSON.stringify(column))

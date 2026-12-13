@@ -40,10 +40,10 @@
     .model-menu a.imported { color: #f1f5f9; }
     /* The open model's views sit with the lenses on the right: ways of looking at it, not other models. */
     /* In a narrow window the travel box gives way; the controls around it keep their size. */
-    #views, .lensbar, #models, #help { flex: none; white-space: nowrap; }
-    #travel { min-width: 0; flex: 0 1 220px; }
-    #views { display: flex; gap: 2px; padding: 3px; align-items: center; }
-    #views[hidden] { display: none; }
+    #views, #layout, .lensbar, #models, #help { flex: none; white-space: nowrap; }
+    #travel { min-width: 110px; flex: 0 1 220px; }
+    #views, #layout { display: flex; gap: 2px; padding: 3px; align-items: center; }
+    #views[hidden], #layout[hidden] { display: none; }
     .bar-label { color: var(--dim); font-size: 11px; padding: 0 4px 0 6px; }
     #views a { color: var(--dim); text-decoration: none; padding: 5px 9px; border-radius: 7px; white-space: nowrap; }
     #views a:hover { color: var(--text); }
@@ -54,11 +54,12 @@
     .layout-current::after { content: ' ▾'; color: var(--dim); }
     .layout-menu { position: absolute; top: calc(100% + 6px); left: 0; min-width: 150px; padding: 4px; display: flex; flex-direction: column; z-index: 30; background: #0b1220; }
     .layout-menu[hidden] { display: none; }
-    #views .layout-menu a { padding: 6px 10px; border-radius: 6px; color: var(--text); background: none; font-weight: 400; }
-    #views .layout-menu a:hover, #views .layout-menu a:focus-visible { background: var(--sel); outline-offset: -2px; }
-    #views .layout-menu a.on { color: #f8fafc; font-weight: 600; background: none; }
-    /* The breadcrumb takes the room the bar has; long names give way, the place you are in last. */
-    #crumbs { flex: 1 1 auto; min-width: 0; display: flex; gap: 2px; align-items: center; overflow: hidden; white-space: nowrap; }
+    .layout-menu a { padding: 6px 10px; border-radius: 6px; color: var(--text); text-decoration: none; background: none; font-weight: 400; white-space: nowrap; }
+    .layout-menu a:hover, .layout-menu a:focus-visible { background: var(--sel); outline-offset: -2px; }
+    .layout-menu a.on { color: #f8fafc; font-weight: 600; background: none; }
+    /* The breadcrumb takes the room the bar has; long names give way, the place you are in last. It
+       keeps a share of its own, so the controls past it go behind More before it shrinks to nothing. */
+    #crumbs { flex: 1 1 auto; min-width: 160px; display: flex; gap: 2px; align-items: center; overflow: hidden; white-space: nowrap; }
     #crumbs button { background: none; border: 0; color: var(--dim); font: inherit; padding: 5px 6px; border-radius: 7px; cursor: pointer; min-width: 0; max-width: 18em; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
     #crumbs button + button::before { content: '›'; margin-right: 6px; color: var(--faint); }
     #crumbs button:hover { color: var(--text); }
@@ -67,34 +68,27 @@
     #crumbs button.here { flex: 0 0 auto; max-width: 22em; }
     #crumbs button:first-child { flex: 0 0 auto; }
     @media (max-width: 1099px) {
-      .bar-label, #travel kbd, #crumbs .provenance { display: none; }
-      #travel { flex: 0 0 auto; }
+      #top > .bar-label, #top > * > .bar-label, #travel kbd, #crumbs .provenance { display: none; }
+      #travel { flex: 0 0 auto; min-width: 0; }
       #models .model-current { max-width: 10em; }
     }
     /*
-     * A phone: the bar wraps instead of pushing its controls off the screen. First row the map,
-     * Search and Help; then where you are, once you are inside something; then the view and the
-     * lens. Everything stays reachable at 320 px; the map is framed below whatever height it takes.
+     * A phone, or 200% zoom: still one row. At the whole map the map's name; inside something, the
+     * place and its parent (‹), the map's name behind More. Search is an icon, and More holds the
+     * view, layout, lens and the rest (hud.ts BarFit).
      */
     @media (max-width: 899px) {
-      #top { height: auto; min-height: 52px; flex-wrap: wrap; gap: 4px 6px; padding: 6px 8px; }
-      #models { order: 1; flex: 1 1 0; }
+      #top { gap: 4px; padding: 0 6px; }
       #models .model-current { max-width: 100%; }
-      #travel { order: 2; padding: 6px 10px; }
-      #help { order: 3; }
-      #crumbs { order: 4; flex: 1 1 100%; }
-      #changes { order: 5; }
       /* At the whole map the one crumb repeats the map's name. */
       #crumbs:not(:has(button + button)) { display: none; }
-      #views { order: 5; flex: 1 1 auto; padding: 0; }
-      #views a { padding: 6px 7px; font-size: 13px; }
+      #crumbs { min-width: min(50vw, 300px); }
       #crumbs > button:not(:nth-last-of-type(-n+2)) { display: none; }
       #crumbs > button:nth-last-of-type(2) { flex: 0 1 auto; max-width: 40%; }
       #crumbs > button:nth-last-of-type(2)::before { content: '‹'; margin-right: 6px; color: var(--faint); }
       #crumbs > button.here { flex: 0 1 auto; min-width: 0; }
-      .lensbar { order: 6; margin-left: auto; }
-      /* The lens menu opens under the bar at the screen's right edge, wherever its button wrapped to. */
-      .lens-menu { position: fixed; top: calc(var(--bar, 52px) + 4px); right: 8px; left: auto; max-width: calc(100vw - 16px); }
+      #travel { font-size: 0; gap: 0; padding: 6px 10px; }
+      #travel::before { content: '⌕' / ''; font-size: 19px; line-height: 1; color: var(--text); }
     }
     #crumbs .provenance { flex: none; color: var(--dim); font: 11px ui-monospace, Consolas, monospace; padding: 0 8px 0 10px; border-left: 1px solid var(--line); margin-left: 6px; cursor: help; }
     #crumbs .provenance.stale { color: var(--warn); }
@@ -111,32 +105,61 @@
     .d-calltree .d-fold-gap { flex: none; width: 24px; }
     .d-calltree ul ul { margin-left: 6px; padding-left: 8px; border-left: 1px solid var(--line); }
     #stats { left: 12px; bottom: 12px; padding: 10px 12px; white-space: pre; font: 11px/1.6 ui-monospace, 'Cascadia Mono', Consolas, monospace; color: #94a3b8; }
-    #minimap { right: 12px; bottom: 12px; width: 240px; height: 150px; cursor: crosshair; }
+    /*
+     * The map is the whole window under the bar. The inspector opens only for something: a
+     * selection, an arrow, a list, or the outline asked for from the bar. Wide or held sideways it is
+     * a column at the right over the map (--pw); upright and narrow (a phone) it is a bottom sheet.
+     * The minimap and the zoom control stand at the free map's foot, left of any column.
+     */
+    :root { --pw: clamp(280px, 26vw, 380px); --free-right: 12px; }
+    #zoombar { position: fixed; z-index: 11; right: var(--free-right); bottom: 12px; display: flex; align-items: center; gap: 2px; padding: 3px; background: #090c14; border: 1px solid var(--line); border-radius: 8px; }
+    #zoombar button { background: none; border: 0; color: var(--text); font: inherit; min-width: 32px; height: 30px; padding: 0 8px; border-radius: 6px; cursor: pointer; }
+    #zoombar button:hover { background: var(--sel); }
+    #zoombar button:focus-visible { outline-offset: -2px; }
+    #zoombar .z-pct { min-width: 6ch; text-align: center; color: var(--dim); font: 11px ui-monospace, Consolas, monospace; }
+    body.reading #zoombar { display: none; }
+    #minimap { right: var(--free-right); bottom: 56px; width: 240px; height: 150px; cursor: crosshair; }
     #minimap { transition: opacity 0.3s; }
     /* Faded, its viewport still reads at 3:1. */
     #minimap.faint { opacity: 0.6; }
     #minimap.whole { visibility: hidden; }
     #minimap.faint:hover { opacity: 1; }
-    /* Narrow: the details are a bottom sheet over the map, the minimap steps aside while it is up. */
-    #details { left: 0; right: 0; bottom: 0; max-height: 45vh; overflow: auto; padding: 14px 16px 12px; border-radius: 10px 10px 0 0; z-index: 14; }
-    #details[hidden] { display: none; }
-    body:has(#details:not([hidden])) #minimap { display: none; }
-    /* Narrow, the sheet has a grip that folds it to a bar at the foot; folded, only the grip is there. */
-    .d-grip { display: flex; align-items: center; gap: 8px; position: sticky; top: -14px; z-index: 1; width: calc(100% + 32px); min-height: 46px; margin: -14px -16px 8px; padding: 0 16px; background: #0b1220; border: 0; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-    .d-grip b { font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-    .d-grip span { color: var(--dim); font-size: 13px; white-space: nowrap; flex: none; }
-    .d-grip i { margin-left: auto; flex: none; font-style: normal; font-size: 13px; color: #f1f5f9; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
-    .d-grip i::before { content: '▴ '; }
-    .d-grip[aria-expanded="true"] i::before { content: '▾ '; }
-    .d-grip[aria-expanded="true"] { min-height: 0; height: 0; padding: 0; border: 0; background: none; margin: -14px -16px 0; overflow: visible; justify-content: flex-end; }
-    .d-grip[aria-expanded="true"] b, .d-grip[aria-expanded="true"] span { display: none; }
-    .d-grip[aria-expanded="true"] i { position: absolute; top: 6px; right: 12px; background: #0b1220; min-height: 40px; min-width: 44px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; }
-    .d-grip[aria-expanded="true"]:focus-visible { outline: none; }
-    .d-grip[aria-expanded="true"]:focus-visible i { outline: 2px solid var(--focus); outline-offset: 2px; }
-    .d-grip:focus-visible { outline-offset: -3px; }
-    #details { scroll-padding-top: 56px; }
-    #details.collapsed { max-height: 46px; overflow: hidden; }
-    #details.collapsed > :not(.d-grip) { visibility: hidden; }
+    #details { left: 0; right: 0; bottom: 0; max-height: 50vh; overflow: auto; padding: 14px 16px 12px; border-radius: 10px 10px 0 0; z-index: 14; }
+    #details[hidden], #pinned[hidden] { display: none; }
+    #pinned { display: none; overflow: auto; padding: 14px 16px 12px; z-index: 14; }
+    /* Its tools at the head's top right: Pin (a wide screen compares two side by side) and Close. */
+    .d-head { position: relative; }
+    .d-tools { position: absolute; top: -4px; right: -6px; display: flex; gap: 2px; }
+    .d-head:has(.d-tools) h2 { padding-right: 64px; }
+    .d-tools button { min-width: 30px; height: 30px; background: none; border: 1px solid transparent; color: var(--dim); font: inherit; font-size: 15px; border-radius: 6px; cursor: pointer; }
+    .d-tools button:hover { color: var(--text); border-color: var(--line); }
+    #pinned .d-pinned-label { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); margin: -4px 0 8px; }
+    /*
+     * A phone: the sheet has three heights, folded to its head, half the screen and full. Its head
+     * stays on top as it scrolls, with the way in (Read code, Go in) and the buttons that raise and
+     * lower it; drag the head to move it. Folded, everything below the head is hidden.
+     */
+    @media (max-width: 599px), (max-width: 1099px) and (orientation: portrait) {
+      body:has(#details:not([hidden])) #zoombar { display: none; }
+      #minimap { display: none; }
+      #details.full { max-height: calc(100dvh - var(--bar, 52px) - 8px); }
+      #details.collapsed { max-height: 56px; overflow: hidden; }
+      #details.collapsed > :not(.d-grip) { visibility: hidden; }
+      #details:has(.d-grip-act) .d-actions .primary { display: none; }
+      .d-tools { display: none; }
+      .d-head:has(.d-tools) h2 { padding-right: 0; }
+    }
+    .d-grip { display: flex; align-items: center; gap: 6px; position: sticky; top: -14px; z-index: 1; width: calc(100% + 32px); min-height: 56px; margin: -14px -16px 8px; padding: 6px 10px 0 16px; background: #0b1220; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; touch-action: none; cursor: grab; }
+    .d-grip::before { content: ''; position: absolute; top: 5px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: rgba(148, 163, 184, 0.45); }
+    .d-grip button { flex: none; min-height: 40px; min-width: 40px; background: none; border: 1px solid var(--line); color: var(--text); font: inherit; border-radius: 6px; cursor: pointer; }
+    .d-grip .d-grip-title { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 8px; border: 0; text-align: left; padding: 0; }
+    .d-grip-title b { font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 3ch; flex: 0 1 auto; }
+    .d-grip-title span { color: var(--dim); font-size: 13px; white-space: nowrap; flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    /* Open, the panel's own head names it just below: the head of the sheet keeps its buttons. */
+    #details:not(.collapsed) .d-grip-title > * { visibility: hidden; }
+    .d-grip .d-grip-act { background: var(--act); border-color: var(--act); color: var(--act-ink); font-weight: 600; padding: 0 12px; }
+    .d-grip button:disabled { opacity: 0.35; cursor: default; }
+    .d-grip button:focus-visible { outline-offset: -3px; }
     .d-outline { margin-top: 12px; }
     .d-outline h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
     .d-outline ul { list-style: none; margin: 0; padding: 0; }
@@ -144,28 +167,36 @@
     .d-outline .d-rel:hover, .d-outline .d-rel:focus-visible { background: var(--sel); }
     .d-outline .d-rel:focus-visible, .d-rels button:focus-visible, .d-path button:focus-visible, #crumbs button:focus-visible { outline-offset: -2px; }
     .d-outline .d-rel span { color: var(--dim); font-size: 11px; }
-    /* Wide: a column of its own beside the map, the minimap at its foot. */
-    @media (min-width: 1100px) {
-      :root { --pw: clamp(360px, 25vw, 420px); }
-      #stage, #code { right: calc(var(--pw) + 24px) !important; }
-      #details { left: auto; top: 64px; right: 12px; bottom: 174px; width: var(--pw); box-sizing: border-box; max-height: none; border-radius: 10px; }
-      /* With the minimap away (the whole map in view, or reading), the column runs to the foot. */
-      body:has(#minimap.whole) #details, body.reading #details { bottom: 12px; }
-      #details[hidden] { display: block; }
-      #minimap { width: var(--pw); height: 150px; }
-      body:has(#details:not([hidden])) #minimap { display: block; }
-      .reader { right: calc(var(--pw) + 24px) !important; }
+    /* Wide, or a short screen held sideways (200% zoom): a column at the right, over the map. */
+    @media (min-width: 1100px), (min-width: 600px) and (orientation: landscape) {
+      body:has(#details:not([hidden])) { --free-right: calc(var(--pw) + 24px); }
+      #details { left: auto; top: calc(var(--bar, 52px) + 12px); right: 12px; bottom: 12px; width: var(--pw); box-sizing: border-box; max-height: none; border-radius: 10px; }
       #details.collapsed { max-height: none; overflow: auto; }
       #details.collapsed > :not(.d-grip) { visibility: visible; }
       .d-grip { display: none; }
+      .reader { right: var(--free-right) !important; }
+      #thumb-back { display: none; }
     }
+    /* Pinned beside it, two can be compared: on a screen wide enough for both and some map. */
+    @media (min-width: 1100px) {
+      #pinned:not([hidden]) { display: block; top: calc(var(--bar, 52px) + 12px); bottom: 12px; right: calc(var(--pw) + 24px); width: var(--pw); }
+      body:has(#pinned:not([hidden])) { --free-right: calc(2 * var(--pw) + 36px); }
+    }
+    @media (max-width: 1099px) { .d-pin { display: none; } }
+    /* A small or short screen (200% zoom) keeps its map for the map: the breadcrumb and Fit find the way. */
+    @media (max-width: 899px), (max-height: 600px) { #minimap { display: none; } }
+    @media (pointer: coarse) { #zoombar { display: none; } }
+    /* Back, under the thumb on a phone: at the foot, riding above the sheet when it is up. */
+    #thumb-back { position: fixed; z-index: 15; left: 8px; bottom: calc(var(--sheet, 0px) + 10px); min-width: 44px; min-height: 44px; font-size: 22px; line-height: 1; background: #0b1220; border: 1px solid rgba(148, 163, 184, 0.35); color: var(--text); border-radius: 22px; cursor: pointer; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
+    #thumb-back[hidden] { display: none; }
+    body.reading #thumb-back { display: none; }
     .d-head { display: flex; flex-direction: column; gap: 6px; }
     .d-back { align-self: flex-start; min-height: 32px; background: none; border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
     .d-back:hover { border-color: rgba(226, 232, 240, 0.5); }
     .d-kind { align-self: flex-start; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text); background: rgba(148, 163, 184, 0.2); border-radius: 4px; padding: 2px 7px; font-weight: 700; }
-    #details h2:focus { outline: none; }
-    body.kbd #details h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-    #details h2 { margin: 0; font-size: 19px; color: #f1f5f9; font-weight: 650; }
+    :is(#details, #pinned) h2:focus { outline: none; }
+    body.kbd :is(#details, #pinned) h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    :is(#details, #pinned) h2 { margin: 0; font-size: 19px; color: #f1f5f9; font-weight: 650; }
     .d-path { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 6px; }
     .d-path button, .d-rels button { background: none; border: 0; color: var(--dim); font: inherit; padding: 2px 4px; cursor: pointer; border-radius: 5px; }
     .d-path button + button::before { content: '›'; margin-right: 6px; color: #334155; }
@@ -173,16 +204,28 @@
     .d-tags { display: flex; flex-wrap: wrap; gap: 5px; margin: 10px 0 4px; }
     .d-tags span { font-size: 11px; color: #cbd5e1; border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
     .d-tags span.feat { color: var(--feature); border-color: rgba(249, 168, 212, .45); }
-    #details p { color: #94a3b8; margin: 10px 0 4px; line-height: 1.5; }
-    #details p.d-missed { color: var(--warn); font-size: 13px; border-left: 2px solid rgba(252, 165, 165, 0.5); padding-left: 8px; }
+    :is(#details, #pinned) p { color: #94a3b8; margin: 10px 0 4px; line-height: 1.5; }
+    :is(#details, #pinned) p.d-missed { color: var(--warn); font-size: 13px; border-left: 2px solid rgba(252, 165, 165, 0.5); padding-left: 8px; }
     .d-file { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
     .d-filepath { font: 11px/1.4 ui-monospace, Consolas, monospace; color: var(--text); overflow-wrap: anywhere; }
     .d-facts { color: var(--dim); font-size: 11px; }
-    .d-actions { display: flex; gap: 6px; margin-top: 6px; }
+    .d-actions { display: flex; gap: 6px; margin-top: 10px; }
+    /* Under the name: its technology, or a file's path. */
+    .d-head .d-sub { color: var(--dim); font-size: 13px; margin: 0; }
+    .d-head .d-filepath { color: var(--dim); }
+    /* One line on what it does; More shows the rest. */
+    :is(#details, #pinned) p.d-desc, #pinned p.d-desc { margin: 8px 0 0; color: #a7b4c8; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    :is(#details, #pinned) p.d-desc.open, #pinned p.d-desc.open { display: block; }
+    .d-more-text { background: none; border: 0; padding: 2px 0; color: var(--text); font: inherit; font-size: 11px; text-decoration: underline dotted; cursor: pointer; }
+    /* Its counts in one row: files (or lines), the cards that use it, the cards it uses. */
+    .d-stats { display: flex; margin: 12px 0 2px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .d-stats span { flex: 1 1 0; padding: 7px 4px; color: var(--dim); font-size: 11px; text-align: center; }
+    .d-stats span + span { border-left: 1px solid var(--line); }
+    .d-stats b { display: block; color: #f1f5f9; font-size: 15px; font-weight: 650; }
     .d-actions button { background: rgba(148, 163, 184, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
     .d-actions button.primary { background: var(--act); border-color: var(--act); color: var(--act-ink); font-weight: 600; }
     .d-actions button:hover { filter: brightness(1.15); }
-    #details p.d-rank { color: #f1f5f9; font-size: 13px; margin: 8px 0 0; }
+    :is(#details, #pinned) p.d-rank { color: #f1f5f9; font-size: 13px; margin: 8px 0 0; }
     .d-rels { margin-top: 14px; }
     .d-rels h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; }
     .d-rels.out h3, .d-rels.out i { color: var(--out); }
@@ -190,7 +233,13 @@
     .d-rels ul { list-style: none; margin: 0; padding: 0; }
     /* A relation row: arrow, name and tag on the first line; what it reaches on the next, up to two
        lines; its Inspect and cited-lines buttons below that, all aligned at the name. */
-    .d-rels li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; border-radius: 6px; padding-bottom: 3px; }
+    .d-rels li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 0 6px; border-radius: 6px; padding-bottom: 3px; }
+    .d-rels li > .d-rel { grid-column: 1; grid-row: 1; }
+    .d-rels li > .d-inspect { grid-column: 2; grid-row: 1; margin-right: 4px; }
+    .d-rels li > .d-cite { grid-column: 1 / -1; justify-self: start; margin-left: 28px; }
+    .d-rels li > .d-ev { grid-column: 1 / -1; }
+    /* The row whose wire is lit on the map (hovered or focused). */
+    .d-rels li.hot { background: var(--sel); }
     .d-rels li.on { background: rgba(251, 191, 36, 0.14); }
     .d-rels.in li.on { background: rgba(34, 211, 238, 0.12); }
     .d-rels .d-rel { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 1px 8px; align-items: baseline; text-align: left; padding: 4px 6px 1px; flex: 1 1 100%; min-width: 0; }
@@ -202,7 +251,8 @@
     .d-rels .d-cite, .d-rels .d-inspect { color: var(--text); font-size: 13px; padding: 3px 8px; min-height: 24px; flex: none; border: 1px solid var(--line); border-radius: 6px; margin: 3px 0 2px; }
     .d-rels .d-cite::after { content: ' ▸'; color: var(--dim); }
     .d-rels .d-cite[aria-expanded="true"]::after { content: ' ▾'; }
-    .d-rels li > .d-inspect { margin-left: 28px; }
+    .d-rels .d-inspect::after { content: " ›"; color: var(--dim); }
+    .d-rels .d-inspect { white-space: nowrap; }
 
     .d-rels .d-inspect:hover { color: var(--text); }
     .d-rels .d-cite[aria-expanded="true"] { color: var(--text); }
@@ -222,7 +272,7 @@
     .d-edge li.k-types b { font-weight: 500; color: var(--text); }
     .d-why { display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: baseline; padding: 0 6px 0 28px; font-size: 11px; }
     .d-kindtag { color: var(--dim); }
-    #details p.d-run { margin: 2px 0 6px; color: var(--dim); font-size: 11px; font: 11px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+    :is(#details, #pinned) p.d-run { margin: 2px 0 6px; color: var(--dim); font-size: 11px; font: 11px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
     .d-tables { margin-top: 12px; }
     .d-tables h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ok); }
     .d-tables ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
@@ -249,8 +299,8 @@
     #details { overflow-x: hidden; }
     .d-why .cite, .d-why .d-names, .d-edge b, .d-filepath { max-width: 100%; min-width: 0; overflow-wrap: anywhere; text-align: left; }
     /* What the project's own tests showed: green when seen, light red when not. */
-    #details p.d-seen { margin: 8px 0 0; padding-left: 8px; border-left: 2px solid rgba(110, 231, 183, 0.6); color: var(--ok); font-size: 13px; line-height: 1.5; }
-    #details p.d-seen.none { border-left-color: rgba(252, 165, 165, 0.6); color: var(--warn); }
+    :is(#details, #pinned) p.d-seen { margin: 8px 0 0; padding-left: 8px; border-left: 2px solid rgba(110, 231, 183, 0.6); color: var(--ok); font-size: 13px; line-height: 1.5; }
+    :is(#details, #pinned) p.d-seen.none { border-left-color: rgba(252, 165, 165, 0.6); color: var(--warn); }
     .d-seen-tag { font-style: normal; font-size: 11px; color: var(--ok); flex: none; }
     .d-seen-tag.none { color: var(--warn); }
     .d-seen-tag.outside { color: var(--dim); }
@@ -367,7 +417,10 @@
     .d-edge li.d-flagged .d-flag { color: #fda4af; font-style: normal; font-size: 11px; }
     #arrows button { background: rgba(148, 163, 184, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 2px 8px; border-radius: 6px; cursor: pointer; }
     body.reading #arrows { display: none; }
-    @media (max-width: 1099px) { #arrows { bottom: 58px; } body:has(#details:not([hidden]):not(.outline)) #arrows { display: none; } }
+    /* A phone: the legend keeps beside Back at the foot, and steps away while the sheet is up. */
+    @media (max-width: 599px), (max-width: 1099px) and (orientation: portrait) { body:has(#thumb-back:not([hidden])) #arrows { left: 60px; max-width: calc(100vw - 68px); } body:has(#details:not([hidden])) #arrows { display: none; } }
+    /* A middle-sized window with the inspector open keeps its strip of map for the map: legend and minimap step aside until it closes. */
+    @media (max-width: 1099px) { body:has(#details:not([hidden])) :is(#arrows, #minimap) { display: none; } }
     /* No map to show: why, and the maps there are. */
     #failed { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; }
     #failed[hidden] { display: none; }
@@ -408,7 +461,7 @@
       .reader .reader-copy.copied::before { content: '✓' / ''; color: var(--ok); }
       .reader .reader-close::before { content: '✕' / ''; font-size: 15px; }
     }
-    @media (max-width: 1099px) { body.reading #details { display: none; } }
+    @media (max-width: 599px), (max-width: 1099px) and (orientation: portrait) { body.reading #details { display: none; } }
     .reader-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
     .reader-names { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
     .reader-title { font-weight: 650; color: #f1f5f9; font-size: 15px; white-space: nowrap; }
@@ -457,7 +510,7 @@
     .lens-legend .lens-range { white-space: normal; }
     .lens-legend .lens-hi { white-space: nowrap; }
     .lens-current { min-width: 9ch; text-align: left; }
-    @media (min-width: 1100px) {
+    @media (min-width: 1100px), (min-width: 600px) and (orientation: landscape) {
       .lens-legend { width: var(--pw); box-sizing: border-box; }
       body:has(.lens-legend:not([hidden])) #details { top: calc(var(--bar, 52px) + 100px); }
     }
@@ -527,14 +580,33 @@
     .help-row b { color: var(--text); font-weight: 600; }
     .help-row kbd { white-space: normal; justify-self: start; width: auto; }
     @media (max-width: 559px) {
-      .lensbar { order: 2; margin-left: 0; }
-      #travel { order: 2; font-size: 0; gap: 0; padding: 6px 10px; }
-      #travel::before { content: '⌕' / ''; font-size: 19px; line-height: 1; color: var(--text); }
-      #help { font-size: 0; padding: 5px 8px; }
-      #help kbd { font-size: 13px; }
-      #models { min-width: 0; }
+      /* It gives way to the breadcrumb down to a readable name, then goes behind More. */
+      #models { min-width: 7em; flex: 0 1 auto; }
       #models .model-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     }
+    /* Problems in the map's structure: a button beside Changes that opens the outline on their list. */
+    #problems { flex: none; color: #fda4af; background: none; font: 11px ui-monospace, Consolas, monospace; border: 1px solid rgba(244, 63, 94, 0.55); border-radius: 10px; padding: 3px 9px; white-space: nowrap; cursor: pointer; }
+    #problems:hover { background: rgba(244, 63, 94, 0.14); }
+    #problems[hidden], #changes[hidden] { display: none; }
+    /* The outline of the place you are in opens from the bar and stays until closed. */
+    #outline, #more-btn { position: relative; flex: none; background: rgba(148, 163, 184, 0.08); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 5px 10px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+    #outline[aria-expanded="true"] { background: var(--act); border-color: var(--act); color: var(--act-ink); font-weight: 600; }
+    #outline:hover, #more-btn:hover { border-color: rgba(226, 232, 240, 0.5); }
+    /* What the bar cannot hold in one row waits behind More, in the bar's own order (hud.ts BarFit). */
+    #more { position: relative; flex: none; margin-left: auto; }
+    #more[hidden] { display: none; }
+    #more-btn { font-size: 17px; line-height: 1; min-width: 44px; min-height: 44px; }
+    #more-btn.alert::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #fb7185; }
+    #more-menu { position: fixed; top: calc(var(--bar, 52px) + 4px); right: 8px; width: min(320px, calc(100vw - 16px)); max-height: calc(100vh - var(--bar, 52px) - 16px); overflow: auto; display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; z-index: 30; background: #0b1220; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
+    #more-menu[hidden] { display: none; }
+    #more-menu > button, #more-menu .lens-current, #more-menu .layout-current, #more-menu .model-current { width: 100%; text-align: left; }
+    #more-menu > #changes, #more-menu > #problems { font: inherit; padding: 6px 10px; border-radius: 8px; }
+    #more-menu #models, #more-menu .lensbar, #more-menu #layout, #more-menu #views { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0; }
+    #more-menu .bar-label { display: block; flex: 1 1 100%; padding: 0; }
+    #more-menu .layoutbar { width: 100%; flex-direction: column; }
+    #more-menu .model-menu, #more-menu .lens-menu, #more-menu .layout-menu { position: static; flex: 1 1 100%; box-shadow: none; margin-top: 2px; max-height: none; }
+    #more-menu #travel { font-size: 13px; }
+    #more-menu #travel::before { content: none; }
   </style>
 </head>
 <body>
@@ -543,11 +615,18 @@
   <header id="top">
     <nav id="models" aria-label="Map"></nav>
     <nav id="crumbs" aria-label="Where you are"></nav>
+    <button id="problems" type="button" hidden></button>
     <button id="changes" type="button" hidden></button>
     <button id="travel" type="button">Search<kbd>Ctrl K</kbd></button>
     <nav id="views" aria-label="View" hidden></nav>
+    <span id="layout" hidden></span>
+    <button id="outline" type="button" aria-expanded="false" aria-controls="details">Outline</button>
     <button id="help" type="button" aria-haspopup="dialog"><kbd>?</kbd> Help</button>
+    <div id="more" hidden><button id="more-btn" type="button" aria-label="More controls" aria-controls="more-menu">⋯</button><div id="more-menu" class="panel" hidden></div></div>
   </header>
+  <div id="zoombar" role="group" aria-label="Zoom"><button type="button" class="z-fit" title="Fit the whole map">Fit</button><button type="button" class="z-out" aria-label="Zoom out" title="Zoom out">−</button><span class="z-pct" role="status" title="Zoom: 100% is the whole map">100%</span><button type="button" class="z-in" aria-label="Zoom in" title="Zoom in">+</button></div>
+  <button id="thumb-back" type="button" aria-label="Back" title="Back to the previous place" hidden>‹</button>
+  <aside id="pinned" class="panel" aria-label="Pinned details" hidden></aside>
   <div id="stats" class="panel">loading…</div>
   <section id="welcome" aria-label="Welcome" hidden></section>
   <aside id="arrows" aria-label="What the arrows are" hidden></aside>
@@ -555,7 +634,7 @@
   <aside id="details" class="panel" aria-label="Details" hidden></aside>
   <h1 id="title" class="sr-only"></h1>
   <div id="announce" class="sr-only" role="status" aria-live="polite"></div>
-  <canvas id="minimap" class="panel"></canvas>
+  <canvas id="minimap" class="panel whole"></canvas>
   <div id="empty" hidden>Nothing here · Backspace goes back · Alt+↑ goes up a level <button type="button" id="fitall">Fit whole map</button></div>
   <script type="module" src="/src/main.ts"></script>
 </body>
