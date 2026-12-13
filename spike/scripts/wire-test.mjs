@@ -85,6 +85,8 @@ try {
   st = await state()
   check('a call opens on the line that makes it and the line that answers it', st.panes[0]?.startsWith(near) && st.panes[1]?.startsWith('spike/vite.config.ts:107'), JSON.stringify(st.panes))
   check('both cited lines are marked', st.at.includes(nearLine) && st.at.includes('107'), JSON.stringify(st.at))
+  // The panes settle after both sources arrive and the overlay is placed again: judge the settled layout.
+  await page.waitForFunction(() => { const a = [...document.querySelectorAll('.wire .w-at')].map(e => e.getBoundingClientRect()); return a.length === 2 && Math.abs((a[0].top + a[0].bottom) / 2 - (a[1].top + a[1].bottom) / 2) < 4 }, { timeout: 5000 }).catch(() => {})
   const aligned = await page.evaluate(() => { const a = [...document.querySelectorAll('.wire .w-at')].map(e => e.getBoundingClientRect()); return a.length === 2 ? Math.abs((a[0].top + a[0].bottom) / 2 - (a[1].top + a[1].bottom) / 2) : 999 })
   check('the two cited lines sit on one level', aligned < 4, String(aligned))
   const wired = await page.evaluate(() => document.querySelector('.wire .w-one')?.getAttribute('d') ?? '')
