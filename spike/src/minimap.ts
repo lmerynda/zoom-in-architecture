@@ -5,8 +5,13 @@ import type { Tree } from './model'
 /** A box of a canvas showing one card's inside: where it sits, and the scale from world to canvas. */
 interface Pane { x: number; y: number; w: number; h: number; frame: number; s: number; ox: number; oy: number }
 
-/** A press on the minimap: on a part (or the empty space of a frame), and whether it became a drag. */
-interface Press { pane: 'global' | 'local'; target: number; x0: number; y0: number; drag: boolean }
+/**
+ * A press on the minimap: on a part (or the empty space of a frame), and whether it became a drag.
+ * `frame` is the local map's frame when pressed and `at` the pane pressed, as drawn then: a drag moves
+ * the camera, and with it the place the minimap would frame, so the whole gesture is read and drawn
+ * in the frame the press was made in.
+ */
+interface Press { pane: 'global' | 'local'; target: number; x0: number; y0: number; drag: boolean; frame: number; at: Pane }
 
 const FONT = '11px system-ui, -apple-system, "Segoe UI", sans-serif'
 const BOLD = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif'
@@ -174,7 +179,7 @@ export class Minimap {
         const first = !pr.drag
         pr.drag = true
         this.point(null, -1)
-        const p = this.local!
+        const p = pr.at
         this.onDrag((x - p.ox) / p.s, (y - p.oy) / p.s, first)
         this.redraw()
       } else {
@@ -188,7 +193,7 @@ export class Minimap {
       const [x, y] = at(e), name = paneAt(x)
       if (!name) return
       canvas.setPointerCapture(e.pointerId)
-      this.press = { pane: name, target: pick(name, x, y), x0: x, y0: y, drag: false }
+      this.press = { pane: name, target: pick(name, x, y), x0: x, y0: y, drag: false, frame: this.shown, at: name === 'global' ? this.global! : this.local! }
       this.point(name, this.press.target)
     })
     canvas.addEventListener('pointerup', e => {
@@ -200,7 +205,7 @@ export class Minimap {
       this.point(null, -1)
       if (pr.drag || off) return
       if (pr.target > 0) return this.onGo(pr.target)
-      if (pr.pane === 'local') { const p = this.local!; this.onPick((x - p.ox) / p.s, (y - p.oy) / p.s) }
+      if (pr.pane === 'local') { const p = pr.at; this.onPick((x - p.ox) / p.s, (y - p.oy) / p.s) }
     })
     canvas.addEventListener('pointercancel', () => { this.press = null; this.point(null, -1) })
     canvas.addEventListener('pointerleave', () => { if (!this.press) this.point(null, -1) })
@@ -215,9 +220,10 @@ export class Minimap {
     this.redraw()
   }
 
-  /** What the local map shows: what a press on the global locator aims at, else the place's parent. */
+  /** What the local map shows: what a press on the global locator aims at, the frame a press on it was made in, else the place's parent. */
   get shown() {
-    return this.hotPane === 'global' && this.hot > 0 ? this.hot : localFrame(this.tree, this.here)
+    if (this.hotPane === 'global' && this.hot > 0) return this.hot
+    return this.press?.pane === 'local' ? this.press.frame : localFrame(this.tree, this.here)
   }
 
   private redraw() { if (this.cam) this.draw(this.cam) }

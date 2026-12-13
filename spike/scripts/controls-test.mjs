@@ -160,6 +160,30 @@ try {
   const arrived = await page.evaluate(() => window.__spike.renderer.breadcrumb().map(i => window.__spike.tree.els[i].title))
   check('releasing on a sibling goes there', !sameCam(before, await camera()) && arrived.includes(sib.title), JSON.stringify({ arrived, sib: sib.title }))
 
+  // Dragging on the local map from where you are to a sibling keeps the frame pressed in, though the
+  // view crosses the gap between them (where you are is then their parent), and lands on the sibling.
+  const own = await page.evaluate(() => {
+    const s = window.__spike, t = s.tree, here = s.renderer.breadcrumb().at(-1), r = document.getElementById('minimap').getBoundingClientRect(), p = s.minimap.local, wr = s.world.rect
+    const at = i => [r.left + p.ox + (wr[i * 4] + wr[i * 4 + 2] / 2) * p.s, r.top + p.oy + (wr[i * 4 + 1] + wr[i * 4 + 3] / 2) * p.s]
+    const sibs = t.children[t.parent[here]].filter(c => c !== here), [hx, hy] = at(here)
+    const to = sibs.map(c => [c, ...at(c)]).sort((a, b) => Math.hypot(b[1] - hx, b[2] - hy) - Math.hypot(a[1] - hx, a[2] - hy))[0]
+    return { frame: `Minimap: in ${t.els[t.parent[here]].title} `, x: hx, y: hy, to: { title: t.els[to[0]].title, x: to[1], y: to[2] } }
+  })
+  await page.mouse.move(own.x, own.y)
+  await page.mouse.down()
+  const frames = []
+  for (let k = 1; k <= 12; k++) {
+    await page.mouse.move(own.x + (own.to.x - own.x) * k / 12, own.y + (own.to.y - own.y) * k / 12)
+    await sleep(80)
+    frames.push(await page.evaluate(() => document.getElementById('minimap').getAttribute('aria-label').slice(0, 80)))
+  }
+  await shot('06-minimap-drag')
+  await page.mouse.up()
+  await sleep(500)
+  const dragged = await page.evaluate(() => ({ crumbs: window.__spike.renderer.breadcrumb().map(i => window.__spike.tree.els[i].title), inView: window.__spike.last().inView, empty: !document.getElementById('empty').hidden }))
+  check('a drag on the local map keeps the frame it was pressed in', frames.every(f => f.startsWith(own.frame)), JSON.stringify({ frame: own.frame, frames }))
+  check('a drag on the local map lands on the sibling dragged to, not empty space', dragged.crumbs.includes(own.to.title) && dragged.inView > 0 && !dragged.empty, JSON.stringify({ dragged, to: own.to.title }))
+
   // Resting on an ancestor's crumb shows it among its siblings.
   const crumb = (await page.$$('#crumbs button'))[1]
   await crumb.hover()
