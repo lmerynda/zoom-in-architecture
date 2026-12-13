@@ -304,7 +304,7 @@ try {
   check('a pane with only its cited line uploaded offers no Read file; one with its file does', reads.length === 2 && reads.some(p => p.only) && reads.every(p => p.read === !p.only), JSON.stringify(reads))
   await shot('11-only-line')
 
-  // A hand-written link in a sample is said to be hand-written, and its panes settle at once.
+  // A hand-written link in a sample is said to be hand-written, and its panes settle at once on the link itself.
   await open('model=bigbank&wire=customer~bigbank')
   await sleep(1200)
   const hand = await page.evaluate(() => {
@@ -312,11 +312,27 @@ try {
     return b ? { tags: [...b.querySelectorAll('.w-prov')].map(x => x.textContent) } : null
   })
   check('a hand-written link is listed as written by hand, not scanned', !!hand && !hand.tags.includes('Scanned') && hand.tags.includes('Hand-written'), JSON.stringify(hand))
+  const handPanes = async title => {
+    await page.evaluate(t => [...document.querySelectorAll('.wire .w-strand')].find(x => x.querySelector('b')?.textContent === t)?.click(), title)
+    await sleep(500)
+    const p = await page.evaluate(() => ({ prov: [...document.querySelectorAll('.wire .w-foot .w-prov')].map(x => x.textContent), names: [...document.querySelectorAll('.wire .w-pane .w-name')].map(c => c.textContent), code: [...document.querySelectorAll('.wire .w-pane .w-code')].map(c => c.textContent), read: [...document.querySelectorAll('.wire .w-read')].filter(b => !b.hidden).length }))
+    await page.keyboard.press('Escape')
+    await sleep(700)
+    return p
+  }
+  const atm = await handPanes('Withdraws cash using'), web = await handPanes('Visits bigbank.com using HTTPS')
+  check('a hand-written link shows the link itself as its evidence: its sentence and its own endpoints, nothing to read', atm.names[1] === 'ATM' && /Withdraws cash using/.test(atm.code[0]) && /by hand/.test(atm.code[0]) && atm.read === 0 && !atm.prov.includes('Scanned') && !atm.code.some(t => /no line to show|Looking/.test(t)), JSON.stringify(atm))
+  check('two hand-written links into one card read apart: ATM, then Web Application', web.names[1] === 'Web Application' && /Visits bigbank\.com using HTTPS/.test(web.code[0]) && JSON.stringify(web.code) !== JSON.stringify(atm.code), JSON.stringify({ atm, web }))
   await page.evaluate(() => [...document.querySelectorAll('.wire .w-strand')].find(x => x.querySelector('b')?.textContent === 'Withdraws cash using')?.click())
   await sleep(500)
-  const panes = await page.evaluate(() => ({ prov: [...document.querySelectorAll('.wire .w-foot .w-prov')].map(x => x.textContent), code: [...document.querySelectorAll('.wire .w-pane .w-code')].map(c => c.textContent), read: [...document.querySelectorAll('.wire .w-read')].filter(b => !b.hidden).length }))
-  check('its panes say at once that no code backs it, with nothing to read', panes.code.length === 2 && panes.code.every(t => /by hand/.test(t) && !/Looking/.test(t)) && panes.read === 0 && !panes.prov.includes('Scanned'), JSON.stringify(panes))
   await shot('12-hand-written')
+
+  // A trace-only store call says what the tests saw and that no source line makes it; no line-to-line wire.
+  await open('model=knights-of-darkness&view=requests&wire=backend.kingdom.notifications.e1.s1~db&call=backend.kingdom.notifications.e1.s1~db~runtime')
+  await sleep(1500)
+  const traced = await page.evaluate(() => ({ code: [...document.querySelectorAll('.wire .w-pane .w-code')].map(c => c.textContent), firm: !!document.querySelector('.wire .w-one') }))
+  check('a trace-only call says tests observed the store activity and the map has no source location, never that the other end’s line makes it', traced.code.length === 2 && /Tests observed/.test(traced.code[1]) && /no source location/.test(traced.code[1]) && !traced.code.some(t => /other end’s line/.test(t)) && !traced.firm, JSON.stringify(traced))
+  await shot('13-trace-only')
 
   // A use's far end is the declaration of the name its selected caller line uses; where no one name is
   // established, a related file with the names to choose from, and no line-to-line wire.

@@ -40,13 +40,14 @@ export function provenanceWords(p: Provenance): { label: string; title: string }
 /**
  * What one end of an open call can show: a cited `line`; for a scanned use's far end, the
  * `declaration` of what it imports, looked up in that file's source once the caller's line says which
- * name it uses; a `file` with no line named on this end; or `nothing`, said at once with why (a
- * hand-written link has no code behind it).
+ * name it uses; a `file` with no line named on this end, and why; for a hand-written link, the
+ * `endpoint` it names (the link itself is the evidence); or `nothing`, said at once with why.
  */
 export type End =
   | { show: 'line'; cite: Cite }
   | { show: 'declaration'; path: string; names: string[] }
-  | { show: 'file'; path: string }
+  | { show: 'file'; path: string; why: string }
+  | { show: 'endpoint'; el: number }
   | { show: 'nothing'; why: string }
 
 /**
@@ -72,11 +73,20 @@ export function resolveUse(line: string | null, names: string[]): Resolution {
 export function endOf(tree: Tree, x: Strand, side: 'near' | 'far', pick = 0): End {
   const cite = x[side][pick]
   if (cite) return { show: 'line', cite }
-  if (x.origin === 'authored') return { show: 'nothing', why: 'Written by hand in the model: no code was read for this link, so there is no line to show.' }
+  if (x.origin === 'authored') return { show: 'endpoint', el: side === 'near' ? x.from : x.to }
   const file = tree.els[side === 'near' ? x.from : x.to].metadata?.path
   if (file && side === 'far' && x.origin === 'scanned') return { show: 'declaration', path: file, names: x.names }
-  if (file) return { show: 'file', path: file }
-  return { show: 'nothing', why: x.kind === 'runtime' ? 'No line is cited on this end: the map names the link, and the other end’s line makes it.' : 'The mapping agent drew this link without citing a line on this end.' }
+  const why = x.origin === 'trace' ? observedWhy(tree, x)
+    : x.kind !== 'runtime' ? 'The mapping agent drew this link without citing a line on this end.'
+      : x[side === 'near' ? 'far' : 'near'].length ? 'No line is cited on this end: the map names the link, and the other end’s line makes it.'
+        : 'The map names this link without citing a line on either end.'
+  return file ? { show: 'file', path: file, why } : { show: 'nothing', why }
+}
+
+/** A trace-only link's account of itself: what the tests saw, and that no source location makes it. */
+function observedWhy(tree: Tree, x: Strand) {
+  const what = tree.relTables[x.k] || 'store activity', n = tree.relSeen[x.k]
+  return `Tests observed this request's store activity (${what}${n ? `, in ${n} request${n === 1 ? '' : 's'}` : ''}). The map has no source location for the call.`
 }
 
 /** One relation an arrow carries, oriented along the arrow: `dir` 1 runs from its first card to its second. */
@@ -351,7 +361,8 @@ export class WireView {
     backBtn.onclick = () => this.back()
     const trail = el('div', 'w-trail')
     // The journey across the boundary, as a place: where it leaves, how it travels, where it lands.
-    const lead = open ? (open.dir === 1 ? [S, T] : [T, S]) : [S, T]
+    // A hand-written link names its own two ends (the ATM, not the bank that holds it): the trail says those.
+    const lead = !open ? [S, T] : open.origin === 'authored' ? [tree.els[open.from], tree.els[open.to]] : open.dir === 1 ? [S, T] : [T, S]
     const via = open ? (open.via || open.word) : summaryVia(this.list)
     trail.append(endName(lead[0].title, open?.near[this.pick.near]), el('span', 'w-via', `── ${via} ──►`), endName(lead[1].title, open?.far[this.pick.far]))
     const close = el('button', 'w-close', '✕')
@@ -465,7 +476,18 @@ export class WireView {
     const say = (text: string) => { code.classList.add('w-none'); code.textContent = text }
     if (end.show === 'line') { where.textContent = `${end.cite.path}:${end.cite.line}`; code.textContent = end.cite.code ?? '' }
     else if (end.show === 'nothing') say(end.why)
-    else { where.textContent = end.path; say(end.show === 'declaration' ? 'Finding which name the cited line uses…' : 'Reading its file…') }
+    else if (end.show === 'endpoint') {
+      // A hand-written link: the sentence the model says and the very element it names are the evidence.
+      const e = tree.els[end.el]
+      name.textContent = e.title
+      name.title = `Go to ${e.title} on the map`
+      name.onclick = () => this.host.go(end.el)
+      show.onclick = () => this.host.go(end.el)
+      where.textContent = [e.kind, e.technology].filter(Boolean).join(' · ')
+      code.classList.add('w-none', 'w-said')
+      if (side === 'near') code.append(el('b', 'w-rel', `${e.title} — ${x.title}${x.via ? ` (${x.via})` : ''} → ${tree.els[x.to].title}`), el('span', 'w-note', 'Written by hand in the model: this sentence is the evidence; no code was read for it.'))
+      else code.append(el('b', 'w-rel', e.title), el('span', 'w-note', e.description || 'The model says nothing more of it.'))
+    } else { where.textContent = end.path; say(end.show === 'declaration' ? 'Finding which name the cited line uses…' : 'Reading its file…') }
     return pane
   }
 
@@ -476,7 +498,7 @@ export class WireView {
     for (const side of ['near', 'far'] as const) {
       const end = ends[side]
       const pane = this.root.querySelector<HTMLElement>(`.w-${side}`)
-      if (!pane || end.show === 'nothing') continue
+      if (!pane || end.show === 'nothing' || end.show === 'endpoint') continue
       const path = end.show === 'line' ? end.cite.path : end.path
       const src = await this.host.lines(path)
       if (gen !== this.drawn) return
@@ -485,7 +507,7 @@ export class WireView {
       const offer = (line: number) => { read.onclick = () => this.host.read(path, line); read.hidden = false }
       let cite: Cite
       if (end.show === 'file') {
-        say(src ? 'No line is cited on this end: its file is one click away.' : 'No line is cited on this end, and its file was not uploaded with the map.')
+        say(`${end.why} ${src ? 'Its file is one click away.' : 'Its file was not uploaded with the map.'}`)
         if (src) offer(1)
         continue
       }

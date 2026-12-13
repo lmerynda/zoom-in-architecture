@@ -79,9 +79,23 @@ describe('provenanceOf', () => {
 
 describe('endOf', () => {
   const ends = (t: Tree, list = strands(t, 1, 2, [0])) => list.map(x => [endOf(t, x, 'near'), endOf(t, x, 'far')])
-  it('settles a hand-written link’s two ends at once on why there is no code', () => {
-    const hand = new Tree({ name: 'bank', elements: [el('customer', null), el('bank', null)], relations: [{ source: 'customer', target: 'bank', title: 'Withdraws cash using' }] })
-    for (const e of ends(hand)[0]) expect(e).toEqual({ show: 'nothing', why: expect.stringMatching(/by hand/) })
+  it('shows a hand-written link’s own two endpoints, the one inside a card included, not the cards that hold them', () => {
+    const hand = new Tree({ name: 'bank', elements: [el('customer', null), el('bank', null), el('bank.atm', 'bank'), el('bank.web', 'bank')], relations: [{ source: 'customer', target: 'bank.atm', title: 'Withdraws cash using' }, { source: 'customer', target: 'bank.web', title: 'Visits the website' }] })
+    const [atm, web] = strands(hand, hand.byId.get('customer')!, hand.byId.get('bank')!, [0, 1]).sort((a, b) => a.k - b.k)
+    expect(endOf(hand, atm, 'near')).toEqual({ show: 'endpoint', el: hand.byId.get('customer') })
+    expect(endOf(hand, atm, 'far')).toEqual({ show: 'endpoint', el: hand.byId.get('bank.atm') })
+    expect(endOf(hand, web, 'far')).toEqual({ show: 'endpoint', el: hand.byId.get('bank.web') })
+  })
+  it('says a trace-only link was observed in tests and that the map has no source location for it, on both ends', () => {
+    const t = new Tree({ name: 'm', published: { at: 'x', traced: { at: 'x', command: 'npm test', exit: 0, seen: 1, total: 1 } }, elements: [el('step', null, { metadata: { path: 'Ctl.java' } }), el('db', null)], relations: [{ source: 'step', target: 'db', title: 'reads note', kind: 'runtime', seen: 202, seenOf: 'requests', tables: 'reads note', origin: 'trace' }] })
+    const [near, far] = ends(t)[0]
+    expect(near).toEqual({ show: 'file', path: 'Ctl.java', why: expect.stringMatching(/observed .*no source location/) })
+    expect(far).toEqual({ show: 'nothing', why: 'Tests observed this request\'s store activity (reads note, in 202 requests). The map has no source location for the call.' })
+    expect(JSON.stringify([near, far])).not.toMatch(/other end’s line/)
+  })
+  it('says the other end’s line makes a runtime link only when the other end cites one', () => {
+    const t = new Tree({ name: 'm', published: { at: 'x' }, elements: [el('web', null, { metadata: { path: 'web.ts' } }), el('api', null)], relations: [{ source: 'web', target: 'api', title: 'calls', kind: 'runtime', evidence: [{ at: 'web.ts:4', line: 4, code: 'fetch()' }] }] })
+    expect(ends(t)[0][1]).toEqual({ show: 'nothing', why: expect.stringMatching(/other end’s line makes it/) })
   })
   it('looks up a scanned use’s far end where its file declares the names, and shows its own cited line', () => {
     const use = strands(tree, id('web'), id('api'), all).find(x => x.kind === 'code')!
@@ -92,8 +106,8 @@ describe('endOf', () => {
   it('offers the file of an end with no cited line, and nothing where the end has no file', () => {
     const t = new Tree({ name: 'm', published: { at: 'x' }, elements: [el('web', null, { metadata: { path: 'web.ts' } }), el('db', null)], relations: [{ source: 'web', target: 'db', title: 'stores', kind: 'runtime', evidence: [] }] })
     const [near, far] = ends(t)[0]
-    expect(near).toEqual({ show: 'file', path: 'web.ts' })
-    expect(far).toEqual({ show: 'nothing', why: expect.stringMatching(/No line is cited/) })
+    expect(near).toEqual({ show: 'file', path: 'web.ts', why: 'The map names this link without citing a line on either end.' })
+    expect(far).toEqual({ show: 'nothing', why: 'The map names this link without citing a line on either end.' })
   })
 })
 
