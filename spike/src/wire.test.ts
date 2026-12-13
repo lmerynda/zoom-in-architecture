@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
-import { declLine, provenanceOf, strands } from './wire'
+import { declLine, endOf, provenanceOf, provenanceWords, strands } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -63,7 +63,36 @@ describe('provenanceOf', () => {
     expect(provenanceOf(tree, k('Model, Ünïcode, 2bad')).map(p => p.key)).toEqual(['scanned', 'cited'])
   })
   it('counts the cited lines', () => {
-    expect(provenanceOf(tree, k('Model, Ünïcode, 2bad')).find(p => p.key === 'cited')!.label).toBe('Cited · 2 lines')
+    expect(provenanceWords(provenanceOf(tree, k('Model, Ünïcode, 2bad')).find(p => p.key === 'cited')!).label).toBe('Cited · 2 lines')
+  })
+  it('says a link written by hand in a sample is hand-written, never scanned, and cites nothing', () => {
+    const hand = new Tree({ name: 'bank', elements: [el('customer', null), el('bank', null), el('bank.atm', 'bank')], relations: [{ source: 'customer', target: 'bank.atm', title: 'Withdraws cash using' }] })
+    expect(provenanceOf(hand, 0)).toEqual([{ key: 'authored' }])
+    expect(provenanceWords({ key: 'authored' }).label).toBe('Hand-written')
+  })
+  it('says a link with no file in a published map is the mapping agent’s', () => {
+    const map = new Tree({ name: 'm', published: { at: '2026-12-13T00:00:00Z' }, elements: [el('staff', null), el('app', null)], relations: [{ source: 'staff', target: 'app', title: 'uses the site' }] })
+    expect(provenanceOf(map, 0)).toEqual([{ key: 'mapped' }])
+  })
+})
+
+describe('endOf', () => {
+  const ends = (t: Tree, list = strands(t, 1, 2, [0])) => list.map(x => [endOf(t, x, 'near'), endOf(t, x, 'far')])
+  it('settles a hand-written link’s two ends at once on why there is no code', () => {
+    const hand = new Tree({ name: 'bank', elements: [el('customer', null), el('bank', null)], relations: [{ source: 'customer', target: 'bank', title: 'Withdraws cash using' }] })
+    for (const e of ends(hand)[0]) expect(e).toEqual({ show: 'nothing', why: expect.stringMatching(/by hand/) })
+  })
+  it('looks up a scanned use’s far end where its file declares the names, and shows its own cited line', () => {
+    const use = strands(tree, id('web'), id('api'), all).find(x => x.kind === 'code')!
+    expect(endOf(tree, use, 'near')).toEqual({ show: 'line', cite: { path: 'web/main.ts', line: 3 } })
+    expect(endOf(tree, use, 'near', 1)).toEqual({ show: 'line', cite: { path: 'web/main.ts', line: 40 } })
+    expect(endOf(tree, use, 'far')).toEqual({ show: 'declaration', path: 'api/types.ts', names: ['Model', 'Ünïcode'] })
+  })
+  it('offers the file of an end with no cited line, and nothing where the end has no file', () => {
+    const t = new Tree({ name: 'm', published: { at: 'x' }, elements: [el('web', null, { metadata: { path: 'web.ts' } }), el('db', null)], relations: [{ source: 'web', target: 'db', title: 'stores', kind: 'runtime', evidence: [] }] })
+    const [near, far] = ends(t)[0]
+    expect(near).toEqual({ show: 'file', path: 'web.ts' })
+    expect(far).toEqual({ show: 'nothing', why: expect.stringMatching(/No line is cited/) })
   })
 })
 

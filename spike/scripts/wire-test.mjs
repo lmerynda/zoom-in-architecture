@@ -213,6 +213,109 @@ try {
   const freely = await page.evaluate(() => ({ welcome: !document.getElementById('welcome').hidden, wire: !!document.querySelector('.wire:not([hidden])'), seen: localStorage.getItem('zoom.introSeen') }))
   check('Explore freely puts the welcome away without opening anything', !freely.welcome && !freely.wire && freely.seen === '1', JSON.stringify(freely))
 
+  // Each relation an arrow carries reads across its row: names on one or two lines, never a letter a line.
+  const namesRead = () => page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#details .d-edge li .d-rel b')].filter(b => b.getClientRects().length)
+    const bad = rows.map(b => { const r = b.getBoundingClientRect(), lh = parseFloat(getComputedStyle(b).lineHeight) || parseFloat(getComputedStyle(b).fontSize) * 1.3; return { t: b.textContent, w: Math.round(r.width), lines: Math.round(r.height / lh) } }).filter(x => x.lines > 2 || x.w < 120)
+    return { rows: rows.length, bad: bad.slice(0, 4) }
+  })
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&wire=viewer~service')
+    await sleep(800)
+    await page.keyboard.press('Escape')
+    await sleep(900)
+    const names = await namesRead()
+    check(`on ${label}, the arrow's relations read on one or two lines each`, names.rows >= 4 && names.bad.length === 0, JSON.stringify(names))
+    await shot(`07-arrow-names-${label.replace('%', 'pct')}`)
+  }
+
+  // Opened from the welcome, the call that reads a file's source shows both cited lines at once, settled, on every size.
+  const citedInView = () => page.evaluate(() => [...document.querySelectorAll('.wire .w-pane')].map(p => {
+    const at = p.querySelector('.w-at'), code = p.querySelector('.w-code')
+    if (!at) return { side: p.className, at: false }
+    const r = at.getBoundingClientRect(), c = code.getBoundingClientRect(), y = (r.top + r.bottom) / 2
+    const hit = document.elementFromPoint(Math.min(r.left + 40, r.right - 2), y)
+    return { side: p.className, at: true, line: at.querySelector('i')?.textContent.trim(), inCode: r.top >= c.top - 1 && r.bottom <= c.bottom + 1, onScreen: r.top >= 0 && r.bottom <= innerHeight, hit: !!hit && at.contains(hit) }
+  }))
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await firstVisit()
+    await page.click('#welcome .follow')
+    await sleep(1500)
+    const j = (await state()).strands.findIndex(t => t.startsWith("reads a file's uploaded source"))
+    await page.evaluate(j => document.querySelectorAll('.wire .w-strand')[j].click(), j)
+    await page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length === 2, { timeout: 15000 }).catch(() => {})
+    // The coach's toast has gone.
+    await sleep(3200)
+    const seen = await citedInView()
+    check(`on ${label}, both cited lines of the source call are in view without scrolling`, seen.length === 2 && seen.every(x => x.at && x.inCode && x.onScreen && x.hit), JSON.stringify(seen))
+    await shot(`08-cited-${label.replace('%', 'pct')}`)
+  }
+
+  // A phone: the wire's frame is the same however it is reached, and no strand runs through a label.
+  const geometry = () => page.evaluate(() => {
+    const w = document.querySelector('.wire'), r = w.getBoundingClientRect(), o = r
+    const boxes = [...w.querySelectorAll('.w-strand')].map(b => b.getBoundingClientRect())
+    let crossings = 0
+    for (const p of w.querySelectorAll('.w-svg path.w-line')) {
+      const len = p.getTotalLength()
+      for (let s = 0; s <= 80; s++) {
+        const pt = p.getPointAtLength(len * s / 80), x = pt.x + o.left, y = pt.y + o.top
+        if (boxes.some(b => x > b.left + 3 && x < b.right - 3 && y > b.top + 3 && y < b.bottom - 3)) { crossings++; break }
+      }
+    }
+    const f = w.querySelector('.w-foot'), fr = f.getBoundingClientRect(), hit = document.elementFromPoint(fr.left + parseFloat(getComputedStyle(f).paddingLeft) + 2, fr.top + fr.height / 2)
+    return { frame: [r.left, r.top, r.width, r.height].map(Math.round), crossings, strands: boxes.length, screen: innerHeight, footClear: !!hit && w.contains(hit) }
+  })
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await firstVisit()
+  await page.click('#welcome .follow')
+  await sleep(3200)
+  const first = await geometry()
+  await shot('09-phone-first')
+  const k = (await state()).strands.findIndex(t => t.startsWith("reads a file's uploaded source"))
+  await page.evaluate(j => document.querySelectorAll('.wire .w-strand')[j].click(), k)
+  await sleep(1500)
+  await page.click('#thumb-back')
+  await sleep(1500)
+  const again = await geometry()
+  await shot('10-phone-back')
+  check('on a phone, the calls fill the screen above the folded sheet', first.frame[3] > first.screen * 0.75, JSON.stringify(first))
+  check('on a phone, the calls have the same frame on first open and after a call and Back', JSON.stringify(first.frame) === JSON.stringify(again.frame), JSON.stringify({ first: first.frame, again: again.frame }))
+  check('on a phone, no strand runs through a call’s label or badges', first.strands === 4 && first.crossings === 0 && again.crossings === 0, JSON.stringify({ first, again }))
+  check('on a phone, the thumb Back covers none of the wire’s footer', first.footClear && again.footClear, JSON.stringify({ first, again }))
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&wire=viewer~service')
+    await sleep(1500)
+    const g = await geometry()
+    check(`on ${label}, no strand runs through a call’s label or badges`, g.strands === 4 && g.crossings === 0, JSON.stringify(g))
+  }
+  await page.setViewport({ width: 1440, height: 900 })
+
+  // A pane with only the cited line uploaded offers no Read file: it could not succeed.
+  await open('model=zoom-in-architecture&wire=service~viewer&call=viewer.code.code~service.store~runtime')
+  await page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length === 2, { timeout: 15000 }).catch(() => {})
+  await sleep(600)
+  const reads = await page.evaluate(() => [...document.querySelectorAll('.wire .w-pane')].map(p => ({ only: !!p.querySelector('.w-note'), read: !!p.querySelector('.w-read') && !p.querySelector('.w-read').hidden })))
+  check('a pane with only its cited line uploaded offers no Read file; one with its file does', reads.length === 2 && reads.some(p => p.only) && reads.every(p => p.read === !p.only), JSON.stringify(reads))
+  await shot('11-only-line')
+
+  // A hand-written link in a sample is said to be hand-written, and its panes settle at once.
+  await open('model=bigbank&wire=customer~bigbank')
+  await sleep(1200)
+  const hand = await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.wire .w-strand')].find(x => x.querySelector('b')?.textContent === 'Withdraws cash using')
+    return b ? { tags: [...b.querySelectorAll('.w-prov')].map(x => x.textContent) } : null
+  })
+  check('a hand-written link is listed as written by hand, not scanned', !!hand && !hand.tags.includes('Scanned') && hand.tags.includes('Hand-written'), JSON.stringify(hand))
+  await page.evaluate(() => [...document.querySelectorAll('.wire .w-strand')].find(x => x.querySelector('b')?.textContent === 'Withdraws cash using')?.click())
+  await sleep(500)
+  const panes = await page.evaluate(() => ({ prov: [...document.querySelectorAll('.wire .w-foot .w-prov')].map(x => x.textContent), code: [...document.querySelectorAll('.wire .w-pane .w-code')].map(c => c.textContent), read: [...document.querySelectorAll('.wire .w-read')].filter(b => !b.hidden).length }))
+  check('its panes say at once that no code backs it, with nothing to read', panes.code.length === 2 && panes.code.every(t => /by hand/.test(t) && !/Looking/.test(t)) && panes.read === 0 && !panes.prov.includes('Scanned'), JSON.stringify(panes))
+  await shot('12-hand-written')
+
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {
   await browser.close()

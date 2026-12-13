@@ -1,5 +1,5 @@
 import { clientParts, endpointOf, featureFacts, filterApi, groupApi, declLine, handlerParams, isPage, methodCounts, routeParams, servedBy, takenTypes, wordRe, type Api, type ApiFilter, type Endpoint, type Mark, type Marks } from './endpoints'
-import { kindName, type ElementJson, type EvidenceJson, type Tree } from './model'
+import { kindName, relWord, type ElementJson, type EvidenceJson, type RelKind, type Tree } from './model'
 import { count } from './render'
 import { traceSections } from './traces'
 
@@ -503,14 +503,14 @@ export function renderEdge(panel: HTMLElement, tree: Tree, s: number, t: number,
       li.dataset.rel = String(k)
       const pair = el('button', 'd-rel')
       pair.append(el('i', '', kind === 'runtime' ? '⇢' : '→'), el('b', '', `${tree.els[a].title} → ${tree.els[b].title}`))
-      pair.title = `${KIND_WORD[kind]}: go to ${tree.els[a].title}`
+      pair.title = `${relWord(tree, k)}: go to ${tree.els[a].title}`
       pair.onclick = () => act.go(a)
       li.append(pair)
       const why = el('div', 'd-why')
-      why.append(el('span', 'd-kindtag', KIND_WORD[kind]))
+      why.append(el('span', 'd-kindtag', relWord(tree, k)))
       // How a map link travels (HTTP, JPA), as its arrow says it.
       if (tree.relVia[k]) why.append(el('span', 'd-kindtag', tree.relVia[k]))
-      if (tree.relTraceOnly[k]) {
+      if (tree.relOrigin[k] === 'trace') {
         const tag = el('em', 'd-seen-tag outside', 'added by the trace')
         tag.title = 'The map has no such link: a tested request touched this store where the code reading found no call'
         why.append(tag)
@@ -567,11 +567,15 @@ export function renderEdge(panel: HTMLElement, tree: Tree, s: number, t: number,
  */
 export function arrowSummary(tree: Tree, rels: number[]): string {
   const n = (f: (k: number) => boolean) => rels.filter(f).length
-  const mapped = n(k => tree.relKind[k] === 'runtime' && !tree.relTraceOnly[k]), added = n(k => tree.relTraceOnly[k])
-  const code = n(k => tree.relKind[k] === 'code'), types = n(k => tree.relKind[k] === 'types')
+  const mapped = n(k => tree.relKind[k] === 'runtime' && tree.relOrigin[k] === 'mapped'), added = n(k => tree.relOrigin[k] === 'trace')
+  const drawn = n(k => tree.relKind[k] !== 'runtime' && tree.relOrigin[k] === 'mapped'), hand = n(k => tree.relOrigin[k] === 'authored')
+  const scanned = (kind: RelKind) => n(k => tree.relKind[k] === kind && tree.relOrigin[k] === 'scanned')
+  const code = scanned('code'), types = scanned('types')
   return [
     mapped && `${mapped} mapped runtime link${mapped === 1 ? '' : 's'}`,
     added && `${added} the trace added`,
+    drawn && `${drawn} mapped link${drawn === 1 ? '' : 's'}`,
+    hand && `${hand} hand-written link${hand === 1 ? '' : 's'}`,
     code && `${code} ${code === 1 ? KIND_ONE.code : KIND_WORD.code}`,
     types && `${types} ${types === 1 ? KIND_ONE.types : KIND_WORD.types}`,
   ].filter(Boolean).join(' · ')
@@ -1029,7 +1033,7 @@ export function endpointEffects(tree: Tree, i: number, act: PanelActions, api: A
     for (let k = 0; k < tree.rels.length; k += 2) {
       const a = tree.rels[k], b = tree.rels[k + 1]
       // A link the trace added is not on the code path the map follows: the tables it names are what the note below is about.
-      if (inside(a) && !inside(b) && tree.relKind[k >> 1] === 'runtime' && !tree.relTraceOnly[k >> 1]) calls.push({ k: k >> 1, target: b })
+      if (inside(a) && !inside(b) && tree.relKind[k >> 1] === 'runtime' && tree.relOrigin[k >> 1] !== 'trace') calls.push({ k: k >> 1, target: b })
     }
     const s = section('data', `Reads and writes · ${tested.length || calls.length}`)
     if (tested.length) {

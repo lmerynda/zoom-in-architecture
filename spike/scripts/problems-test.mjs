@@ -134,6 +134,8 @@ try {
   check('a row opens that problem’s arrow, with why it is listed above its relations and lines', st.note === `Problem 1 of ${st.total} · Cycle` && !!st.why && st.cites > 0 && /→|↔/.test(st.heading ?? ''), JSON.stringify(st))
   check('the open problem’s own line is drawn in the strong warning mark', st.warn?.open > 0 && st.strongDrawn > 0, JSON.stringify(st))
   check('its flagged uses lead their list, each tagged', st.flagged.length === st.flaggedWant && st.flagged.length > 0 && st.flagged.every(f => f.first && f.tag === 'flagged'), JSON.stringify(st.flagged))
+  const names = await page.evaluate(() => [...document.querySelectorAll('#details .d-edge li .d-rel b')].map(b => { const r = b.getBoundingClientRect(), lh = parseFloat(getComputedStyle(b).lineHeight) || parseFloat(getComputedStyle(b).fontSize) * 1.3; return { t: b.textContent, w: Math.round(r.width), lines: Math.round(r.height / lh) } }).filter(x => x.lines > 2 || x.w < 120))
+  check('the cycle’s relations read on one or two lines each, not a letter a line', names.length === 0, JSON.stringify(names.slice(0, 4)))
   await shot('kod-problem-1')
 
   // ] and [ work from where focus is after opening a row (the panel's heading), not only the map.

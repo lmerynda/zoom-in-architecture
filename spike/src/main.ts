@@ -781,7 +781,7 @@ async function main() {
     readFrom = null
     code.press(0)
     // Read from a followed wire: back to its code, as it was.
-    if (wire.isOpen) { wire.root.querySelector<HTMLElement>('.w-read')?.focus({ preventScroll: true }); return }
+    if (wire.isOpen) { wire.root.querySelector<HTMLElement>('.w-read:not([hidden])')?.focus({ preventScroll: true }); return }
     app.canvas.focus({ preventScroll: true })
     requestAnimationFrame(() => {
       refit()
@@ -1554,7 +1554,11 @@ async function main() {
   })
   $('thumb-back').onclick = () => controls.back()
   // The sheet's height, for what rides above it (Back).
-  new ResizeObserver(() => document.documentElement.style.setProperty('--sheet', `${matchMedia(SHEET).matches && !details.hidden ? details.getBoundingClientRect().height : 0}px`)).observe(details)
+  // A followed wire stands over the room the panel leaves: it takes the new room at once (a sheet folded after it opened).
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty('--sheet', `${matchMedia(SHEET).matches && !details.hidden ? details.getBoundingClientRect().height : 0}px`)
+    wire.place()
+  }).observe(details)
 
   const places = new Places(v => {
     const r = reading && (v.selected === reading.id || v.here === reading.id) ? reading : null

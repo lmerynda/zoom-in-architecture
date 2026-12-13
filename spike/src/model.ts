@@ -55,6 +55,14 @@ export interface RelationJson {
 export type RelKind = 'code' | 'types' | 'runtime'
 
 /**
+ * Who says a relation exists: `authored`, written by hand in the model (a sample, a LikeC4 file: no
+ * code was read for it); `mapped`, the mapping agent's link in a published map; `scanned`, read from
+ * a file's source by the scanner (an import and its uses, a request's steps); `trace`, known only
+ * because a tested request made it.
+ */
+export type RelOrigin = 'authored' | 'mapped' | 'scanned' | 'trace'
+
+/**
  * Where the code starts work other than for an HTTP request (endpoints are the Requests view's), as
  * scripts/graph.mjs finds it: a program's `main` (a Java, C#, Go or Rust main where the graph
  * found a program, a C# top-level program's first statement, a Python `__main__`, a script's shebang,
@@ -91,6 +99,18 @@ export interface SiblingEdge {
   s: number
   t: number
   count: number
+}
+
+/**
+ * What relation k is, in a word a reader uses: its kind where code or the trace backs it (a call at
+ * runtime, a use in code, a type-only import), else who drew it, for a link no code was read for.
+ */
+export function relWord(tree: Tree, k: number): string {
+  const kind = tree.relKind[k], origin = tree.relOrigin[k]
+  if (kind === 'runtime') return 'call at runtime'
+  if (origin === 'authored') return 'hand-written link'
+  if (origin === 'mapped') return 'mapped link'
+  return kind === 'types' ? 'type-only import' : 'use in code'
 }
 
 /**
@@ -136,10 +156,10 @@ export class Tree {
   readonly relLines: number[][]
   /** Per relation: how often the project's own tests made it; 0 when not seen. */
   readonly relSeen: number[]
-  /** Per relation: what its `seen` counts ('' when not seen), the tables its requests touched, and whether only the trace knows it. */
+  /** Per relation: what its `seen` counts ('' when not seen), the tables its requests touched, and who says it exists. */
   readonly relSeenOf: ('code' | 'requests' | '')[]
   readonly relTables: string[]
-  readonly relTraceOnly: boolean[]
+  readonly relOrigin: RelOrigin[]
   /** Per relation: how it travels (a map link's `via`), '' when it does not say. */
   readonly relVia: string[]
   /**
@@ -188,7 +208,7 @@ export class Tree {
     this.relSeen = []
     this.relSeenOf = []
     this.relTables = []
-    this.relTraceOnly = []
+    this.relOrigin = []
     this.relVia = []
     this.relTraceable = []
     this.traced = model.published?.traced ?? null
@@ -209,7 +229,8 @@ export class Tree {
       this.relSeen.push(r.seen ?? 0)
       this.relSeenOf.push(r.seen ? r.seenOf ?? '' : '')
       this.relTables.push(r.tables ?? '')
-      this.relTraceOnly.push(r.origin === 'trace')
+      // The scanner links only files it read; a map link carries evidence or comes in a published map.
+      this.relOrigin.push(r.origin === 'trace' ? 'trace' : kind !== 'runtime' && this.els[s].metadata?.path ? 'scanned' : r.evidence || model.published ? 'mapped' : 'authored')
       this.relVia.push(kind === 'runtime' ? r.via ?? '' : '')
       // The trace counts a call by the file that makes it: one drawn from a component, with no file,
       // could never be seen, so it is not judged either.

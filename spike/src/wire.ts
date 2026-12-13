@@ -1,5 +1,5 @@
 import { relationsAcross } from './details'
-import type { RelKind, Tree } from './model'
+import { relWord, type RelKind, type RelOrigin, type Tree } from './model'
 
 /**
  * Following a wire: an arrow is a place you can go into. Picked, it splits into the calls it
@@ -11,8 +11,53 @@ import type { RelKind, Tree } from './model'
 /** A line some relation cites: a runtime link's evidence, or a use's own line in its file. */
 export interface Cite { path: string; line: number; code?: string }
 
-/** How much a call is known, in plain words: what made it and what backs it. */
-export interface Provenance { key: 'scanned' | 'mapped' | 'trace' | 'cited' | 'observed' | 'unconfirmed' | 'outside'; label: string; title: string }
+/**
+ * One fact about how a call is known, in the order a reviewer weighs them: who says it exists (its
+ * origin: written by hand, mapped by the agent, scanned from code, added by the trace), how many
+ * lines cite it, and what the project's own tests showed of it.
+ */
+export type Provenance =
+  | { key: RelOrigin }
+  | { key: 'cited'; lines: number }
+  | { key: 'observed' }
+  | { key: 'unconfirmed' }
+  | { key: 'outside'; traced: boolean }
+
+/** A provenance fact as its badge and what the badge means. */
+export function provenanceWords(p: Provenance): { label: string; title: string } {
+  switch (p.key) {
+    case 'authored': return { label: 'Hand-written', title: 'Written by hand in the model: no code was read for it, so no line backs it' }
+    case 'mapped': return { label: 'Mapped', title: 'A link the mapping agent added; check its cited lines' }
+    case 'scanned': return { label: 'Scanned', title: 'Read from the source itself: an import and its uses' }
+    case 'trace': return { label: 'Added by the trace', title: 'No link on the map: a tested request touched this store where the code reading found no call' }
+    case 'cited': return { label: `Cited · ${p.lines} line${p.lines === 1 ? '' : 's'}`, title: 'The lines that make it are one click away' }
+    case 'observed': return { label: 'Observed in tests', title: 'The project\'s own tests ran it (the trace this map was published with)' }
+    case 'unconfirmed': return { label: 'Not seen in tests', title: 'The trace watched this code and no test made this call' }
+    case 'outside': return { label: 'Execution unconfirmed', title: p.traced ? 'It starts outside what the trace watched, so the run says nothing of it' : 'This map was not traced with the project\'s tests: nothing says whether it runs' }
+  }
+}
+
+/**
+ * What one end of an open call can show: a cited `line`; for a scanned use's far end, the
+ * `declaration` of what it imports, looked up in that file's source; a `file` with no line named on
+ * this end; or `nothing`, said at once with why (a hand-written link has no code behind it).
+ */
+export type End =
+  | { show: 'line'; cite: Cite }
+  | { show: 'declaration'; path: string; names: string[] }
+  | { show: 'file'; path: string }
+  | { show: 'nothing'; why: string }
+
+/** What side `side` of call x shows, its `pick`-th cited line where it cites several. */
+export function endOf(tree: Tree, x: Strand, side: 'near' | 'far', pick = 0): End {
+  const cite = x[side][pick]
+  if (cite) return { show: 'line', cite }
+  if (x.origin === 'authored') return { show: 'nothing', why: 'Written by hand in the model: no code was read for this link, so there is no line to show.' }
+  const file = tree.els[side === 'near' ? x.from : x.to].metadata?.path
+  if (file && side === 'far' && x.origin === 'scanned') return { show: 'declaration', path: file, names: x.names }
+  if (file) return { show: 'file', path: file }
+  return { show: 'nothing', why: x.kind === 'runtime' ? 'No line is cited on this end: the map names the link, and the other end’s line makes it.' : 'The mapping agent drew this link without citing a line on this end.' }
+}
 
 /** One relation an arrow carries, oriented along the arrow: `dir` 1 runs from its first card to its second. */
 export interface Strand {
@@ -21,6 +66,9 @@ export interface Strand {
   to: number
   dir: 1 | -1
   kind: RelKind
+  /** Who says it exists, and what it is in a word ("call at runtime", "hand-written link"). */
+  origin: RelOrigin
+  word: string
   via: string
   /** What it names or says: the map link's title, or the names a use imports. */
   title: string
@@ -40,21 +88,14 @@ function cardIn(tree: Tree, root: number, path: string): number {
   return -1
 }
 
-/**
- * What backs relation k, in the order a reviewer weighs it: who said it (the scanner, the agent's
- * map, the trace), whether lines are cited, and whether the project's own tests made it.
- */
+/** What backs relation k (Provenance): who says it exists, its cited lines, what the tests showed. */
 export function provenanceOf(tree: Tree, k: number): Provenance[] {
-  const out: Provenance[] = []
-  const kind = tree.relKind[k]
-  if (tree.relTraceOnly[k]) out.push({ key: 'trace', label: 'Added by the trace', title: 'No link on the map: a tested request touched this store where the code reading found no call' })
-  else if (kind === 'runtime') out.push({ key: 'mapped', label: 'Mapped', title: 'A link the mapping agent added between processes; check its cited lines' })
-  else out.push({ key: 'scanned', label: 'Scanned', title: 'Read from the source itself: an import and its uses' })
-  const cites = (tree.relEvidence[k] ?? []).filter(ev => ev.code != null).length + tree.relLines[k].length
-  if (cites) out.push({ key: 'cited', label: `Cited · ${cites} line${cites === 1 ? '' : 's'}`, title: 'The lines that make it are one click away' })
-  if (tree.relSeen[k]) out.push({ key: 'observed', label: 'Observed in tests', title: 'The project\'s own tests ran it (the trace this map was published with)' })
-  else if (tree.relTraceable[k]) out.push({ key: 'unconfirmed', label: 'Not seen in tests', title: 'The trace watched this code and no test made this call' })
-  else if (kind === 'runtime') out.push({ key: 'outside', label: 'Execution unconfirmed', title: tree.traced ? 'It starts outside what the trace watched, so the run says nothing of it' : 'This map was not traced with the project\'s tests: nothing says whether it runs' })
+  const out: Provenance[] = [{ key: tree.relOrigin[k] }]
+  const lines = (tree.relEvidence[k] ?? []).filter(ev => ev.code != null).length + tree.relLines[k].length
+  if (lines) out.push({ key: 'cited', lines })
+  if (tree.relSeen[k]) out.push({ key: 'observed' })
+  else if (tree.relTraceable[k]) out.push({ key: 'unconfirmed' })
+  else if (tree.relKind[k] === 'runtime') out.push({ key: 'outside', traced: !!tree.traced })
   return out
 }
 
@@ -86,7 +127,7 @@ export function strands(tree: Tree, s: number, t: number, rels: number[]): Stran
     // names the call and then what answers it, so it is the far end's while that end cites nothing.
     for (const c of loose) (kind === 'runtime' && !far.length && near.length ? far : near).push(c)
     const names = kind === 'runtime' ? [] : tree.relTitles[k].split(/,\s*/).map(n => n.trim()).filter(n => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(n))
-    return { k, from: a, to: b, dir, kind, via: tree.relVia[k], title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, names, provenance: provenanceOf(tree, k) }
+    return { k, from: a, to: b, dir, kind, origin: tree.relOrigin[k], word: relWord(tree, k), via: tree.relVia[k], title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, names, provenance: provenanceOf(tree, k) }
   })
   // A call cited on both ends (what calls and what answers) is the best evidence: it leads its kind.
   const both = (x: Strand) => (x.near.length && x.far.length ? 0 : 1)
@@ -140,7 +181,6 @@ const svg = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v))
   return e
 }
-const KIND_WORD: Record<RelKind, string> = { runtime: 'call at runtime', code: 'use in code', types: 'type-only import' }
 /** Lines of code shown around a cited line on each side. */
 const CONTEXT = 6
 
@@ -174,6 +214,31 @@ export class WireView {
   }
 
   get isOpen() { return !this.root.hidden }
+
+  /**
+   * Fits the overlay to the map's free frame as it is now (a sheet folded after the wire opened, a
+   * panel moved): the same frame however the wire was reached. Redrawn whole only when it changes
+   * between side by side and stacked, else its wires are drawn again where the boxes now are.
+   */
+  place() {
+    if (!this.isOpen) return
+    const was = this.root.classList.contains('narrow')
+    if (this.fit() !== was) return this.render(false)
+    this.centre()
+    this.redraw(this.drawn)
+  }
+
+  /** Sizes the overlay to the free frame; whether that frame is narrow (the ends stack). */
+  private fit() {
+    const [l, top, r, b] = this.host.frame()
+    Object.assign(this.root.style, { left: `${l}px`, top: `${top}px`, width: `${Math.max(240, r - l)}px`, height: `${Math.max(200, b - top)}px` })
+    const narrow = r - l < 720
+    this.root.classList.toggle('narrow', narrow)
+    // A short frame (200% zoom) keeps each pane to its head and code, so both cited lines fit at once.
+    this.root.classList.toggle('short', b - top < 480)
+    return narrow
+  }
+
   get state(): WireState | null {
     if (!this.isOpen) return null
     const tree = this.host.tree()
@@ -252,12 +317,10 @@ export class WireView {
 
   private render(grow: boolean, step: 'pair' | 'unpair' | null = null) {
     const tree = this.host.tree()
-    const [l, top, r, b] = this.host.frame()
-    Object.assign(this.root.style, { left: `${l}px`, top: `${top}px`, width: `${Math.max(240, r - l)}px`, height: `${Math.max(200, b - top)}px` })
-    const narrow = r - l < 720
-    this.root.classList.toggle('narrow', narrow)
+    const narrow = this.fit()
     const S = tree.els[this.s], T = tree.els[this.t]
     const open = this.call != null ? this.list[this.call] : null
+    const ends = open && { near: endOf(tree, open, 'near', this.pick.near), far: endOf(tree, open, 'far', this.pick.far) }
     this.root.setAttribute('aria-label', open ? `${open.title}: the code on both ends` : `The calls between ${S.title} and ${T.title}`)
 
     const head = el('header', 'w-head')
@@ -266,7 +329,7 @@ export class WireView {
     const trail = el('div', 'w-trail')
     // The journey across the boundary, as a place: where it leaves, how it travels, where it lands.
     const lead = open ? (open.dir === 1 ? [S, T] : [T, S]) : [S, T]
-    const via = open ? (open.via || KIND_WORD[open.kind]) : summaryVia(this.list)
+    const via = open ? (open.via || open.word) : summaryVia(this.list)
     trail.append(endName(lead[0].title, open?.near[this.pick.near]), el('span', 'w-via', `── ${via} ──►`), endName(lead[1].title, open?.far[this.pick.far]))
     const close = el('button', 'w-close', '✕')
     close.title = 'Back to the map (Esc until the map)'
@@ -281,8 +344,8 @@ export class WireView {
       foot.textContent = narrow ? 'Tap a call for the code on both ends' : 'Pick a call to see the code on both ends · Esc goes back'
     } else {
       const [nearCard, farCard] = open.dir === 1 ? [this.s, this.t] : [this.t, this.s]
-      body.append(this.pane(open, 'near', nearCard), el('div', 'w-mid'), this.pane(open, 'far', farCard))
-      foot.append(...open.provenance.map(p => { const c = el('span', `w-prov p-${p.key}`, p.label); c.title = p.title; return c }))
+      body.append(this.pane(open, 'near', nearCard, ends!.near), el('div', 'w-mid'), this.pane(open, 'far', farCard, ends!.far))
+      foot.append(...open.provenance.map(badge))
       const n = open.near.length + open.far.length
       foot.append(el('span', 'w-count', `${n} citation${n === 1 ? '' : 's'}${this.list.length > 1 ? ` · call ${this.call! + 1} of ${this.list.length}` : ''}`))
       if (this.list.length > 1) {
@@ -301,11 +364,11 @@ export class WireView {
       if (grow) this.growIn()
       if (step === 'pair') this.pairIn()
       if (step === 'unpair') this.splitIn()
-      // Focus follows the step: the first call to choose, or the code just opened.
-      const target = this.root.querySelector<HTMLElement>(open ? '.w-pane .w-read' : '.w-strand')
+      // Focus follows the step: the first call to choose, or the code just opened (its file once it is known to be there).
+      const target = this.root.querySelector<HTMLElement>(open ? '.w-pane .w-read:not([hidden]), .w-pane .w-show' : '.w-strand')
       target?.focus({ preventScroll: true })
     })
-    if (open) void this.fill(open, gen)
+    if (open) void this.fill(open, ends!, gen)
   }
 
   /** A card at one end of the split: its name and kind, a way to it on the map. */
@@ -329,7 +392,7 @@ export class WireView {
       const tree = this.host.tree()
       b.append(el('b', '', x.title), el('span', 'w-pair', `${tree.els[x.from].title} → ${tree.els[x.to].title}`))
       const tags = el('span', 'w-tags')
-      tags.append(el('span', 'w-tag', x.via || KIND_WORD[x.kind]), ...x.provenance.filter(p => p.key !== 'cited').map(p => { const c = el('span', `w-prov p-${p.key}`, p.label); c.title = p.title; return c }))
+      tags.append(el('span', 'w-tag', x.via || x.word), ...x.provenance.filter(p => p.key !== 'cited').map(badge))
       const n = x.near.length + x.far.length
       if (n) tags.append(el('span', 'w-tag', `${n} line${n === 1 ? '' : 's'}`))
       b.append(tags)
@@ -345,7 +408,7 @@ export class WireView {
   }
 
   /** One end of an open call: the card, the file and line, the code around it, and ways on. */
-  private pane(x: Strand, side: 'near' | 'far', card: number) {
+  private pane(x: Strand, side: 'near' | 'far', card: number, end: End) {
     const tree = this.host.tree()
     const pane = el('div', `w-pane w-${side}`)
     const cites = x[side]
@@ -369,58 +432,77 @@ export class WireView {
     const code = el('pre', 'w-code')
     code.setAttribute('aria-live', 'polite')
     const actions = el('div', 'w-actions')
+    // Read file is offered only once the file's source is known to be here: it could not succeed otherwise.
     const read = el('button', 'w-read', 'Read file')
+    read.hidden = true
     const show = el('button', 'w-show', 'Show on map')
     show.onclick = () => this.host.go(card)
     actions.append(read, show)
     pane.append(head, code, actions)
-    const cite = cites[this.pick[side]]
-    if (cite) {
-      where.textContent = `${cite.path}:${cite.line}`
-      code.textContent = cite.code ?? ''
-      read.onclick = () => this.host.read(cite.path, cite.line)
-    } else {
-      const file = tree.els[card].metadata?.path
-      where.textContent = file ?? ''
-      code.classList.add('w-none')
-      code.textContent = x.kind === 'runtime' ? 'No line is cited on this end. The map names the link; the code above is what makes it.' : 'Looking for where it declares what is used…'
-      if (file) read.onclick = () => this.host.read(file, 1)
-      else read.hidden = true
-    }
+    const say = (text: string) => { code.classList.add('w-none'); code.textContent = text }
+    if (end.show === 'line') { where.textContent = `${end.cite.path}:${end.cite.line}`; code.textContent = end.cite.code ?? '' }
+    else if (end.show === 'nothing') say(end.why)
+    else { where.textContent = end.path; say(end.show === 'declaration' ? `Finding where it declares ${end.names.join(', ') || 'what is used'}…` : 'Reading its file…') }
     return pane
   }
 
-  /** Fills each pane with its code around the cited line, read from the uploaded source. */
-  private async fill(x: Strand, gen: number) {
-    const tree = this.host.tree()
+  /** Settles each pane on what its end shows, read from the uploaded source: the code around its line, or why there is none. */
+  private async fill(x: Strand, ends: { near: End; far: End }, gen: number) {
     for (const side of ['near', 'far'] as const) {
+      const end = ends[side]
       const pane = this.root.querySelector<HTMLElement>(`.w-${side}`)
-      if (!pane) continue
-      let cite = x[side][this.pick[side]]
-      // A use's far end is where the names it imports are declared, read from the file's own source.
-      let declared = false
-      if (!cite && side === 'far' && x.kind !== 'runtime') {
-        const file = tree.els[x.to].metadata?.path
-        const src = file ? await this.host.lines(file) : null
-        if (gen !== this.drawn) return
-        const line = src ? x.names.map(n => declLine(src.text, n)).find(Boolean) ?? 1 : 0
-        if (file && line) { cite = { path: file, line }; declared = true }
-      }
-      if (!cite) continue
-      const src = await this.host.lines(cite.path)
+      if (!pane || end.show === 'nothing') continue
+      const path = end.show === 'line' ? end.cite.path : end.path
+      const src = await this.host.lines(path)
       if (gen !== this.drawn) return
       const pre = pane.querySelector<HTMLElement>('.w-code')!, where = pane.querySelector<HTMLElement>('.w-where')!, read = pane.querySelector<HTMLButtonElement>('.w-read')!
-      where.textContent = `${cite.path}:${cite.line}${declared ? ` · declares ${x.names.join(', ')}` : ''}`
-      read.onclick = () => this.host.read(cite!.path, cite!.line)
-      read.hidden = false
-      // Not uploaded (a file the map shows nowhere): the line the map copied when it was published.
-      if (!src) { pre.classList.remove('w-none'); pre.replaceChildren(Object.assign(el('span', 'w-at'), { innerHTML: '' })); const s = pre.firstElementChild!; s.append(el('i', '', String(cite.line)), cite.code ?? ''); pre.append(el('span', 'w-note', 'Only this line was published with the map: the file itself was not uploaded.')); continue }
+      const say = (text: string) => { pre.classList.add('w-none'); pre.textContent = text }
+      const offer = (line: number) => { read.onclick = () => this.host.read(path, line); read.hidden = false }
+      let cite: Cite
+      if (end.show === 'file') {
+        say(src ? 'No line is cited on this end: its file is one click away.' : 'No line is cited on this end, and its file was not uploaded with the map.')
+        if (src) offer(1)
+        continue
+      }
+      if (end.show === 'declaration') {
+        const names = end.names.join(', ')
+        if (!src) { say(`Its file was not uploaded with the map, so where it declares ${names || 'what is used'} cannot be shown.`); continue }
+        const line = end.names.map(n => declLine(src.text, n)).find(Boolean) ?? 0
+        offer(line || 1)
+        if (!line) { say(names ? `${path.split('/').pop()} declares none of ${names} itself: it may pass them on from another file.` : 'The use names nothing to look for in this file: its file is one click away.'); continue }
+        cite = { path, line }
+        where.textContent = `${path}:${line} · declares ${names}`
+      } else cite = end.cite
+      // Not uploaded (a file the map shows nowhere): the line the map copied when it was published, and nothing to open.
+      if (!src) {
+        pre.classList.remove('w-none')
+        const at = el('span', 'w-at')
+        at.append(el('i', '', String(cite.line)), cite.code ?? '')
+        pre.replaceChildren(at, el('span', 'w-note', cite.code == null ? 'The file was not uploaded with the map: only its line number is known.' : 'Only this line was published with the map: the file itself was not uploaded.'))
+        continue
+      }
+      offer(cite.line)
       const from = Math.max(1, cite.line - CONTEXT), to = Math.min(src.html.length, cite.line + CONTEXT)
       pre.classList.remove('w-none')
-      pre.innerHTML = src.html.slice(from - 1, to).map((h, j) => (from + j === cite!.line ? h.replace(/^<span( class="[^"]*")?/, (_m, c) => `<span class="${c ? `${c.slice(8, -1)} ` : ''}w-at"`) : h)).join('')
+      pre.innerHTML = src.html.slice(from - 1, to).map((h, j) => (from + j === cite.line ? h.replace(/^<span( class="[^"]*")?/, (_m, c) => `<span class="${c ? `${c.slice(8, -1)} ` : ''}w-at"`) : h)).join('')
     }
     if (gen !== this.drawn) return
+    this.centre()
+    if (gen !== this.drawn) return
+    // The code just opened takes focus where its file has come to be offered.
+    const read = this.root.querySelector<HTMLElement>('.w-pane .w-read:not([hidden])')
+    if (read && this.root.contains(document.activeElement) && document.activeElement!.matches('.w-show')) read.focus({ preventScroll: true })
     this.redraw(gen)
+  }
+
+  /** Scrolls each pane's code so its cited line stands in the middle of what shows, however short the pane is. */
+  private centre() {
+    for (const pre of this.root.querySelectorAll<HTMLElement>('.w-pane .w-code')) {
+      const at = pre.querySelector<HTMLElement>('.w-at')
+      if (!at) continue
+      const a = at.getBoundingClientRect(), p = pre.getBoundingClientRect()
+      pre.scrollTop += a.top - p.top - (pre.clientHeight - a.height) / 2
+    }
   }
 
   /** Draws the wires again on the settled layout: once the boxes and panes have finished moving, as their rects are measured. */
@@ -457,8 +539,10 @@ export class WireView {
         const cls = `w-line k-${kind}`
         // Each strand leaves one card and reaches the other through its label; the arrowhead says which way.
         if (narrow) {
-          svgEl.append(svg('path', { class: cls, d: curve(sr.cx, sr.b, r.cx, r.t, true), ...(forward ? {} : { 'marker-start': `url(#w-arrow-${kind})` }) }))
-          svgEl.append(svg('path', { class: cls, d: curve(r.cx, r.b, tr.cx, tr.t, true), ...(forward ? { 'marker-end': `url(#w-arrow-${kind})` } : {}) }))
+          // Stacked, a strand runs down a rail beside the list and turns into its label's side, never through the labels above it.
+          const list = rel(b.closest('.w-strands')!.getBoundingClientRect()), lx = list.l + 7, rx = list.r - 7
+          svgEl.append(svg('path', { class: cls, d: `M${lx},${sr.b} L${lx},${r.cy - 6} Q${lx},${r.cy} ${lx + 6},${r.cy} L${r.l},${r.cy}`, ...(forward ? {} : { 'marker-start': `url(#w-arrow-${kind})` }) }))
+          svgEl.append(svg('path', { class: cls, d: `M${r.r},${r.cy} L${rx - 6},${r.cy} Q${rx},${r.cy} ${rx},${r.cy + 6} L${rx},${tr.t}`, ...(forward ? { 'marker-end': `url(#w-arrow-${kind})` } : {}) }))
         } else {
           svgEl.append(svg('path', { class: cls, d: curve(sr.r, sr.cy, r.l, r.cy, false), ...(forward ? {} : { 'marker-start': `url(#w-arrow-${kind})` }) }))
           svgEl.append(svg('path', { class: cls, d: curve(r.r, r.cy, tr.l, tr.cy, false), ...(forward ? { 'marker-end': `url(#w-arrow-${kind})` } : {}) }))
@@ -487,7 +571,7 @@ export class WireView {
     svgEl.append(line)
     const mid = narrow ? { x: (np.cx + fp.cx) / 2, y: (np.b + fp.t) / 2 } : { x: (np.r + fp.l) / 2, y: (a.cy + b.cy) / 2 }
     const label = svg('text', { class: 'w-label', x: mid.x, y: mid.y - 8, 'text-anchor': 'middle' })
-    label.textContent = x.via || KIND_WORD[x.kind]
+    label.textContent = x.via || x.word
     svgEl.append(label)
     // One pulse along it, from the call to what it reaches: the direction, said once.
     if (!this.reduced.matches) {
@@ -525,6 +609,14 @@ function flip(r: DOMRect, to: [number, number, number, number]) {
   return `translate(${x + w / 2 - (r.left + r.width / 2)}px, ${y + h / 2 - (r.top + r.height / 2)}px) scale(${sx}, ${sy})`
 }
 
+/** A provenance fact as a badge, its meaning on hover. */
+function badge(p: Provenance) {
+  const { label, title } = provenanceWords(p)
+  const c = el('span', `w-prov p-${p.key}`, label)
+  c.title = title
+  return c
+}
+
 /** An end of the trail: the card, then the file and line when one is cited there. */
 function endName(title: string, cite?: Cite) {
   const s = el('span', 'w-endname')
@@ -535,6 +627,6 @@ function endName(title: string, cite?: Cite) {
 
 /** How an arrow travels, said once: its one transport ("HTTP ×4"), else its kinds. */
 function summaryVia(list: Strand[]) {
-  const vias = new Set(list.map(x => x.via || KIND_WORD[x.kind]))
+  const vias = new Set(list.map(x => x.via || x.word))
   return vias.size === 1 ? `${[...vias][0]} ×${list.length}` : `${list.length} calls`
 }
