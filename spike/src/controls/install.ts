@@ -273,7 +273,8 @@ export function installControls(c: Ctx) {
   let push = 0, pushed = 0, wheeled = 0, begunAtEnd = false
   const PUSH = 500, PUSH_GAP = 700
   let drag: { x: number; y: number; t: number; vx: number; vy: number; moved: number } | null = null
-  let lastTap: { t: number; x: number; y: number; hit: number } | null = null
+  let lastTap: { t: number; x: number; y: number; hit: number; timer: number } | null = null
+  const DOUBLE_TAP = 300
   /**
    * Two fingers pinch: the map zooms by the change in their distance around their midpoint and
    * pans with it. A pinch never ends in a tap: lifting the fingers selects nothing.
@@ -337,13 +338,17 @@ export function installControls(c: Ctx) {
       if (lines.length) return void (c.pickEdge(lines), (drag = null))
       const hit = renderer.pick(e.offsetX, e.offsetY)
       // A second tap on the same card soon after is a double-tap: touch sends no dblclick, so it goes in (a file: read) here.
-      const tap = { t: performance.now(), x: e.clientX, y: e.clientY, hit }
-      if (e.pointerType === 'touch' && lastTap && tap.t - lastTap.t < 350 && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < 24 && lastTap.hit === hit) {
+      // A touch tap selects once that window has passed: selecting at once opens a phone's sheet, which would catch the second tap.
+      const t = performance.now()
+      if (e.pointerType === 'touch') {
+        const prev = lastTap
+        if (prev) clearTimeout(prev.timer)
         lastTap = null
         drag = null
-        return enter(hit)
+        if (prev && t - prev.t < DOUBLE_TAP && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 24 && prev.hit === hit) return enter(hit)
+        lastTap = { t, x: e.clientX, y: e.clientY, hit, timer: window.setTimeout(() => { lastTap = null; c.select(hit); remember(hit) }, DOUBLE_TAP) }
+        return
       }
-      lastTap = e.pointerType === 'touch' ? tap : null
       c.select(hit)
       remember(hit)
     } else if (performance.now() - drag.t < 80) cam.release(drag.vx, drag.vy)

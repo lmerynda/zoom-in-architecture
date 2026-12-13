@@ -158,10 +158,11 @@ async function readingThreshold(name, viewport) {
     await sleep(500)
     // A double-tap on the code reads it too: two taps sent at a finger's pace (puppeteer's own taps wait on frames).
     const [tx, ty] = await page.evaluate(() => { const b = [...document.querySelectorAll('.code-read')].find(c => !c.hidden).getBoundingClientRect(); return [b.left + b.width * 0.6, b.top + b.height * 0.5] })
+    const under = await page.evaluate((x, y) => { const e = document.elementFromPoint(x, y); return `${e?.tagName}.${e?.className} #${e?.id}` }, tx, ty)
     const cdp = await page.createCDPSession(), pt = [{ x: tx, y: ty }]
     await Promise.all(['touchStart', 'touchEnd', 'touchStart', 'touchEnd'].map(type => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchStart' ? pt : [] })))
     await page.waitForFunction(() => !document.querySelector('.reader').hidden, { timeout: 15000 }).catch(() => {})
-    check(`${name}: a double-tap on the code reads it in place`, await page.evaluate(() => !document.querySelector('.reader').hidden && document.querySelector('.reader-where').textContent.startsWith('spike/src/code.ts')))
+    check(`${name}: a double-tap on the code reads it in place`, await page.evaluate(() => !document.querySelector('.reader').hidden && document.querySelector('.reader-where').textContent.startsWith('spike/src/code.ts')), JSON.stringify({ under, tx, ty, selected: await page.evaluate(() => window.__spike.renderer.selected), journey: await page.evaluate(() => window.__spike.inv?.bar?.height) }))
     await page.keyboard.press('Escape')
   }
 }

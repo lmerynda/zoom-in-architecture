@@ -588,9 +588,14 @@ async function main() {
     reframe()
     reshape()
   }).observe($('top'))
-  // The journey bar appearing, wrapping or going changes the room under the bar the same way.
+  // The journey bar appearing, wrapping or going changes the room under the bar the same way. Only
+  // its height counts: its width follows the page (closing the reader), and reframing then would
+  // nudge a camera that was just set back exactly.
+  let journeyH = -1
   new ResizeObserver(() => {
     const h = $('top').getBoundingClientRect().height, jh = inv.bar.height
+    if (jh === journeyH) return
+    journeyH = jh
     document.documentElement.style.setProperty('--journey', `${jh}px`)
     setSafeTop(jh ? h + jh + 8 : h)
     reframe()
