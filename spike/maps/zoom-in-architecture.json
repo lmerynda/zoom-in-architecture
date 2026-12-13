@@ -22,7 +22,7 @@
     { "id": "viewer.code", "kind": "component", "title": "Code view", "description": "Past a file card, its own source: a minimap first, then coloured, readable lines with the graph's marked and cited lines.", "files": ["spike/src/code.ts", "spike/src/syntax.ts"] },
     { "id": "viewer.problems", "kind": "component", "title": "Problems", "description": "Finds cycles between parts, uses against the grain of the layers the map's names give, and the heaviest couplings; lists them under the outline and marks them on the map.", "files": ["spike/src/problems.ts"] },
     { "id": "viewer.recorder", "kind": "component", "title": "Video recorder", "description": "A second page that encodes frames sent by the recording script into a video with WebCodecs.", "files": ["spike/src/recorder.ts"] },
-    { "id": "viewer.controls", "kind": "component", "title": "Controls", "description": "The controls: search, Back and Parent, stepping through a selection's relations, a context menu and the minimap.", "files": ["spike/src/controls/**", "spike/src/minimap.ts"] }
+    { "id": "viewer.controls", "kind": "component", "title": "Controls", "description": "The controls: search, Back and Parent, stepping through a selection's relations, a context menu, the minimap and Space's look up.", "files": ["spike/src/controls/**", "spike/src/minimap.ts", "spike/src/overview.ts"] }
   ],
   "features": [
     { "title": "Map a repository", "nodes": ["mapper.graph", "mapper.publish", "mapper.cli"] },
@@ -55,14 +55,14 @@
     { "from": "spike/scripts/zoom.mjs", "to": "spike/scripts/store.mjs", "title": "uploads bundles, pulls maps (/upload, /maps)", "via": "HTTP",
       "evidence": ["spike/scripts/zoom.mjs:65", "spike/scripts/zoom.mjs:247", "spike/scripts/zoom.mjs:267", "spike/scripts/zoom.mjs:271", "spike/vite.config.ts:55", "spike/vite.config.ts:81", "spike/vite.config.ts:90"] },
     { "from": "spike/scripts/store.mjs", "to": "spike/src/main.ts", "title": "keeps models/<name>.json and index.json", "via": "HTTP",
-      "evidence": ["spike/scripts/store.mjs:39", "spike/src/main.ts:65", "spike/src/main.ts:161", "spike/src/main.ts:172", "spike/src/main.ts:1294", "spike/src/main.ts:1596"] },
+      "evidence": ["spike/scripts/store.mjs:39", "spike/src/main.ts:66", "spike/src/main.ts:162", "spike/src/main.ts:173", "spike/src/main.ts:1297", "spike/src/main.ts:1599"] },
     { "from": "spike/src/main.ts", "to": "spike/scripts/store.mjs", "title": "reads cited lines for the details panel (/source)", "via": "HTTP",
-      "evidence": ["spike/src/main.ts:783", "spike/vite.config.ts:107"] },
+      "evidence": ["spike/src/main.ts:785", "spike/vite.config.ts:107"] },
     { "from": "spike/scripts/store.mjs", "to": "spike/src/models.ts", "title": "lists models in index.json", "via": "HTTP",
       "evidence": ["spike/scripts/store.mjs:39", "spike/src/models.ts:14"] },
     { "from": "spike/src/code.ts", "to": "spike/scripts/store.mjs", "title": "reads a file's uploaded source (/source)", "via": "HTTP",
       "evidence": ["spike/src/code.ts:230", "spike/vite.config.ts:107"] },
     { "from": "spike/scripts/extract-likec4.mjs", "to": "spike/src/main.ts", "title": "extracts sample models", "via": "File",
-      "evidence": ["spike/scripts/store.mjs:39", "spike/src/main.ts:65"] }
+      "evidence": ["spike/scripts/store.mjs:39", "spike/src/main.ts:66"] }
   ]
 }

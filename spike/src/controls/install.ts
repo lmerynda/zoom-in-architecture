@@ -4,6 +4,7 @@ import { importance, rankKey, ranks, type World } from '../layout'
 import type { Lens, LensName } from '../lens'
 import type { Minimap } from '../minimap'
 import type { Tree } from '../model'
+import type { Overview } from '../overview'
 import type { PanelRows } from '../details'
 import { endpointOf, type Api, type ApiFilter } from '../endpoints'
 import type { Renderer } from '../render'
@@ -19,6 +20,8 @@ export interface Ctx {
   cam: Camera
   renderer: Renderer
   minimap: Minimap
+  /** Hold Space: the camera looks up to the level above and comes back on release. */
+  overview: Overview
   lenses: Lens[]
   /** Laid out by coupling: `.` and `,` walk a level by rank there. */
   coupling: boolean
@@ -341,8 +344,9 @@ export function installControls(c: Ctx) {
       ...(file ? [{ label: 'Copy path', run: () => void navigator.clipboard?.writeText(file).then(() => toast.show(`Copied ${file}`), () => {}) }] : []),
     ])
   })
+  c.minimap.onGo = go
   c.minimap.onPick = (wx, wy) => { leave(); cam.flyTo(wx - cam.w / cam.z / 2, wy - cam.h / cam.z / 2, cam.w / cam.z, cam.h / cam.z, c.now(), 1) }
-  c.minimap.onDrag = (wx, wy) => cam.set(wx, wy, cam.z)
+  c.minimap.onDrag = (wx, wy, first) => { if (first) { cam.stop(); leave() } cam.set(wx, wy, cam.z) }
 
   // --- Keyboard.
   const held = new Set<string>()
@@ -377,6 +381,8 @@ export function installControls(c: Ctx) {
       else if (!problems && (control || !opener)) return
     }
     held.add(k)
+    // Space on the map, not on a button or in a field: those keep it for themselves.
+    if (k === ' ') { e.preventDefault(); if (!e.repeat) c.overview.hold(); return }
     if (k === '/') { e.preventDefault(); return palette.open() }
     // Shift+F10, as the Menu key: the selected card's menu.
     if (e.shiftKey && k === 'f10' && renderer.selected > 0) { e.preventDefault(); return void canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 0 })) }
@@ -393,8 +399,8 @@ export function installControls(c: Ctx) {
       if (renderer.selected > 0) enter(renderer.selected)
     }
   })
-  window.addEventListener('keyup', e => held.delete(e.key.toLowerCase()))
-  window.addEventListener('blur', () => held.clear())
+  window.addEventListener('keyup', e => { held.delete(e.key.toLowerCase()); if (e.key === ' ') c.overview.release() })
+  window.addEventListener('blur', () => { held.clear(); c.overview.release() })
 
   /** Held arrow keys move the camera with a little acceleration; + and - zoom. */
   let thrust = 0

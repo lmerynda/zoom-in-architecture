@@ -53,6 +53,121 @@ try {
   const inShown = await page.evaluate(() => getComputedStyle(document.getElementById('minimap')).visibility !== 'hidden')
   check('the minimap hides on the whole map and shows inside it', wholeHidden && inShown, JSON.stringify({ wholeHidden, inShown }))
 
+  {
+  // Deep in a map the minimap says where you are among your siblings, and Space looks up and comes back.
+  await open('model=synthetic&n=2000')
+  const deep = await page.evaluate(() => { const t = window.__spike.tree; let i = 0; while (t.children[i].length) i = t.children[i][t.children[i].length - 1]; return t.parent[i] })
+  await page.evaluate(i => window.__spike.fly(i), deep)
+  await landed()
+  await sleep(400)
+  const local = await page.evaluate(() => {
+    const s = window.__spike, t = s.tree, here = s.renderer.breadcrumb().at(-1), frame = t.parent[here]
+    return { here: t.els[here].title, frame: t.els[frame].title, siblings: t.children[frame].map(c => t.els[c].title), top: t.els[s.renderer.breadcrumb()[0]].title, said: document.getElementById('minimap').getAttribute('aria-label') }
+  })
+  check('the minimap\'s local map names the place\'s parent and every sibling', local.said.startsWith(`Minimap: in ${local.frame} ${local.siblings.join(', ')}; you are in ${local.here}; part of ${local.top}`), JSON.stringify(local))
+  await shot('02-minimap-deep')
+
+  await focusMap()
+  const held = await camera()
+  await page.keyboard.down(' ')
+  await landed()
+  const up = await camera()
+  const mark = await page.evaluate(() => !document.querySelector('.overview-mark').hidden)
+  await shot('03-space-held')
+  await page.keyboard.up(' ')
+  await landed()
+  check('holding Space pulls back, with a box on the view to return to', up[2] < held[2] * 0.8 && mark, JSON.stringify({ held, up, mark }))
+  check('letting go of Space returns to the identical camera', sameCam(held, await camera()), JSON.stringify({ held, back: await camera() }))
+  check('the box is gone once Space is let go', await page.evaluate(() => document.querySelector('.overview-mark').hidden))
+
+  // Let go mid-flight: it turns back at once and still lands exactly.
+  await page.keyboard.down(' ')
+  await sleep(120)
+  await page.keyboard.up(' ')
+  await landed()
+  check('Space let go mid-flight still returns to the identical camera', sameCam(held, await camera()), JSON.stringify({ held, back: await camera() }))
+
+  // Moving yourself while holding keeps you where you went.
+  await page.keyboard.down(' ')
+  await landed()
+  await page.mouse.move(400, 400)
+  await page.mouse.wheel({ deltaY: 300 })
+  await sleep(300)
+  await page.keyboard.up(' ')
+  await sleep(800)
+  const moved = await camera()
+  check('a wheel while holding Space takes over: letting go stays', !sameCam(held, moved) && moved[2] < held[2], JSON.stringify({ held, moved }))
+
+  // Space on a button is the button's.
+  await page.evaluate(i => window.__spike.fly(i), deep)
+  await landed()
+  const atButton = await camera()
+  await page.focus('#help')
+  await page.keyboard.down(' ')
+  await sleep(300)
+  const buttonOverview = await page.evaluate(() => !document.querySelector('.overview-mark').hidden)
+  await page.keyboard.up(' ')
+  await sleep(200)
+  const helpOpen = await page.evaluate(() => !document.querySelector('.help-overlay').hidden)
+  check('Space on a button presses it and leaves the camera alone', helpOpen && !buttonOverview && sameCam(atButton, await camera()), JSON.stringify({ helpOpen, buttonOverview }))
+  await page.keyboard.press('Escape')
+
+  // Reduced motion: the overview cuts there and back.
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+  await sleep(100)
+  await focusMap()
+  await page.keyboard.down(' ')
+  const cut = await page.evaluate(() => ({ flying: window.__spike.cam.flying, z: window.__spike.cam.z }))
+  await page.keyboard.up(' ')
+  const cutBack = await page.evaluate(() => window.__spike.cam.flying)
+  check('with reduced motion Space cuts out and back, no flight', !cut.flying && cut.z < atButton[2] * 0.8 && !cutBack && sameCam(atButton, await camera()), JSON.stringify({ cut, cutBack }))
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }])
+
+  // Pressing a part on the minimap previews it and the jump waits for release: on the locator,
+  // releasing off the minimap cancels; on the local map a press that moves steers instead.
+  const spot = (which, pick) => page.evaluate((which, pick) => {
+    const s = window.__spike, t = s.tree, here = s.renderer.breadcrumb().at(-1), top = s.renderer.breadcrumb()[0]
+    const other = pick === 'sibling' ? t.children[t.parent[here]].find(c => c !== here) : t.children[0].find(c => c !== top)
+    const r = document.getElementById('minimap').getBoundingClientRect(), p = s.minimap[which], wr = s.world.rect
+    return { title: t.els[other].title, x: r.left + p.ox + (wr[other * 4] + wr[other * 4 + 2] / 2) * p.s, y: r.top + p.oy + (wr[other * 4 + 1] + wr[other * 4 + 3] / 2) * p.s }
+  }, which, pick)
+  const before = await camera()
+  const far = await spot('global', 'top')
+  await page.mouse.move(far.x, far.y)
+  await page.mouse.down()
+  await sleep(300)
+  const aiming = await page.evaluate(() => ({ title: document.getElementById('minimap').title, said: document.getElementById('minimap').getAttribute('aria-label') }))
+  await shot('05-minimap-press-locator')
+  check('pressing a far part on the locator names it, previews its inside and moves nothing', aiming.title.startsWith(far.title) && aiming.said.startsWith(`Minimap: pressing on ${far.title}`) && sameCam(before, await camera()), JSON.stringify({ aiming, far: far.title }))
+  await page.mouse.move(5, 5)
+  await page.mouse.up()
+  await sleep(400)
+  check('releasing off the minimap cancels the jump', sameCam(before, await camera()))
+  const sib = await spot('local', 'sibling')
+  await page.mouse.move(sib.x, sib.y)
+  await page.mouse.down()
+  await sleep(300)
+  const pressing = await page.evaluate(() => document.getElementById('minimap').title)
+  check('pressing a sibling on the minimap names it and moves nothing yet', pressing.startsWith(sib.title) && sameCam(before, await camera()), JSON.stringify({ pressing, sib: sib.title }))
+  await page.mouse.up()
+  await landed()
+  const arrived = await page.evaluate(() => window.__spike.renderer.breadcrumb().map(i => window.__spike.tree.els[i].title))
+  check('releasing on a sibling goes there', !sameCam(before, await camera()) && arrived.includes(sib.title), JSON.stringify({ arrived, sib: sib.title }))
+
+  // Resting on an ancestor's crumb shows it among its siblings.
+  const crumb = (await page.$$('#crumbs button'))[1]
+  await crumb.hover()
+  await sleep(200)
+  const near = await page.evaluate(() => { const c = document.querySelector('.neighbourhood'); return !!c && !c.hidden && c.getBoundingClientRect().top >= document.getElementById('crumbs').getBoundingClientRect().bottom })
+  await shot('04-crumb-neighbourhood')
+  await page.mouse.move(600, 500)
+  await sleep(100)
+  check('resting on a crumb shows its neighbourhood under it, gone on leaving', near && (await page.evaluate(() => document.querySelector('.neighbourhood').hidden)), JSON.stringify({ near }))
+  await open('model=knights-of-darkness')
+  await page.evaluate(() => window.__spike.fit(window.__spike.id('backend')))
+  await landed()
+  }
+
   // Gone: the command wheel, routes, pins, sound, the shortcut sentence.
   const gone = await page.evaluate(() => ({ radial: !!document.querySelector('.radial'), route: !!document.querySelector('.routepanel'), help: document.getElementById('help').tagName }))
   check('no command wheel or route panel; Help is a button', !gone.radial && !gone.route && gone.help === 'BUTTON', JSON.stringify(gone))
