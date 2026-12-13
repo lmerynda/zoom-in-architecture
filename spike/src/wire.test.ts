@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
-import { declLine, endOf, provenanceOf, provenanceWords, strands } from './wire'
+import { citeFromWords, citeWords, declLine, endOf, provenanceOf, provenanceWords, strands } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -120,5 +120,27 @@ describe('declLine', () => {
   })
   it('reads CRLF sources', () => {
     expect(declLine('a\r\nclass Big {}\r\n', 'Big')).toBe(2)
+  })
+})
+
+describe('the citation in the address', () => {
+  it('says nothing for the first of each side, and counts from 1 as the panes do', () => {
+    expect(citeWords({ near: 0, far: 0 })).toBeNull()
+    expect(citeWords({ near: 4, far: 0 })).toBe('5~1')
+    expect(citeWords({ near: 0, far: 11 })).toBe('1~12')
+  })
+  it('reads back what it wrote, multi-digit included', () => {
+    for (const p of [{ near: 4, far: 0 }, { near: 0, far: 11 }, { near: 120, far: 9 }]) expect(citeFromWords(citeWords(p))).toEqual(p)
+  })
+  it('reads anything else as the first of each', () => {
+    for (const w of [null, '', '0~0', '-3~2', 'x~y', '5', 'é~2', '9999999~1']) {
+      const p = citeFromWords(w)
+      expect(p.near >= 0 && p.far >= 0).toBe(true)
+    }
+    expect(citeFromWords(null)).toEqual({ near: 0, far: 0 })
+    expect(citeFromWords('0~0')).toEqual({ near: 0, far: 0 })
+    expect(citeFromWords('-3~2')).toEqual({ near: 0, far: 1 })
+    expect(citeFromWords('é~2')).toEqual({ near: 0, far: 1 })
+    expect(citeFromWords('5')).toEqual({ near: 4, far: 0 })
   })
 })

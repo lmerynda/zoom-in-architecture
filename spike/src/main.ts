@@ -21,7 +21,7 @@ import { Investigations } from './investigate'
 import { Reader } from './reader'
 import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './render'
 import { synthetic } from './synthetic'
-import { WireView, type WireState } from './wire'
+import { citeFromWords, citeWords, WireView, type WireState } from './wire'
 import { demoWire, demoWords, startPart, type Demo } from './coach'
 import './endpoints.css'
 import './wire.css'
@@ -866,6 +866,7 @@ async function main() {
     },
     go: j => { wire.close(false); controls.goSelect(j) },
     onChange: (from, to) => { const v = controls.view(); places.record({ ...v, wire: from }, { ...v, wire: to }); coachStep(to) },
+    onCite: () => places.update(controls.view()),
     // Folded up: the arrow stays in the panel, where Esc puts it down.
     onClose: () => { if (document.activeElement === document.body || !document.activeElement) focusHeading() },
   })
@@ -882,13 +883,13 @@ async function main() {
     pickEdge({ s, t }, { rels: relationsAcross(tree, s, t) })
     wire.restore(w)
   }
-  /** A followed arrow in the address: its cards by id, its open call by its two ends and kind. */
+  /** A followed arrow in the address: its cards by id, its open call by its two ends and kind, the citations it shows. */
   const wireWords = (st: WireState | null) => {
-    if (!st) return { wire: null, call: null }
+    if (!st) return { wire: null, call: null, cite: null }
     const k = st.call
-    return { wire: `${st.s}~${st.t}`, call: k == null || k >= tree.relKind.length ? null : `${tree.els[tree.rels[k * 2]].id}~${tree.els[tree.rels[k * 2 + 1]].id}~${tree.relKind[k]}` }
+    return { wire: `${st.s}~${st.t}`, call: k == null || k >= tree.relKind.length ? null : `${tree.els[tree.rels[k * 2]].id}~${tree.els[tree.rels[k * 2 + 1]].id}~${tree.relKind[k]}`, cite: citeWords(st.pick) }
   }
-  const wireFromWords = (w: string | null, c: string | null): WireState | null => {
+  const wireFromWords = (w: string | null, c: string | null, cite: string | null): WireState | null => {
     const [s, t] = (w ?? '').split('~')
     if (!s || !t || !tree.byId.has(s) || !tree.byId.has(t)) return null
     let call: number | null = null
@@ -896,7 +897,7 @@ async function main() {
       const [a, b, kind] = c.split('~')
       for (let k = 0; k < tree.relKind.length && call == null; k++) if (tree.els[tree.rels[k * 2]].id === a && tree.els[tree.rels[k * 2 + 1]].id === b && tree.relKind[k] === kind) call = k
     }
-    return { s, t, call }
+    return { s, t, call, pick: citeFromWords(call == null ? null : cite) }
   }
   /** Reads card i's file: in place when the map offers it now, else from where its part starts. */
   const read = (i: number) => {
@@ -1684,7 +1685,7 @@ async function main() {
     if (framed > 0) setFrame(framed)
     if (target > 0 && file && line) void openCode(target, line, null)
     // An arrow being followed, with its call open, as the link names it.
-    const w = wireFromWords(q.get('wire'), q.get('call'))
+    const w = wireFromWords(q.get('wire'), q.get('call'), q.get('cite'))
     if (w) restoreWire(w)
     places.update(controls.view())
     // Arrived from another view by a pick in the panel or search: focus is on what was picked.

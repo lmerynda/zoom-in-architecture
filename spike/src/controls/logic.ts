@@ -3,7 +3,7 @@ import type { WireState } from '../wire'
 /** A camera view to come back to; the selection is an element id, stable across model versions. `wire`: an arrow being followed (wire.ts), by its cards' ids. */
 export interface View { x: number; y: number; z: number; selected: string | null; here?: string | null; wire?: WireState | null }
 
-const wireKey = (w?: WireState | null) => (w ? `${w.s}|${w.t}|${w.call ?? ''}` : '')
+const wireKey = (w?: WireState | null) => (w ? `${w.s}|${w.t}|${w.call ?? ''}|${w.pick.near}|${w.pick.far}` : '')
 
 /** Whether two views are the same place: one selection, about the same zoom and spot. */
 export function same(a: View, b: View, viewportW: number) {

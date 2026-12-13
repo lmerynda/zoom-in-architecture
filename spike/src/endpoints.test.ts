@@ -460,4 +460,9 @@ describe('placeUrl', () => {
     expect(placeUrl('?model=m&req=r1', { at: null, req: null })).toBe('?model=m')
     expect(placeUrl('?model=m', { at: null, file: 'src/a b.ts', req: 'r2' })).toBe('?model=m&file=src/a+b.ts&req=r2')
   })
+  it('names a followed call’s citation only with its call, and drops the one it left', () => {
+    expect(placeUrl('?model=m&cite=2~1', { at: null, wire: 'a~b', call: 'a~b~code', cite: '5~1' })).toBe('?model=m&wire=a~b&call=a~b~code&cite=5~1')
+    expect(placeUrl('?model=m&cite=5~1', { at: null, wire: 'a~b', call: null, cite: '5~1' })).toBe('?model=m&wire=a~b')
+    expect(placeUrl('?model=m&wire=a~b&call=a~b~code&cite=5~1', { at: null, wire: 'a~b', call: 'a~b~code', cite: null })).toBe('?model=m&wire=a~b&call=a~b~code')
+  })
 })

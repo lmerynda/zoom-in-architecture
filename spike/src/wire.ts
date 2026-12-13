@@ -150,8 +150,21 @@ export function declLine(source: string, name: string): number {
   return 0
 }
 
-/** The wire view's state, by ids (stable across a live update), for the browser's history. */
-export interface WireState { s: string; t: string; call: number | null }
+/** Which cited line each side of an open call shows, counted from 0, where a side cites several. */
+export interface Pick { near: number; far: number }
+
+/** The wire view's state, by ids (stable across a live update), for the browser's history: the open call and the citation it shows. */
+export interface WireState { s: string; t: string; call: number | null; pick: Pick }
+
+/** A pick in the address: `near~far`, counted from 1 as the panes count them; null for the first of each. */
+export function citeWords(p: Pick): string | null {
+  return p.near || p.far ? `${p.near + 1}~${p.far + 1}` : null
+}
+/** The pick an address's `cite` names; the first of each for anything it cannot read. */
+export function citeFromWords(w: string | null): Pick {
+  const [a, b] = (w ?? '').split('~').map(x => (/^\d{1,6}$/.test(x) ? Number(x) - 1 : 0))
+  return { near: Math.max(0, a ?? 0), far: Math.max(0, b ?? 0) }
+}
 
 export interface WireHost {
   tree: () => Tree
@@ -165,6 +178,8 @@ export interface WireHost {
   go: (card: number) => void
   /** The state changed by the reader's own pick: the page records it as a place. */
   onChange: (from: WireState | null, to: WireState | null) => void
+  /** Another citation of the open call shown: the page's current place says so, without adding one. */
+  onCite: () => void
   /** Folded all the way back: the arrow on the map is the selection again. */
   onClose: () => void
 }
@@ -195,7 +210,7 @@ export class WireView {
   private list: Strand[] = []
   private call: number | null = null
   /** The citation shown on each side of the open call, when a side cites several lines. */
-  private pick = { near: 0, far: 0 }
+  private pick: Pick = { near: 0, far: 0 }
   private drawn = 0
   /** Counts folds: a wire opened again while one folds up (Back to it) keeps the fold from hiding it. */
   private folds = 0
@@ -242,13 +257,13 @@ export class WireView {
   get state(): WireState | null {
     if (!this.isOpen) return null
     const tree = this.host.tree()
-    return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: this.call == null ? null : this.list[this.call]?.k ?? null }
+    return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: this.call == null ? null : this.list[this.call]?.k ?? null, pick: this.call == null ? { near: 0, far: 0 } : { ...this.pick } }
   }
   /** The two cards of the open wire. */
   get ends(): [number, number] | null { return this.isOpen ? [this.s, this.t] : null }
 
-  /** Opens the wire between cards s and t, carrying `rels`, split into its calls; `call` opens one at once (a relation index). */
-  open(s: number, t: number, rels: number[], call: number | null = null, record = true) {
+  /** Opens the wire between cards s and t, carrying `rels`, split into its calls; `call` opens one at once (a relation index), on citations `pick`. */
+  open(s: number, t: number, rels: number[], call: number | null = null, record = true, pick: Pick = { near: 0, far: 0 }) {
     const before = this.state
     const tree = this.host.tree()
     const grow = !this.isOpen
@@ -256,9 +271,12 @@ export class WireView {
     this.list = strands(tree, s, t, rels)
     this.call = call == null ? null : Math.max(0, this.list.findIndex(x => x.k === call))
     if (this.call != null && this.call < 0) this.call = null
-    this.pick = { near: 0, far: 0 }
     // A wire of one call has nothing to choose between: it opens on its code.
     if (this.call == null && this.list.length === 1) this.call = 0
+    // A citation the call does not have (the map changed since the link was made) shows its first.
+    const x = this.call == null ? null : this.list[this.call]
+    const within = (n: number, side: 'near' | 'far') => (x && n < x[side].length ? n : 0)
+    this.pick = { near: within(pick.near, 'near'), far: within(pick.far, 'far') }
     this.folds++
     this.root.classList.remove('closing')
     this.root.hidden = false
@@ -301,7 +319,7 @@ export class WireView {
     const s = tree.byId.get(st.s) ?? -1, t = tree.byId.get(st.t) ?? -1
     if (s < 0 || t < 0) return
     const rels = relationsAcross(tree, s, t)
-    this.open(s, t, rels, st.call, false)
+    this.open(s, t, rels, st.call, false, st.pick)
   }
 
   /** Ends every transition under way, landing on its end state. */
@@ -424,8 +442,9 @@ export class WireView {
       const at = this.pick[side]
       const prev = el('button', '', '‹'), next = el('button', '', '›')
       prev.setAttribute('aria-label', 'Previous cited line'); next.setAttribute('aria-label', 'Next cited line')
-      prev.onclick = () => { this.pick[side] = (at - 1 + cites.length) % cites.length; this.render(false) }
-      next.onclick = () => { this.pick[side] = (at + 1) % cites.length; this.render(false) }
+      const step = (by: number) => { this.pick[side] = (at + by + cites.length) % cites.length; this.render(false); this.host.onCite() }
+      prev.onclick = () => step(-1)
+      next.onclick = () => step(1)
       nav.append(prev, el('span', '', `${at + 1} of ${cites.length}`), next)
       head.append(nav)
     }
