@@ -167,7 +167,42 @@ async function readingThreshold(name, viewport) {
   }
 }
 
+/**
+ * A link that names where to open is its own introduction: a first-time visitor, with nothing
+ * stored, lands on what it names with no welcome over it, and still gets the welcome on a plain
+ * visit later.
+ */
+async function destinationsSkipWelcome() {
+  const links = [
+    ['a followed call on the self-map', 'model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.investigations~viewer.model&call=viewer.investigations.investigate~viewer.model.changes~code'],
+    ['a PetClinic request', 'model=petclinic&view=requests&at=petclinic.owners.ownerid.e2'],
+    ['a Bigbank arrow', 'model=bigbank&wire=customer~bigbank'],
+  ]
+  for (const [size, viewport] of [['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['a phone', { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
+    for (const [what, q] of links) {
+      const ctx = await browser.createBrowserContext(), fresh = await ctx.newPage()
+      fresh.on('pageerror', e => errors.push(String(e)))
+      await fresh.setViewport(viewport)
+      await fresh.goto(`${base}?${q}`, { waitUntil: 'load' })
+      await fresh.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+      // The other view's model arrives after the map: the welcome would be drawn again then.
+      await sleep(2500)
+      const seen = await fresh.evaluate(() => ({ welcome: !document.getElementById('welcome').hidden, stored: localStorage.getItem('zoom.introSeen') }))
+      check(`at ${size}, a first visit to ${what} opens on it with no welcome, and keeps the welcome for later`, !seen.welcome && seen.stored === null, JSON.stringify(seen))
+      if (what === links[0][0]) await fresh.screenshot({ path: join(outDir, `first-visit-link-${size === '200%' ? 'zoomed' : 'phone'}.png`) })
+      if (what === links[0][0]) {
+        await fresh.goto(`${base}?model=zoom-in-architecture`, { waitUntil: 'load' })
+        await fresh.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+        await sleep(500)
+        check(`at ${size}, a plain visit after it still gets the welcome`, await fresh.evaluate(() => !document.getElementById('welcome').hidden))
+      }
+      await ctx.close()
+    }
+  }
+}
+
 try {
+  await destinationsSkipWelcome()
   await open('model=knights-of-darkness')
 
   // The address names the selection once the view settles.

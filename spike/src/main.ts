@@ -81,6 +81,8 @@ const values = (r: Ring) => Array.from(r.full ? r.a : r.a.slice(0, r.k))
 const pct = (v: number[], p: number) => { if (!v.length) return 0; const s = [...v].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))] }
 
 const INTRO_SEEN = 'zoom.introSeen'
+/** The address words that name a destination (places.ts): a place, a selection, code, a lens, a followed arrow, a request. */
+const DESTINATION = ['at', 'in', 'file', 'line', 'lens', 'wire', 'call', 'req']
 /** Set while the page crosses to another view, so the new page focuses what it opens at. */
 const CROSSED = 'zoom.crossed'
 /** What the first visit can offer: a connection to follow (coach.ts), else a part to go into; the API; and putting it away. */
@@ -1607,7 +1609,9 @@ async function main() {
     else { guiding = false; controls.toast.show('Back where you started: scroll for depth, click an arrow to follow it · every control', '?') }
   }
   refreshSurface()
-  intro()
+  // A link that names where to open is its own introduction: the welcome stays away on that visit,
+  // unmarked as seen, so a plain visit later still gets it.
+  if (!DESTINATION.some(k => new URLSearchParams(location.search).has(k))) intro()
   // The other view's model: the Requests model gives Architecture its endpoints, Architecture gives Requests its features and marks.
   if (modelName !== 'synthetic') void (async () => {
     try {
