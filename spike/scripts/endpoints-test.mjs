@@ -341,6 +341,35 @@ try {
   await sleep(300)
   check('Esc leaves the route', !(await route()).shown)
 
+  // An upload from before a request's steps were marked (served here with the marks taken off) has
+  // no route to draw: the bar says so where the stops would be, and how to get one, in both views.
+  const unmarked = async req => {
+    if (!req.url().includes('/models/knights-of-darkness.requests.json')) return req.continue()
+    const m = await (await fetch(req.url())).json()
+    for (const e of m.elements) if (e.metadata) { delete e.metadata.role; delete e.metadata.step }
+    req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(m) })
+  }
+  await page.setRequestInterception(true)
+  page.on('request', unmarked)
+  try {
+    await open(`${map}&view=requests&at=backend.market.e1`)
+    await page.waitForFunction(() => !document.getElementById('journey').hidden, { timeout: 15000 }).catch(() => {})
+    const note = () => page.evaluate(() => { const j = document.getElementById('journey'); return { shown: !j.hidden, kind: j.className, title: j.querySelector('.j-title')?.textContent, note: j.querySelector('.j-note')?.textContent ?? '', stops: j.querySelectorAll('.j-stop').length, nav: j.querySelectorAll('.j-prev, .j-next').length } })
+    let jn = await note()
+    check('a request on an upload without step marks says on the journey bar that it has no route, and that publishing again with the current tool adds one', jn.shown && jn.kind === 'j-request' && jn.title === want.title && jn.stops === 0 && jn.nav === 0 && /does not mark a request's steps/.test(jn.note) && /older version of the tool/.test(jn.note) && /Publishing the map again with the current tool/.test(jn.note), JSON.stringify(jn))
+    await shot('05b-unmarked-requests')
+    const archOld = await page.evaluate(() => [...document.querySelectorAll('#views a')].find(a => !/view=requests/.test(a.href))?.href)
+    await page.goto(archOld, { waitUntil: 'load' })
+    await ready()
+    await page.waitForFunction(() => !document.getElementById('journey').hidden, { timeout: 15000 }).catch(() => {})
+    jn = await note()
+    check('switching to Architecture keeps saying why, with no route drawn', jn.shown && jn.title === want.title && /older version of the tool/.test(jn.note) && (await page.evaluate(() => window.__spike.inv.drawn.routes.length)) === 0, JSON.stringify(jn))
+    await shot('05c-unmarked-architecture')
+  } finally {
+    page.off('request', unmarked)
+    await page.setRequestInterception(false)
+  }
+
   // A surface that arrives after a selection by keyboard is drawn, and focus stays on the heading.
   await page.setRequestInterception(true)
   const slow = r => { if (r.url().includes('knights-of-darkness.requests.json')) setTimeout(() => r.continue(), 2500); else r.continue() }

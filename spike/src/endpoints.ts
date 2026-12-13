@@ -462,20 +462,22 @@ export interface RouteStop {
   seen: boolean | null
 }
 
+/** Why an upload made before request steps were marked has no route: what is missing, and what fixes it. */
+export const UNMARKED_ROUTE = "This upload does not mark a request's steps, which its route is drawn from: it was mapped with an older version of the tool. Publishing the map again with the current tool adds them."
+
 /**
  * A request's route through the code, from the Requests model's JSON (either view can hold it): its
  * callers, its numbered steps in order with the line each starts at and the stores it reaches, and
- * its answer. Null when `id` is no endpoint.
+ * its answer. `gap` says why there is no route to follow when it has no steps. Null when `id` is no endpoint.
  */
-export function requestRoute(model: ModelJson, id: string): { title: string; traced: boolean; stops: RouteStop[] } | null {
+export function requestRoute(model: ModelJson, id: string): { title: string; traced: boolean; stops: RouteStop[]; gap: string | null } | null {
   const ep = model.elements.find(e => e.id === id)
   const byId = new Map(model.elements.map(e => [e.id, e]))
   const mr = ep && endpointOf(ep, ep.parent ? byId.get(ep.parent)?.title : '')
   if (!ep || !mr) return null
   const traced = !!model.published?.traced
   const kids = model.elements.filter(e => e.parent === id)
-  const num = (e: ElementJson) => Number(e.metadata?.step ?? e.title.match(/^(\d+) · /)?.[1] ?? NaN)
-  const steps = kids.filter(e => e.metadata?.role === 'step').sort((a, b) => num(a) - num(b))
+  const steps = kids.filter(e => e.metadata?.role === 'step').sort((a, b) => Number(a.metadata!.step) - Number(b.metadata!.step))
   const inside = new Set([id, ...kids.map(e => e.id)])
   const stores = (sid: string) => model.relations.filter(r => r.source === sid && !inside.has(r.target) && byId.get(r.target)?.kind === 'database')
     .map(r => `${byId.get(r.target)!.title} · ${r.tables || r.title}`)
@@ -489,5 +491,7 @@ export function requestRoute(model: ModelJson, id: string): { title: string; tra
     }),
     ...kids.filter(e => e.metadata?.role === 'response').map((r): RouteStop => ({ id: r.id, kind: 'response', label: r.metadata?.model ? `Response · ${r.metadata.model}` : 'Response', path: null, line: 0, stores: [], seen: null })),
   ]
-  return { title: `${mr.method} ${mr.route}`, traced, stops }
+  // Every card inside an endpoint carries a role since steps were marked: none anywhere is an older upload.
+  const gap = steps.length ? null : model.elements.some(e => e.metadata?.role) ? 'The map shows none of the code files this request runs through, so there is no route to follow.' : UNMARKED_ROUTE
+  return { title: `${mr.method} ${mr.route}`, traced, stops, gap }
 }

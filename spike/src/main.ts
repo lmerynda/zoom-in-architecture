@@ -428,6 +428,11 @@ async function main() {
     }
     return best
   }
+  /**
+   * Flies to cards framed together, each drawn as itself (frameCards), once the panel has settled
+   * (a phone's sheet opens with an arrow), so the frame keeps clear of it.
+   */
+  const flyToCards = (nodes: number[]) => queueMicrotask(() => { const f = frameCards(nodes), vw = cam.w / f.z, vh = cam.h / f.z; cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1) })
   /** Flies to card i (0: the whole map), which becomes what the reader asked to see. */
   const fit = (i = 0) => {
     const f = frameNow(i), vw = cam.w / f.z, vh = cam.h / f.z
@@ -577,7 +582,14 @@ async function main() {
     remark: () => { marked = ''; markProblems() },
     lens: () => renderer.lens?.name ?? null, setLens: n => setLens(n),
     select: i => controls.goSelect(i), inspect: (a, b) => actions.inspect(a, b),
-    frame: nodes => { controls.leave(); const f = frameCards(nodes), vw = cam.w / f.z, vh = cam.h / f.z; cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1) },
+    openArrow: (a, b) => {
+      controls.leave()
+      actions.inspect(a, b)
+      // Named by the cards themselves, as an open problem's: the frame flown to shows them, whatever stood for them before.
+      renderer.edge = { s: a, t: b }
+      flyToCards([a, b])
+    },
+    frame: nodes => { controls.leave(); flyToCards(nodes) },
     requests: () => (view === 'requests' ? raw : other), cardOf: (p, near) => cardOf(p, near),
     requestsHref: id => placeUrl(`?model=${encodeURIComponent(modelName)}&view=requests`, { at: id }),
     toast: (s, hint) => controls.toast.show(s, hint), announce: s => { $('announce').textContent = s },
@@ -1415,8 +1427,7 @@ async function main() {
     $('announce').textContent = `Problem ${k + 1} of ${problems.list.length}: ${p.title}. ${p.why}`
     controls.toast.show(`Problem ${k + 1}/${problems.list.length} · ${p.title}`, '] next · [ previous')
     markProblems()
-    // Once the panel has settled (a phone's sheet opens with the arrow), so the frame keeps clear of it.
-    queueMicrotask(() => { const f = frameCards([p.a, p.b]), vw = cam.w / f.z, vh = cam.h / f.z; cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1) })
+    flyToCards([p.a, p.b])
   }
   /** ] and [ with nothing selected: the next or previous problem, on from the last one opened; 0 the first. False when the map has none. */
   const stepProblem = (dir: 1 | -1 | 0) => {

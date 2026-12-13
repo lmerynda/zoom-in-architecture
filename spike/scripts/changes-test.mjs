@@ -144,6 +144,27 @@ try {
   const rm = await page.evaluate(() => { const s = window.__spike, id = i => s.tree.els[i].id; return s.inv.drawn.rings.map(r => id(r.i)).sort() })
   check('a removed arrow’s stop frames its two ends, outlined, with its ghost between them', JSON.stringify(rm) === JSON.stringify(['db', 'server.orders']), JSON.stringify(rm))
   await shot('3c-removed-stop')
+  // A new arrow's stop, picked from the whole map where its two cards sit closed inside the server,
+  // opens the server and frames both cards, as an open problem does, with the arrow in the panel.
+  const ends = () => page.evaluate(() => {
+    const s = window.__spike, r = s.renderer, frames = s.freeFrames()
+    return ['server.orders', 'server.store'].map(id => {
+      const i = s.id(id), [x, y, w, h] = r.screenRectOf(i)
+      return { id, itself: r.rep(i) === i, w: Math.round(w), named: frames.some(f => x >= f[0] - 1 && y >= f[1] - 1 && x + Math.min(w, 160) <= f[2] + 1 && y + Math.min(h, 40) <= f[3] + 1) }
+    })
+  })
+  await page.evaluate(() => { window.__spike.select(0); window.__spike.fit(0) })
+  await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 30000 })
+  await sleep(500)
+  const closed = await ends()
+  check('at the whole map the new arrow’s two cards are inside the closed server', closed.every(e => !e.itself || e.w < 40), JSON.stringify(closed))
+  await page.evaluate(() => [...document.querySelectorAll('#journey .j-stop')].find(b => b.querySelector('.j-label').textContent === 'Orders → Order store').click())
+  await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 30000 })
+  await sleep(600)
+  const framed = await ends()
+  const opened = await page.evaluate(() => ({ h2: document.querySelector('#details h2')?.textContent ?? '', current: [...document.querySelectorAll('#journey .j-stop')].find(b => b.getAttribute('aria-current') === 'step')?.querySelector('.j-label').textContent }))
+  check('a new arrow’s stop frames its two cards open, each drawn as itself with its name in the room the panel leaves, its arrow in the panel', framed.every(e => e.itself && e.named && e.w >= 40) && /Orders/.test(opened.h2) && /Order store/.test(opened.h2) && opened.current === 'Orders → Order store', JSON.stringify({ framed, ...opened }))
+  await shot('3d-added-stop-framed')
   await page.evaluate(() => window.__spike.select(0))
   await sleep(300)
 
