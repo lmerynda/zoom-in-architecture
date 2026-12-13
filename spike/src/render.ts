@@ -222,6 +222,15 @@ export class Renderer {
   private holdTop = SAFE.top
   /** The band the framed containers' tabs take at the screen's top left this frame: another tab held there steps below it. */
   private frameTabs = { right: 0, bottom: 0 }
+  /**
+   * Over the whole map: the strip the frames' tabs stand in while held at the top, the frames' lines
+   * and tabs, then their names. Cards scroll under the strip, so a held tab never covers one.
+   */
+  private stripG = new Graphics()
+  private heldG = new Graphics()
+  private heldTexts = new Container()
+  /** This frame's strip: across the outermost frame held at the top, from its top line to below the held tabs (bottom). */
+  private strip: { x: number; y: number; w: number; bottom: number } | null = null
   private edgeG = new Graphics()
   private hotEdgeG = new Graphics()
   private chipLayer = new Container()
@@ -314,6 +323,7 @@ export class Renderer {
     }
     this.stage.addChild(this.edgeG, this.hotEdgeG, this.overlay, this.fxG, this.chipLayer)
     for (let d = 0; d <= tree.maxDepth; d++) { const c = new Container(); this.textLayers.push(c); this.stage.addChild(c) }
+    this.stage.addChild(this.stripG, this.heldG, this.heldTexts)
   }
 
   static installFont() {
@@ -429,6 +439,9 @@ export class Renderer {
 
   /** Deepest drawn node under a screen point: a card on screen with its name is one you can click. */
   pick(sx: number, sy: number): number {
+    // The held tabs' strip covers the cards under it: a point there is the place's own empty room.
+    const s = this.strip
+    if (s && sy >= s.y && sy < s.bottom && sx >= s.x && sx <= s.x + s.w) return this.framed[this.framed.length - 1]
     let cur = 0
     for (;;) {
       if (this.open(cur) <= 0) return cur
@@ -486,6 +499,8 @@ export class Renderer {
     if (ek !== this.edgePrev) { this.edgePrev = ek; if (this.edge) this.pulse(this.edge.s, this.edge.t) }
     this.frameWorkspace()
     for (const g of this.decor) g.clear()
+    this.heldG.clear()
+    this.stripG.clear()
     const focus = this.selected > 0 ? this.selected : this.hover
     const inFocus = focus > 0 ? (i: number) => i === focus || this.tree.isAncestor(focus, i) : undefined
     const edges = aggregateEdges(this.tree, i => this.rep(i), inFocus)
@@ -514,6 +529,16 @@ export class Renderer {
     this.visit(0, 1, 1, st)
     for (const i of prev) if (this.stamp[i] !== this.frameNo) this.hide(i)
     for (const i of prevMinis) if (this.miniStamp[i] !== this.frameNo) { const v = this.views[i]; if (v?.mini) v.mini.visible = false; if (v?.miniShape) v.miniShape.visible = false }
+    const s = this.strip
+    if (s && s.bottom > s.y) {
+      this.stripG.rect(s.x, s.y, s.w, s.bottom - s.y).fill({ color: this.inner[this.framed[this.framed.length - 1]] })
+      // A card's line of text that starts under the strip goes with what it covers, not cut in half at its foot.
+      for (const i of this.shown) {
+        const v = this.views[i]
+        if (!v || this.framed.includes(i)) continue
+        for (const o of [v.title, v.title2, v.sub, v.desc, v.meta, v.icon]) if (o?.visible && o.y < s.bottom && o.y + o.height > s.y && o.x < s.x + s.w) o.visible = false
+      }
+    }
     this.drawEdges(edges, focus, st)
     this.drawOutlines()
     st.cpuMs = performance.now() - t0
@@ -534,9 +559,11 @@ export class Renderer {
     this.clip = { ...SAFE }
     this.holdTop = SAFE.top
     this.frameTabs = { right: 0, bottom: 0 }
+    this.strip = null
     const k0 = this.framed.length === 2 ? 0 : 1
     this.framed.forEach((i, k) => {
       const lv = k + k0, [x, y, w, h] = this.screenRect(i), ins = FRAME_INSET[lv], top = SAFE.top + FRAME_TOP[lv]
+      if (y < top && !this.strip) { const [fx, fy, fw] = this.frameRect(i, x, y, w, h); this.strip = { x: fx + 1, y: fy + 1, w: fw - 2, bottom: 0 } }
       // Only the place you are in moves where arrows leave; the outer frame is context.
       if (lv !== 1) return
       if (x < ins) this.clip.left = ins
@@ -626,6 +653,8 @@ export class Renderer {
       const v = this.views[i]
       if (v?.mini) v.mini.visible = false
       if (v?.miniShape) v.miniShape.visible = false
+      // A frame's name was raised over the map while held (drawOpen); framed no longer, it goes back to its depth.
+      if (v?.title?.parent === this.heldTexts && !this.framed.includes(i)) for (const o of [v.title, v.meta, v.icon]) if (o) this.textLayers[this.tree.depth[i]].addChild(o)
       this.drawCard(i, x, y, w, h, alpha, labelAlpha, st)
     }
     if (!kids.length) return
@@ -1057,8 +1086,10 @@ export class Renderer {
    * in, and the container around it, are held inside the screen as a frame with their names in view.
    */
   private drawOpen(i: number, v: NodeView, form: Form, glyph: Glyph | null, x: number, y: number, w: number, h: number, la: number, edgeTint: number, edgeA: number, st: FrameStats) {
-    const texts = this.textLayers[this.tree.depth[i]]
     const [fx, fy, fw, fh, lv] = this.frameRect(i, x, y, w, h)
+    // A frame's name stands over the map, with its tab and the strip (heldTexts); any other open part's at its depth.
+    const texts = lv >= 0 ? this.heldTexts : this.textLayers[this.tree.depth[i]]
+    for (const o of [v.title, v.meta, v.icon]) if (o && o.parent !== texts) texts.addChild(o)
     const structure = form === 'app' || form === 'browser' || form === 'mobile' || form === 'queue'
     const color = this.colors[i]
     const hh = HEADER * h
@@ -1119,7 +1150,7 @@ export class Renderer {
     }
     // The boundary, drawn as lines so the tab can sit in its corner: the frame's lines are quieter
     // than a container you look at, the outer frame quietest.
-    const gr = lv >= 0 ? this.decor[this.tree.maxDepth] : this.decor[this.tree.depth[i]]
+    const gr = lv >= 0 ? this.heldG : this.decor[this.tree.depth[i]]
     const lw = outer ? 1 : structure ? 1.5 : 1
     const a = edgeA * (outer ? 0.5 : lv === 1 ? 0.75 : structure ? 0.85 : 0.65)
     const r = Math.min(6, fw / 4, fh / 4)
@@ -1132,6 +1163,14 @@ export class Renderer {
         // Chips and labels keep off it, as off any text on the map.
         this.badges.push([tabX, ty, tabW, tabH])
         if (lv >= 0) this.frameTabs = { right: Math.max(this.frameTabs.right, tabX + tabW), bottom: Math.max(this.frameTabs.bottom, ty + tabH) }
+        // Held at the top, the tab's strip reaches below it, and what is held on screen inside (names, where arrows leave) starts there.
+        if (lv >= 0 && this.strip && y < fy) {
+          const b = ty + tabH + 4
+          this.strip.bottom = Math.max(this.strip.bottom, b)
+          this.holdTop = Math.max(this.holdTop, b)
+          // An arrow's chip is centred where the arrow leaves: half its height lower, it stands clear of the strip.
+          this.clip.top = Math.max(this.clip.top, b + 12)
+        }
         if (structure) gr.rect(tabX, ty + tabH - 1.5, Math.min(tabW, fx + fw - tabX), 1.5).fill({ color: mix(color, ICE, 0.35), alpha: la * 0.8 })
       }
     }

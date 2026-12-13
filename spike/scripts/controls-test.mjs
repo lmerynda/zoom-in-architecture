@@ -231,6 +231,35 @@ try {
   await shot('06b-minimap-gap-drop')
   check('a drag on the local map released in a gap settles on the part nearest, not the space between', settled.cover >= 0.4 && ['Search API', 'Catalog Service'].includes(settled.crumbs.at(-1)), JSON.stringify(settled))
 
+  // Zoomed further into Search API, the frames' tabs held at the top left stand in a strip of their
+  // own across the frame: the cards pass under it, so nothing of them shows beside or under the tabs.
+  await page.evaluate(i => window.__spike.fly(i), searchApi)
+  await landed()
+  for (let k = 0; k < 4; k++) { await page.mouse.move(176, 552); await page.mouse.wheel({ deltaY: -120 }); await sleep(90) }
+  await sleep(900)
+  const heldTabs = await page.evaluate(() => { const R = window.__spike.renderer; return { right: Math.round(R.frameTabs.right), bottom: Math.round(R.frameTabs.bottom), framed: R.framed.map(i => window.__spike.tree.els[i].title), tops: R.framed.map(i => Math.round(R.screenRectOf(i)[1])) } })
+  const png = await page.screenshot({ encoding: 'base64' })
+  const strip = await page.evaluate(async (png, h) => {
+    const img = new Image()
+    img.src = `data:image/png;base64,${png}`
+    await img.decode()
+    const c = document.createElement('canvas')
+    c.width = img.width; c.height = img.height
+    const g = c.getContext('2d')
+    g.drawImage(img, 0, 0)
+    // Right of the tabs to near the screen's edge, from below the bar to the tabs' foot, above and
+    // below the place's own top line (held 32 px under the bar).
+    const x0 = h.right + 6, keys = new Map()
+    let px = 0
+    for (const [y0, y1] of [[70, 89], [96, h.bottom - 2]]) {
+      const d = g.getImageData(x0, y0, img.width - 24 - x0, y1 - y0).data
+      for (let k = 0; k < d.length; k += 4) { const key = `${d[k] >> 3},${d[k + 1] >> 3},${d[k + 2] >> 3}`; keys.set(key, (keys.get(key) ?? 0) + 1) }
+      px += d.length / 4
+    }
+    return { off: +(1 - Math.max(...keys.values()) / px).toFixed(4), px }
+  }, png, heldTabs)
+  await shot('06c-held-tabs-strip')
+  check('the frames\' tabs held at the top left stand in a strip no card shows through', heldTabs.tops.length === 2 && heldTabs.tops.every(y => y < 92) && strip.px > 2000 && strip.off < 0.01, JSON.stringify({ heldTabs, strip }))
   await page.setViewport({ width: 1600, height: 1000 })
   await open('model=knights-of-darkness')
   await page.evaluate(() => window.__spike.fit(window.__spike.id('backend')))
