@@ -258,7 +258,7 @@
     .d-rels li > .d-rel { grid-column: 1; grid-row: 1; }
     .d-rels li > .d-inspect { grid-column: 2; grid-row: 1; margin-right: 4px; }
     .d-rels li > .d-cite { grid-column: 1 / -1; justify-self: start; margin-left: 28px; }
-    .d-rels li > .d-ev { grid-column: 1 / -1; }
+    .d-rels li > .d-ev, .d-rels li > .d-why { grid-column: 1 / -1; }
     /* The row whose wire is lit on the map (hovered or focused). */
     .d-rels li.hot { background: var(--sel); }
     .d-rels li.on { background: rgba(251, 191, 36, 0.14); }
@@ -287,9 +287,8 @@
     .d-steps .d-rel:hover { background: rgba(170, 196, 208, 0.1); }
     .d-steps .d-rel span { color: var(--dim); font-size: 11px; }
     /* A picked arrow: each relation it carries, its kind, what it names, the lines that make it. */
-    .d-edge li { flex-direction: column; align-items: stretch; padding: 2px 0 6px; border-bottom: 1px solid rgba(170, 196, 208, 0.08); }
+    .d-edge li { padding: 2px 0 6px; border-bottom: 1px solid rgba(170, 196, 208, 0.08); }
     .d-edge li.k-runtime i { color: #c4b5fd; }
-    .d-edge .d-rel { flex: none; }
     .d-edge li.k-types b { font-weight: 500; color: var(--text); }
     .d-why { display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: baseline; padding: 0 6px 0 28px; font-size: 11px; }
     .d-kindtag { color: var(--dim); }
