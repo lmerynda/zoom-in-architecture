@@ -261,6 +261,7 @@ export class Investigations {
       highlight: (partners, compared) => { this.why = partners.length || compared ? { i, partners, compared } : null },
       inspect: (a, b) => this.host.inspect(a, b),
       select: j => this.host.select(j),
+      frame: cards => this.host.frame(cards),
     }, keep))
   }
 
