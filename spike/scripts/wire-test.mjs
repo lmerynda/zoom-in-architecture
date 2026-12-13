@@ -82,6 +82,8 @@ try {
   check('the two cited lines sit on one level', aligned < 4, String(aligned))
   const wired = await page.evaluate(() => document.querySelector('.wire .w-one')?.getAttribute('d') ?? '')
   check('a wire is drawn between them', /^M[\d.]+,[\d.]+ C/.test(wired), wired)
+  const covered = await page.evaluate(() => { const w = document.querySelector('.wire').getBoundingClientRect(), l = document.getElementById('arrows').getBoundingClientRect(); return l.width > 0 && l.left < w.right && l.right > w.left && l.top < w.bottom && l.bottom > w.top })
+  check('the map’s arrow legend steps aside while the wire is open', !covered, String(covered))
   await shot('02-paired')
 
   // Read the file and come back: the reader opens over the wire, closing returns to it.
