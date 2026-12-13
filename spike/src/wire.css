@@ -72,6 +72,8 @@ body:has(.wire:not([hidden]):not(.closing)) :is(#arrows, .lens-legend) { display
  * width and gap, measured by wire.ts), and each row it runs on to is marked ↪ in the number column.
  */
 .wire .w-code > .w-at { position: relative; white-space: pre-wrap; word-break: break-all; text-overflow: clip; padding-left: calc(12px + var(--gut, 0px)); text-indent: calc(-1 * var(--gut, 0px)); }
+/* A card's prepared lines carry the reader's mark tags ("call"): the wire names its kind itself. */
+.wire .w-code > span > b { display: none; }
 .wire .w-code > .w-at::after { content: '\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪'; position: absolute; left: 12px; top: 0; bottom: 0; width: calc(var(--gut, 0px) - 12px); overflow: hidden; white-space: pre; text-indent: 0; text-align: right; color: var(--runtime); pointer-events: none; }
 .wire .w-code i { color: var(--faint); font-style: normal; margin-right: 12px; user-select: none; }
 .wire .w-code em { font-style: normal; }

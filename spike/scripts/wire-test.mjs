@@ -338,7 +338,9 @@ try {
     const rects = [...range.getClientRects()].filter(r => r.width > 0)
     const cut = rects.filter(r => r.left < c.left - 1 || r.right > c.right + 1 || r.top < c.top - 1 || r.bottom > c.bottom + 1 || r.left < 0 || r.top < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1).length
     const last = rects.at(-1), hit = last && document.elementFromPoint(last.right - 2, (last.top + last.bottom) / 2)
-    return [{ where: p.querySelector('.w-where')?.textContent, cut, end: !!hit && at.contains(hit), scrolledAside: code.scrollLeft }]
+    // What shows is the line as written: no reader tag ("call") glued to its end.
+    const tags = [...at.querySelectorAll('b')].filter(b => b.getClientRects().length).map(b => b.textContent)
+    return [{ where: p.querySelector('.w-where')?.textContent, cut, end: !!hit && at.contains(hit), scrolledAside: code.scrollLeft, tags }]
   }))
   const sizes = [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]
   for (const [label, vp] of sizes) {
@@ -350,7 +352,7 @@ try {
       // The coach's toast has gone and the panes have settled.
       await sleep(3200)
       const whole = await citedWhole()
-      check(`on ${label}, the ${step} call's cited lines read whole, nothing past the pane's edge`, whole.length >= 1 && whole.every(x => x.cut === 0 && x.end && x.scrolledAside === 0), JSON.stringify(whole))
+      check(`on ${label}, the ${step} call's cited lines read whole, nothing past the pane's edge`, whole.length >= 1 && whole.every(x => x.cut === 0 && x.end && x.scrolledAside === 0 && x.tags.length === 0), JSON.stringify(whole))
       await shot(`13-whole-${step}-${label.replace('%', 'pct')}`)
     }
   }
