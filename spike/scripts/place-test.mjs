@@ -177,6 +177,7 @@ async function destinationsSkipWelcome() {
     ['a followed call on the self-map', 'model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.investigations~viewer.model&call=viewer.investigations.investigate~viewer.model.changes~code'],
     ['a PetClinic request', 'model=petclinic&view=requests&at=petclinic.owners.ownerid.e2'],
     ['a Bigbank arrow', 'model=bigbank&wire=customer~bigbank'],
+    ['an open problem', 'model=zoom-in-architecture&problem=cycle~viewer.controls~viewer.shell'],
   ]
   for (const [size, viewport] of [['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['a phone', { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
     for (const [what, q] of links) {

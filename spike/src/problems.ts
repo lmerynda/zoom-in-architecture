@@ -392,6 +392,17 @@ export interface ProblemKey { kind: ProblemKind; a: string; b: string; both: boo
 const ringOf = (tree: Tree, p: Problem) => (p.ring ? (p.both ? p.ring.slice(0, -1).map(i => tree.els[i].id).sort() : p.ring.map(i => tree.els[i].id)).join('>') : '')
 export const problemKey = (tree: Tree, p: Problem): ProblemKey => ({ kind: p.kind, a: tree.els[p.a].id, b: tree.els[p.b].id, both: !!p.both, ring: ringOf(tree, p) })
 /**
+ * A problem in an address: its kind, its two cards' ids in name order (a tangle's ends may swap as
+ * counts change), and a cycle's ring when it runs through more than the two.
+ */
+export function problemWords(tree: Tree, p: Problem): string {
+  const ends = [tree.els[p.a].id, tree.els[p.b].id].sort()
+  return [p.kind, ...ends, ...(p.ring && p.ring.length > 3 ? [ringOf(tree, p)] : [])].join('~')
+}
+/** Where the problem an address names stands in a report now; -1 when none is listed under those words. */
+export const problemFromWords = (tree: Tree, report: ProblemReport, words: string): number => report.list.findIndex(p => problemWords(tree, p) === words)
+
+/**
  * Where a problem stands in a report now: the same kind between the same two cards, the same way
  * round and the same ring (a tangle either way round, as a tangle still); -1 when gone.
  */
