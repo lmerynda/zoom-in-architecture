@@ -20,5 +20,6 @@ Then, in a Claude Code or Codex session in the project to map: `/map-repo .`. Th
 This is a spike: a prototype for finding out what works.
 - [spike/README.md](spike/README.md): running it, mapping a repository, the controls and the measuring scripts.
 - [docs/research](docs/research): the landscape research behind it and what the spike found.
+- [apps/kiro-crew](apps/kiro-crew/README.md): an Architecture page and an architect agent for the Kiro Crew dashboard.
 
 MIT licensed; see [LICENSE](LICENSE).

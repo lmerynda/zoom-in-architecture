@@ -1,0 +1,37 @@
+{
+  "name": "zoom-architecture",
+  "version": "0.1.0",
+  "displayName": "Architecture",
+  "description": "Zoomable architecture maps of your repositories from zoom-in-architecture: browse the mapped repos and their maps, and map a repo or ask about its architecture with the architect agent.",
+  "author": "lmerynda",
+  "iconPath": "assets/icon.png",
+  "tags": ["architecture", "visualization", "code-map", "developer-tools"],
+  "agents": ["agents/zoom-architect.json"],
+  "skills": ["skills/zoom-architecture"],
+  "backend": {
+    "entryPoint": "backend/server.py",
+    "type": "python",
+    "port": "auto",
+    "healthCheck": "/health"
+  },
+  "ui": {
+    "entry": "dist/index.mjs",
+    "pages": [
+      {
+        "route": "/apps/zoom-architecture",
+        "label": "Architecture",
+        "icon": "Network"
+      }
+    ]
+  },
+  "permissions": {
+    "api": ["/apps/zoom-architecture/api", "/apps/zoom-architecture/api/*"]
+  },
+  "dependencies": {
+    "managedBy": "app",
+    "commands": ["node"]
+  },
+  "platform": {
+    "os": ["macos", "linux", "windows"]
+  }
+}
