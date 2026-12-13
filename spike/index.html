@@ -421,6 +421,8 @@
     @media (max-width: 599px), (max-width: 1099px) and (orientation: portrait) { body:has(#thumb-back:not([hidden])) #arrows { left: 60px; max-width: calc(100vw - 68px); } body:has(#details:not([hidden])) #arrows { display: none; } }
     /* A middle-sized window with the inspector open keeps its strip of map for the map: legend and minimap step aside until it closes. */
     @media (max-width: 1099px) { body:has(#details:not([hidden])) :is(#arrows, #minimap) { display: none; } }
+    /* Two panels side by side, comparing: the same, at any width. */
+    body:has(#pinned:not([hidden])) :is(#arrows, #minimap) { display: none; }
     /* No map to show: why, and the maps there are. */
     #failed { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; }
     #failed[hidden] { display: none; }
