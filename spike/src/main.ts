@@ -231,9 +231,10 @@ async function main() {
    * The screen's free frames, as [left, top, right, bottom]: below the bar, left of the inspector
    * column (and a pinned one beside it), above a phone's sheet, and above or beside the minimap
    * while it shows. A folded sheet frames as the head it is; one raised to full, as half, since a
-   * strip that thin frames nothing.
+   * strip that thin frames nothing. The minimap waits while the whole map is in view: framing the
+   * whole map leaves it out, framing a part keeps clear of it, whatever it shows this moment.
    */
-  const freeFrames = () => {
+  const freeFrames = (whole = $('minimap').classList.contains('whole')) => {
     const W = cam.w, H = cam.h
     const box = (id: string) => { const e = document.getElementById(id); return e && !e.hidden && e.getClientRects().length ? e.getBoundingClientRect() : null }
     const top = box('top'), panel = box('details'), pin = box('pinned'), mini = box('minimap'), hello = box('welcome')
@@ -243,7 +244,7 @@ async function main() {
     const columns = [panel, pin].filter((p): p is DOMRect => !!p && !sheetMode && p.left < W)
     const right = columns.length ? Math.min(...columns.map(p => p.left)) - 12 : W
     const bottom = Math.min(sheet ? sheet.top - 12 : H - 28, hello && hello.top > H / 2 ? hello.top - 12 : Infinity)
-    const over = mini && mini.left < W && !$('minimap').classList.contains('whole') ? mini : null
+    const over = mini && mini.left < W && !whole ? mini : null
     const frames: [number, number, number, number][] = [[0, t, right, over ? over.top - 8 : bottom]]
     if (over) frames.push([0, t, Math.min(right, over.left - 8), bottom])
     return frames
@@ -254,7 +255,7 @@ async function main() {
   const frameFor = (i: number, w0: World = world, m: typeof morph = null) => {
     const r = w0.rect, W = cam.w, H = cam.h
     const scaleOf = (k: number) => (!m || m.wasOpen[k] ? openScale(w0, k) : openScale(m.to, k) * (r[k * 4 + 2] / m.to.rect[k * 4 + 2]))
-    const frames = freeFrames()
+    const frames = freeFrames(i === 0)
     // The whole landscape takes about four fifths of its frame, a margin round it saying it is all there is.
     const fill = i === 0 ? 0.82 : tree.children[i].length ? 0.9 : 0.4
     // The whole map frames what is drawn on it, its cards, not the empty room its layout left round them.
