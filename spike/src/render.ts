@@ -2,12 +2,14 @@ import { BitmapFont, BitmapText, BlurFilter, Container, Graphics, NineSliceSprit
 import type { Camera } from './camera'
 import { EdgeRouter } from './edges'
 import { CODE_W, codeBox, type CodeSlot } from './code'
-import { drawGlyph, glyphOf, GLYPHS, type Glyph } from './icons'
+import { drawGlyph, formOf, glyphOf, GLYPHS, type Form, type Glyph } from './icons'
 import { heatColor, type Lens } from './lens'
 import { CARD_W, HEADER, openScale, PAD, type World } from './layout'
 import { aggregateEdges, arrowLabel, kindName, type EvidenceJson, type ShownEdge, type Tree } from './model'
 
 const FONT = 'ui'
+/** Metadata (kinds, counts, ranks, lens values) in a programming face, as on a drawing's title block. */
+const MONO = 'mono'
 const FONT_PX = 32
 /**
  * A container opens, and its children get labels, between these on-screen child widths: a child
@@ -25,8 +27,19 @@ const SAFE = { top: 60, left: 12, right: 12, bottom: 14 }
 /** The top bar's height on screen, plus a margin: where sticky titles and chips may start. */
 export function setSafeTop(barHeight: number) { SAFE.top = Math.round(barHeight) + 8 }
 export const safeTop = () => SAFE.top
-const BG = 0x0b0f17
-const EDGE = 0x8193bd
+/**
+ * The palette, one system with the page's CSS variables: a deep-ocean canvas, slate surfaces and
+ * ice-white text. Element colours survive only as a hint in a card's title block and icon; strong
+ * colour is kept for what is being investigated (the focus's arrows, a lens, a problem).
+ */
+export const CANVAS = 0x0d2130
+const SURFACE = 0x193747
+/** A file's sheet: a lighter slate than the surfaces around it. */
+const PAPER = 0x24495c
+const ICE = 0xe7f6f8
+const MUTED = 0xaac4d0
+const BG = CANVAS
+const EDGE = 0x86a6b8
 const OUT = 0xfbbf24
 const IN = 0x22d3ee
 /** A call at runtime (HTTP, a store, a queue), as opposed to a use in code. */
@@ -35,8 +48,6 @@ const RUNTIME = 0xc4b5fd
 const WARN = 0xf43f5e
 /** An arrow new since the upload before, under the Changed lens. */
 const FRESH = 0x4ade80
-/** A card's rank badge in the Coupling layout: white, as the current choice is (amber is outgoing only). */
-const RANK = 0xf1f5f9
 const FLASH_MS = 3200
 /** Past this many files on screen, arrows wait for a card in focus. */
 const RESTING_FILES = 12
@@ -53,6 +64,38 @@ const TITLE_SHRINK = 0.85
 const TITLE_MIN = 9
 /** How much lower, as a share of a file card's height, its code starts under a two-line title. */
 const LONG_TITLE = 0.12
+/**
+ * Type has a life of its own: a title grows with its card only up to its level's ceiling, so a
+ * larger card is more room, not a larger word. Applications speak loudest, then stores, people and
+ * systems outside, then components and files.
+ */
+const LEVEL: Record<Form, number> = { app: 21, browser: 21, mobile: 21, queue: 18, store: 18, person: 18, external: 18, component: 17, file: 17, type: 15 }
+/** The place you are in, and the ancestor framed around it, in px. */
+const PLACE_PX = 26
+const FRAME_PX = 14
+const DESC_PX = 14.5
+const META_PX = 12.5
+/** Below this a whole title is not read: a card that small keeps a short landmark label at this size instead. */
+const LEGIBLE = 11
+/**
+ * A closed container draws its children as faint regions where they stand, between these
+ * on-screen child widths; past them its description has given way, and opening it turns the
+ * regions into the children themselves.
+ */
+const MINI_A = 12
+const MINI_B = 40
+/** Selecting quiets what is not in play over this long, in ms. */
+const QUIET_MS = 140
+/** A container's interior expands over about 3 of these, in ms. */
+const REVEAL_TAU = 95
+/** A followed arrow's one pulse, in ms. */
+const PULSE_MS = 520
+const REDUCED = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
+const still = () => !!REDUCED?.matches
+/** The frame drawn around the workspace at depth: insets from the screen edges, outer ancestor then the place. */
+const FRAME_INSET = [4, 12]
+/** How far below the bar's safe line each frame's top runs. */
+const FRAME_TOP = [4, 32]
 
 /**
  * A title's size: its level's size (`level`, the same for siblings), shrunk to fit `room` for a
@@ -93,9 +136,15 @@ interface NodeView {
   title2?: BitmapText
   sub?: BitmapText
   desc?: BitmapText
-  /** A closed container's list of what it holds. */
-  inside?: BitmapText
   dossier?: BitmapText
+  /** A person's round token, its ring, and the region a child is drawn as inside its closed parent. */
+  disc?: Sprite
+  discRing?: Sprite
+  mini?: NineSliceSprite
+  miniShape?: Sprite
+  /** The landmark label's width per px, for the label it was measured for. */
+  landEm?: number
+  landFull?: string
   metric?: BitmapText
   /** The card's rank in the Coupling layout, in its corner. */
   rank?: BitmapText
@@ -144,7 +193,32 @@ export class Renderer {
   /** The focus outlines, drawn above cards. */
   private fxG = new Graphics()
   private cardLayers: Container[] = []
+  /** Per level, above its cards: the drawn parts of shapes (a store's layers, a file's fold, labelled edges). */
+  private decor: Graphics[] = []
   private textLayers: Container[] = []
+  /** What each card is drawn as (icons.ts). */
+  private forms: Form[]
+  /** The colour each drawn card leaves behind it: its children's background, a labelled edge's plate. */
+  private inner: Int32Array
+  /** Where each closed card's name and kind end on screen this frame: its children's regions start below. */
+  private textBottom: Float32Array
+  private minis: number[] = []
+  private miniStamp: Int32Array
+  /** Each container's interior as shown, easing toward how far it is open. */
+  private reveal: Float32Array
+  private revealAt: Float64Array
+  /** The selection's quieting of everything else, 0 to 1, and when the selection last changed. */
+  private quiet = 1
+  private selPrev = -1
+  private selT0 = -1e9
+  /** The arrow pulsing once, with when it started. */
+  private pulseOn: { s: number; t: number; t0: number } | null = null
+  private edgePrev = ''
+  /** The last two containers you are in, framed around the workspace; and where arrows leave the screen. */
+  private framed: number[] = []
+  private clip = { ...SAFE }
+  /** Where text held on screen may start: below the bar, or below the frame's titles. */
+  private holdTop = SAFE.top
   private edgeG = new Graphics()
   private hotEdgeG = new Graphics()
   private chipLayer = new Container()
@@ -174,6 +248,14 @@ export class Renderer {
   private round!: Texture
   private ring!: Texture
   private soft!: Texture
+  /** Squarer corners for structure, as on a drawing: a fill, a 2 px boundary and a 1 px outline. */
+  private sq!: Texture
+  private sqRing!: Texture
+  private sqLine!: Texture
+  private disc!: Texture
+  private discRing!: Texture
+  /** A store's silhouette, for a store too small to draw its layers. */
+  private cyl!: Texture
   /** Animation clock in ms, from the app's (possibly manual) clock. */
   time = 0
   /** Secondary target, like an MMO's target-of-target: a neighbour of the selection being inspected. */
@@ -215,8 +297,18 @@ export class Renderer {
       this.colors[i] = own in PALETTE ? PALETTE[own] : PALETTE.primary
     }
     this.glyphs = tree.els.map((e, i) => (i ? glyphOf(e) : null))
+    this.forms = tree.els.map((e, i) => formOf(e, this.glyphs[i], tree.children[i].length > 0))
+    this.inner = new Int32Array(n).fill(CANVAS)
+    this.textBottom = new Float32Array(n)
+    this.miniStamp = new Int32Array(n).fill(-1)
+    this.reveal = new Float32Array(n)
+    this.revealAt = new Float64Array(n).fill(-1e9)
     this.makeTextures()
-    for (let d = 0; d <= tree.maxDepth; d++) { const c = new Container(); this.cardLayers.push(c); this.stage.addChild(c) }
+    for (let d = 0; d <= tree.maxDepth; d++) {
+      const c = new Container(), g = new Graphics()
+      this.cardLayers.push(c); this.decor.push(g)
+      this.stage.addChild(c, g)
+    }
     this.stage.addChild(this.edgeG, this.hotEdgeG, this.fxG, this.chipLayer)
     for (let d = 0; d <= tree.maxDepth; d++) { const c = new Container(); this.textLayers.push(c); this.stage.addChild(c) }
   }
@@ -229,6 +321,14 @@ export class Renderer {
       resolution: 1,
       padding: 6,
     })
+    // No downloaded face: the system's programming font, Cascadia or Consolas on Windows.
+    BitmapFont.install({
+      name: MONO,
+      style: { fontFamily: 'Cascadia Mono, Consolas, ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 48, fill: '#ffffff', fontWeight: '600' },
+      chars: [['a', 'z'], ['A', 'Z'], ['0', '9'], ' .,:;!?-_/\\()[]{}&+#@\'"…·→←↑↓×|<>=*%$~`^'],
+      resolution: 1,
+      padding: 6,
+    })
   }
 
   private makeTextures() {
@@ -238,6 +338,14 @@ export class Renderer {
     this.ring = r.generateTexture({ target: new Graphics().roundRect(1, 1, 62, 62, 11).stroke({ width: 2, color: 0xffffff }), frame, resolution: 2, antialias: true })
     this.pill = r.generateTexture({ target: new Graphics().roundRect(0, 0, 64, 64, 28).fill(0xffffff), frame, resolution: 2, antialias: true })
     this.pillRing = r.generateTexture({ target: new Graphics().roundRect(1, 1, 62, 62, 27).stroke({ width: 2, color: 0xffffff }), frame, resolution: 2, antialias: true })
+    this.sq = r.generateTexture({ target: new Graphics().roundRect(0, 0, 64, 64, 6).fill(0xffffff), frame, resolution: 2, antialias: true })
+    this.sqRing = r.generateTexture({ target: new Graphics().roundRect(1, 1, 62, 62, 5).stroke({ width: 2, color: 0xffffff }), frame, resolution: 2, antialias: true })
+    this.sqLine = r.generateTexture({ target: new Graphics().roundRect(0.5, 0.5, 63, 63, 6).stroke({ width: 1, color: 0xffffff }), frame, resolution: 2, antialias: true })
+    this.disc = r.generateTexture({ target: new Graphics().circle(32, 32, 32).fill(0xffffff), frame, resolution: 2, antialias: true })
+    this.discRing = r.generateTexture({ target: new Graphics().circle(32, 32, 30.5).stroke({ width: 3, color: 0xffffff }), frame, resolution: 2, antialias: true })
+    this.cyl = r.generateTexture({ target: new Graphics().rect(4, 12, 56, 42).fill(0xffffff).ellipse(32, 12, 28, 10).fill(0xffffff).ellipse(32, 54, 28, 10).fill(0xffffff), frame, resolution: 2, antialias: true })
+    for (const t of [this.pill, this.pillRing]) CORNER.set(t, 28)
+    for (const t of [this.round, this.ring]) CORNER.set(t, 14)
     for (const name of GLYPHS) this.icons.set(name, r.generateTexture({ target: drawGlyph(name), frame, resolution: 2, antialias: true }))
     // Soft blob for shadows and glows: a rounded rect blurred inside a padded frame.
     const blob = new Container()
@@ -253,10 +361,10 @@ export class Renderer {
     return s
   }
 
-  private text(s: string, layer: Container, wrap = 0) {
+  private text(s: string, layer: Container, wrap = 0, font = FONT) {
     const t = new BitmapText({
       text: s,
-      style: { fontFamily: FONT, fontSize: FONT_PX, fill: 0xffffff, wordWrap: wrap > 0, wordWrapWidth: wrap || 100, lineHeight: FONT_PX * 1.25, align: 'left' },
+      style: { fontFamily: font, fontSize: FONT_PX, fill: 0xffffff, wordWrap: wrap > 0, wordWrapWidth: wrap || 100, lineHeight: FONT_PX * 1.25, align: 'left' },
     })
     // Created hidden: a label made for a card too small to show it must not appear at (0, 0).
     t.visible = false
@@ -369,6 +477,12 @@ export class Renderer {
     const st: FrameStats = { nodes: 0, texts: 0, edges: 0, chips: 0, fresh: 0, inView: 0, cpuMs: 0 }
     this.hover = this.pointer ? this.hoverAt(this.pointer[0], this.pointer[1]) : -1
     this.here = this.breadcrumb()
+    if (this.selected !== this.selPrev) { this.selPrev = this.selected; this.selT0 = now }
+    this.quiet = still() ? 1 : smooth(0, QUIET_MS, now - this.selT0)
+    const ek = this.edge ? `${this.edge.s}>${this.edge.t}` : ''
+    if (ek !== this.edgePrev) { this.edgePrev = ek; if (this.edge) this.pulse(this.edge.s, this.edge.t) }
+    this.frameWorkspace()
+    for (const g of this.decor) g.clear()
     const focus = this.selected > 0 ? this.selected : this.hover
     const inFocus = focus > 0 ? (i: number) => i === focus || this.tree.isAncestor(focus, i) : undefined
     const edges = aggregateEdges(this.tree, i => this.rep(i), inFocus)
@@ -392,38 +506,136 @@ export class Renderer {
     const prev = this.shown
     this.shown = []
     this.badges = []
+    const prevMinis = this.minis
+    this.minis = []
     this.visit(0, 1, 1, st)
     for (const i of prev) if (this.stamp[i] !== this.frameNo) this.hide(i)
+    for (const i of prevMinis) if (this.miniStamp[i] !== this.frameNo) { const v = this.views[i]; if (v?.mini) v.mini.visible = false; if (v?.miniShape) v.miniShape.visible = false }
     this.drawEdges(edges, focus, st)
     this.drawOutlines()
     st.cpuMs = performance.now() - t0
     return st
   }
 
+  /** Sends one directional pulse along the arrow between cards s and t, as it is followed. */
+  pulse(s: number, t: number) {
+    this.pulseOn = still() ? null : { s, t, t0: this.time }
+  }
+
+  /**
+   * At depth the last two containers you are in are drawn as thin labelled boundaries held inside
+   * the screen, their titles in view; arrows leaving the workspace leave through that frame.
+   */
+  private frameWorkspace() {
+    this.framed = this.here.filter(i => this.tree.children[i].length > 0).slice(-2)
+    this.clip = { ...SAFE }
+    this.holdTop = SAFE.top
+    const k0 = this.framed.length === 2 ? 0 : 1
+    this.framed.forEach((i, k) => {
+      const lv = k + k0, [x, y, w, h] = this.screenRect(i), ins = FRAME_INSET[lv], top = SAFE.top + FRAME_TOP[lv]
+      // Only the place you are in moves where arrows leave; the outer frame is context.
+      if (lv !== 1) return
+      if (x < ins) this.clip.left = ins
+      if (x + w > this.cam.w - ins) this.clip.right = ins
+      if (y + h > this.cam.h - ins) this.clip.bottom = ins
+      if (y < top) { this.clip.top = top; this.holdTop = top + PLACE_PX * 0.9 }
+    })
+  }
+
+  /** The rect a framed container's boundary is drawn at: its own, held inside the screen. */
+  private frameRect(i: number, x: number, y: number, w: number, h: number): [number, number, number, number, number] {
+    const k = this.framed.indexOf(i)
+    if (k < 0) return [x, y, w, h, -1]
+    const lv = k + (this.framed.length === 2 ? 0 : 1), ins = FRAME_INSET[lv], top = SAFE.top + FRAME_TOP[lv]
+    const x0 = Math.max(x, ins), y0 = Math.max(y, top), x1 = Math.min(x + w, this.cam.w - ins), y1 = Math.min(y + h, this.cam.h - ins)
+    return [x0, y0, x1 - x0, y1 - y0, lv]
+  }
+
   private hide(i: number) {
     const v = this.views[i]
     if (!v) return
-    for (const o of [v.pip, v.shadow, v.fill, v.border, v.glow, v.header, v.headerSq, v.title, v.title2, v.sub, v.desc, v.inside, v.dossier, v.metric, v.rank, v.meta, v.icon, v.stripe]) if (o) o.visible = false
+    for (const o of [v.pip, v.shadow, v.fill, v.border, v.glow, v.header, v.headerSq, v.title, v.title2, v.sub, v.desc, v.dossier, v.metric, v.rank, v.meta, v.icon, v.stripe, v.disc, v.discRing]) if (o) o.visible = false
+  }
+
+  /** How open container i looks: its open share eased over REVEAL_TAU, so a fast zoom still sees the interior expand. */
+  private shownOpen(i: number, t: number): number {
+    const dt = this.time - this.revealAt[i]
+    this.revealAt[i] = this.time
+    // Not drawn a moment ago (or motion cut): it is where it is, with nothing stale to play.
+    if (still() || dt > 250 || dt < 0) return (this.reveal[i] = t)
+    return (this.reveal[i] += (t - this.reveal[i]) * (1 - Math.exp(-dt / REVEAL_TAU)))
+  }
+
+  /**
+   * A closed container's children as faint regions at the places they will open to, shaped by what
+   * they are: yesterday's thumbnail, today's workspace. Not cards: no names, nothing to click.
+   */
+  private drawMinis(i: number, alpha: number, fade: number) {
+    const behind = this.inner[i]
+    for (const c of this.tree.children[i]) {
+      const [x, yc, w, hc] = this.screenRect(c)
+      let y = yc, h = hc
+      if (w < 2 || x + w < 0 || y + h < 0 || x > this.cam.w || y > this.cam.h) continue
+      // Under the card's name and kind: the regions start below its text.
+      const y0 = Math.max(y, this.textBottom[i] + 3)
+      if (y + h - y0 < h * 0.6) continue
+      h = y + h - y0; y = y0
+      this.miniStamp[c] = this.frameNo
+      this.minis.push(c)
+      const v = (this.views[c] ??= {}), form = this.forms[c], layer = this.cardLayers[this.tree.depth[c]]
+      const tint = mix(mix(this.colors[c], MUTED, 0.5), behind, 0.55)
+      const a = alpha * fade
+      if (form === 'person' || form === 'store') {
+        const s = (v.miniShape ??= (() => { const sp = new Sprite(Texture.WHITE); layer.addChild(sp); return sp })())
+        const tex = form === 'person' ? this.disc : this.cyl
+        if (s.texture !== tex) s.texture = tex
+        const side = Math.min(w, h) * (form === 'person' ? 0.7 : 0.9)
+        s.visible = true
+        s.position.set(x + (w - side) / 2, y + (h - side) / 2)
+        s.width = s.height = side
+        s.tint = tint
+        s.alpha = a * 0.9
+        continue
+      }
+      const m = (v.mini ??= this.nine(this.sqLine, layer, 8))
+      const outline = form === 'component' || form === 'external'
+      const tex = outline ? this.sqLine : this.sq
+      if (m.texture !== tex) m.texture = tex
+      m.visible = true
+      m.position.set(x, y)
+      m.width = w; m.height = h
+      m.tint = outline ? mix(tint, ICE, 0.25) : tint
+      m.alpha = a * (outline ? 0.8 : 0.7)
+    }
   }
 
   private visit(i: number, alpha: number, labelAlpha: number, st: FrameStats) {
     const [x, y, w, h] = this.screenRect(i)
     if (w < 1.5 || x + w < 0 || y + h < 0 || x > this.cam.w || y > this.cam.h) return
+    const kids = this.tree.children[i]
+    const open = this.open(i)
+    const t = i > 0 && kids.length ? this.shownOpen(i, open) : 1
     if (i > 0) {
       this.stamp[i] = this.frameNo
       this.shown.push(i)
       this.hide(i)
+      const v = this.views[i]
+      if (v?.mini) v.mini.visible = false
+      if (v?.miniShape) v.miniShape.visible = false
       this.drawCard(i, x, y, w, h, alpha, labelAlpha, st)
     }
-    const kids = this.tree.children[i]
     if (!kids.length) return
-    const t = this.open(i)
     // Children appear as the container starts to open, faint at first; they brighten and gain
     // labels as it opens, so detail grows in place instead of popping. Before that the container
-    // is a closed card with a readable name, not a box of unlabelled tiles. The reveal runs as a
-    // wave outward from the zoom focus.
+    // is a closed card with a readable name and its children's regions where they will stand. The
+    // reveal runs as a wave outward from the zoom focus, eased in time so it reads as the interior
+    // expanding however fast the wheel went.
     const childW = CARD_W * openScale(this.world, i) * this.cam.z
-    if (childW < 1.5 || (i > 0 && t <= 0)) return
+    if (childW < 1.5) return
+    if (i > 0 && open <= 0) {
+      if (w >= PIP) this.drawMinis(i, alpha * (this.dimmed(i) ? 1 - 0.68 * this.quiet : 1), smooth(MINI_A, MINI_B, childW) * 0.6)
+      return
+    }
     const diag = Math.hypot(this.cam.w, this.cam.h)
     for (const c of kids) {
       let r = t
@@ -447,86 +659,105 @@ export class Renderer {
     const d = this.tree.depth[i]
     const v = (this.views[i] ??= {})
     const color = this.colors[i]
+    const form = this.forms[i]
     const isContainer = this.tree.children[i].length > 0
     const hot = i === this.hover
     const sel = i === this.selected
-    // With a selection, cards unrelated to it fade back; their children decide for themselves.
-    // What a selection holds (an endpoint's steps, a folder's files) is part of it, never dimmed.
-    const dim = this.selected > 0 && this.related[i] !== this.frameNo && !this.tree.isAncestor(this.selected, i) ? 0.32 : 1
+    // With a selection, cards unrelated to it fade back (over QUIET_MS); their children decide for
+    // themselves. What a selection holds (an endpoint's steps, a folder's files) is part of it.
+    const dim = this.selected > 0 && this.related[i] !== this.frameNo && !this.tree.isAncestor(this.selected, i) ? 1 - 0.68 * this.quiet : 1
     const ends = this.endpoint[i] === this.frameNo && !sel
     const endColor = this.endKind[i] === 2 ? IN : OUT
     const fl = this.flash.get(i)
     const flashA = fl ? Math.max(0, 1 - (this.time - fl.t0) / FLASH_MS) : 0
     const cards = this.cardLayers[d]
-
+    const g = this.decor[d]
+    const behind = this.inner[this.tree.parent[i]]
     const heat = this.lens ? heatColor(this.lens.heat[i]) : -1
+    // What marks a card in play, strongest first; otherwise its own quiet edge.
+    const mark = sel ? 0xffffff : ends ? endColor : flashA > 0.05 ? fl!.color : hot ? ICE : -1
+
     if (w < PIP) {
+      // Even as a speck a card keeps its silhouette: a dot is a person, a drum a store, a hollow square outside.
       const p = (v.pip ??= (() => { const s = new Sprite(Texture.WHITE); cards.addChild(s); return s })())
+      const tex = form === 'person' ? this.disc : form === 'store' ? this.cyl : form === 'external' ? this.sqLine : this.sq
+      if (p.texture !== tex) p.texture = tex
       p.visible = true
-      p.position.set(x, y)
-      p.width = w; p.height = h
-      p.tint = sel ? 0xffffff : ends ? endColor : flashA > 0.05 ? fl!.color : heat >= 0 ? mix(heat, BG, isContainer ? 0.45 : 0.15) : mix(color, BG, isContainer ? 0.55 : 0.35)
+      const side = form === 'person' ? Math.min(w, h) : 0
+      if (side) { p.position.set(x + (w - side) / 2, y + (h - side) / 2); p.width = p.height = side } else { p.position.set(x, y); p.width = w; p.height = h }
+      p.tint = mark >= 0 ? mark : heat >= 0 ? mix(heat, BG, isContainer ? 0.35 : 0.15) : mix(mix(color, MUTED, 0.55), BG, isContainer ? 0.45 : 0.3)
       p.alpha = alpha * dim
+      this.inner[i] = p.tint
       return
     }
 
+    this.textBottom[i] = -Infinity
     const glyph = this.glyphs[i]
-    const person = glyph === 'person', outside = glyph === 'external'
+    const opened = isContainer && this.open(i) > 0
+    const t = opened ? this.reveal[i] : 0
     if (!v.fill) {
       // Created together so shadow and glow sit under the fill.
       v.shadow = this.nine(this.soft, cards, 30)
       v.glow = this.nine(this.soft, cards, 30)
-      v.fill = person ? this.nine(this.pill, cards, 28) : this.nine(this.round, cards)
-      v.border = person ? this.nine(this.pillRing, cards, 28) : this.nine(this.ring, cards)
+      v.fill = this.nine(this.sq, cards, 8)
+      v.border = this.nine(this.sqRing, cards, 8)
     }
-    // A person's card is rounder than the rest, but a small one stays a card: its 28 px corners
-    // would make a pill of it.
-    if (person) {
-      const big = h >= 120, tex = big ? this.pill : this.round
-      if (v.fill.texture !== tex) {
-        v.fill.texture = tex
-        v.border!.texture = big ? this.pillRing : this.ring
-        for (const s of [v.fill, v.border!]) s.leftWidth = s.rightWidth = s.topHeight = s.bottomHeight = big ? 28 : 14
-      }
-    }
-    const t = isContainer ? this.open(i) : 0
     const shadow = v.shadow!, fill = v.fill, border = v.border!
-    if (w > 60 && !outside) {
+    const structure = form === 'app' || form === 'browser' || form === 'mobile'
+    // The surface each form is made of: structure solid, a component a faint region, a file paper.
+    const closedTint = heat >= 0 ? mix(heat, SURFACE, 0.75)
+      : form === 'file' || form === 'type' ? mix(color, PAPER, hot || sel ? 0.86 : 0.9)
+      : form === 'component' || form === 'person' || form === 'external' ? mix(color, SURFACE, hot || sel ? 0.82 : 0.9)
+      : mix(color, SURFACE, hot || sel ? 0.76 : 0.87)
+    const closedAlpha = heat >= 0 ? 1 : form === 'component' ? 0.6 : form === 'person' ? 0.45 : form === 'external' ? 0.3 : 1
+    // Open, a container is its interior: a step lighter than the level around it, never a colour field.
+    const interior = mix(color, mix(CANVAS, SURFACE, Math.min(0.8, 0.3 + 0.16 * (d - 1))), 0.94)
+    const fillTint = opened ? mix(closedTint, interior, smooth(0, 1, t)) : closedTint
+    this.inner[i] = opened ? interior : closedTint
+    const fillTex = form === 'queue' && h >= 56 && !opened ? this.pill : form === 'mobile' && !opened ? this.round : this.sq
+    const ring = opened || form === 'store' || form === 'external' ? null
+      : form === 'queue' && fillTex === this.pill ? this.pillRing : structure || form === 'queue' ? this.sqRing : this.sqLine
+    setNine(fill, fillTex)
+    if (ring) setNine(border, ring)
+
+    if (w > 60 && !opened && (structure || form === 'file' || form === 'queue' || form === 'store')) {
       const sp = Math.min(18, w * 0.06)
       shadow.visible = true
       shadow.position.set(x - sp, y - sp * 0.5)
       shadow.width = w + sp * 2; shadow.height = h + sp * 2
       shadow.tint = 0x000000
-      shadow.alpha = alpha * dim * 0.55
+      shadow.alpha = alpha * dim * 0.45
     }
-    fill.visible = true
-    fill.position.set(x, y)
-    fill.width = w; fill.height = h
-    // Under a lens the card keeps its own colour and text; the heat is a stripe down its left
-    // edge, never under its words (a closed card's whole height, an open one's header).
-    fill.tint = isContainer ? mix(color, BG, 0.86 - 0.04 * t) : mix(color, BG, hot || sel ? 0.5 : 0.66)
-    // An external system is outside what was mapped: an outline over the background.
-    fill.alpha = alpha * dim * (outside && !hot && !sel ? 0.3 : 1)
+    const edgeTint = mark >= 0 ? mark : heat >= 0 ? mix(heat, ICE, 0.4) : mix(color, ICE, structure ? 0.62 : 0.5)
+    // A card's edge reads at 3:1 against the container it sits in, and comes in faster than the
+    // card it bounds as a level opens (it is what tells a card from the box it sits in).
+    const edgeA = Math.min(1, alpha * 1.6) * (mark >= 0 || isContainer || structure ? 1 : form === 'external' ? 0.75 : 0.85) * dim
+    if (form === 'store' && !opened) this.drawStore(g, x, y, w, h, fillTint, edgeTint, alpha * dim, edgeA)
+    else {
+      fill.visible = true
+      fill.position.set(x, y)
+      fill.width = w; fill.height = h
+      fill.tint = fillTint
+      fill.alpha = alpha * dim * (opened ? 1 : closedAlpha)
+    }
+    if (ring) {
+      border.visible = true
+      border.position.set(x, y)
+      border.width = w; border.height = h
+      border.tint = edgeTint
+      border.alpha = edgeA
+    }
+    if (form === 'external' && !opened) this.drawOpenBoundary(g, x, y, w, h, edgeTint, edgeA)
     if (heat >= 0) {
-      // On the text layer: above the card and its header, left of where any text starts.
+      // On the text layer: above the card, left of where any text starts.
       const stripe = (v.stripe ??= (() => { const sp = new Sprite(Texture.WHITE); this.textLayers[d].addChild(sp); return sp })())
-      const sw = Math.max(4, Math.min(14, w * 0.04)), sh = isContainer && t > 0 ? Math.max(HEADER * h, 28) : h
+      const sw = Math.max(4, Math.min(14, w * 0.04)), sh = opened ? Math.max(HEADER * h, 28) : h
       stripe.visible = true
       stripe.position.set(x, y + Math.min(8, sh * 0.15))
       stripe.width = sw; stripe.height = sh - Math.min(16, sh * 0.3)
       stripe.tint = heat
       stripe.alpha = alpha * dim
     }
-
-    border.visible = true
-    border.position.set(x, y)
-    border.width = w; border.height = h
-    border.tint = sel ? 0xffffff : ends ? endColor : flashA > 0.05 ? fl!.color : hot ? 0xe2e8f0 : mix(heat >= 0 ? heat : color, 0xffffff, 0.5)
-    // A card's edge reads at 3:1 against the container it sits in: closed parts inside an open one
-    // are cards, not faint boxes. An external system stays the quietest, an outline over the map.
-    // The edge comes in faster than the card it bounds as a level opens (it is what tells a card from
-    // the box it sits in), and is lightened enough to read at 3:1 against that box.
-    border.alpha = Math.min(1, alpha * 1.6) * (sel || ends || isContainer ? 1 : hot ? 0.95 : outside ? 0.45 : 0.85) * dim
 
     // Only a live update glows, for a moment; selection and its ends are outlined (drawOutlines, borders).
     if (flashA > 0.02) {
@@ -540,22 +771,38 @@ export class Renderer {
     }
 
     const texts = this.textLayers[d]
+    // A person is a round token: drawn before any text, so even a card too small for a name is one.
+    const pad = 0.07 * w
+    let disc = 0
+    if (form === 'person') {
+      disc = Math.min(h - 2 * pad, h * 0.46, w * 0.25)
+      const dx = x + pad, dy = y + Math.max(pad * 0.8, (h - disc) * 0.22)
+      const s = (v.disc ??= (() => { const sp = new Sprite(this.disc); texts.addChild(sp); return sp })())
+      const r = (v.discRing ??= (() => { const sp = new Sprite(this.discRing); texts.addChild(sp); return sp })())
+      for (const o of [s, r]) { o.visible = true; o.position.set(dx, dy); o.width = o.height = disc }
+      s.tint = heat >= 0 ? mix(heat, SURFACE, 0.4) : mix(color, SURFACE, 0.45)
+      r.tint = edgeTint
+      s.alpha = alpha * dim
+      r.alpha = edgeA
+      if (glyph) this.icon(v, glyph, texts, dx + disc * 0.22, dy + disc * 0.2, disc * 0.56, ICE, alpha * dim)
+    }
+
     // A name reads at full strength while its card fades in (alpha starts low as a container
     // opens): the box can arrive gently, the name must be legible from the start.
-    const la = Math.max(alpha, 0.9 * labelAlpha * Math.min(1, alpha * 3)) * labelAlpha * (dim < 1 ? 0.8 : 1) * (outside && !hot && !sel && !ends ? 0.85 : 1)
+    const la = Math.max(alpha, 0.9 * labelAlpha * Math.min(1, alpha * 3)) * labelAlpha * (dim < 1 ? 0.55 + 0.45 * dim : 1) * (form === 'external' && mark < 0 ? 0.9 : 1)
     if (la < 0.02 || w < 44) return
 
     // Lens value badge in the bottom-right corner.
-    if (this.lens && w > 90 && (this.lens.raw[i] > 0 || this.tree.children[i].length > 0 || !!this.tree.els[i].metadata?.path)) {
+    if (this.lens && w > 90 && (this.lens.raw[i] > 0 || isContainer || !!this.tree.els[i].metadata?.path)) {
       const label = `${compact(this.lens.raw[i])} ${this.lens.raw[i] === 1 ? this.lens.unit.replace(/s$/, '') : this.lens.unit}`
-      const badge = (v.metric ??= this.text(label, texts))
+      const badge = (v.metric ??= this.text(label, texts, 0, MONO))
       if (badge.text !== label) badge.text = label
-      const bpx = Math.min(h * 0.1, 14)
+      const bpx = Math.min(h * 0.1, 13)
       badge.scale.set(bpx / FONT_PX)
       // A value wider than its card would be cut ("37 relatio"); it waits until the card has room.
       if (bpx >= MIN_TEXT && badge.width <= w * 0.88) {
         badge.visible = true
-        badge.tint = 0xf1f5f9
+        badge.tint = ICE
         // Inside the card and inside the screen: a card running off the edge keeps its value in view.
         let bx = Math.max(x + w * 0.06, Math.min(x + w - w * 0.06 - badge.width, this.cam.w - SAFE.right - badge.width))
         const by = Math.max(y + h * 0.3, Math.min(y + h - h * 0.08 - bpx * 1.25, this.cam.h - SAFE.bottom - bpx * 1.4))
@@ -570,73 +817,9 @@ export class Renderer {
       }
     }
 
-    // A container shows its header and contents once it starts to open; before, it is drawn as a
-    // closed card below, its name as large as any card of its size.
-    if (isContainer && this.open(i) > 0) {
-      const hh = HEADER * h
-      const header = (v.header ??= this.nine(this.round, cards))
-      const sq = (v.headerSq ??= (() => { const s = new Sprite(Texture.WHITE); cards.addChild(s); return s })())
-      header.visible = sq.visible = true
-      header.position.set(x, y)
-      header.width = w; header.height = Math.max(hh, 28)
-      sq.position.set(x, y + hh / 2)
-      sq.width = w; sq.height = hh / 2
-      header.tint = sq.tint = mix(color, BG, 0.62)
-      header.alpha = sq.alpha = alpha * dim
-      if (hh < 28) { header.height = hh; header.visible = false; sq.position.set(x, y); sq.height = hh }
+    if (opened) { this.drawOpen(i, v, form, glyph, x, y, w, h, la, edgeTint, edgeA * (0.55 + 0.45 * smooth(0, 1, t)), st); return }
 
-      const pad = PAD * w
-      const full = this.tree.els[i].title
-      const title = (v.title ??= this.text(full, texts))
-      v.titleEm ??= em(title)
-      const lead = glyph ? ICON + ICON_GAP : 0
-      // As on closed cards: a name shrinks a little before it is cut. It may use the width the
-      // kind and count on the right would take; they give way to it.
-      const level = Math.min(hh * 0.6, 26), room = w - 2 * pad
-      const px = titlePx(level, room, v.titleEm + lead)
-      const roomy = (v.titleEm + lead) * px <= w * 0.62
-      let titleRight = 0
-      const underBar = y + (hh - px * 1.25) / 2 < SAFE.top - 6
-      if (px >= 6 && !underBar) {
-        const shown = fitText(full, v.titleEm, room - lead * px, px)
-        if (title.text !== shown) title.text = shown
-        title.visible = true
-        title.scale.set(px / FONT_PX)
-        const tw = title.width + lead * px
-        const tx = Math.max(x + pad, Math.min(SAFE.left, x + w - pad - tw))
-        titleRight = tx + tw
-        title.position.set(tx + lead * px, y + (hh - px * 1.25) / 2)
-        title.alpha = la
-        if (glyph) this.icon(v, glyph, texts, tx, y + (hh - px * ICON) / 2, px * ICON, color, la)
-        st.texts++
-      }
-      const metaText = `${this.ranking ? `#${this.ranking.rank[i]} · ${this.ranking.weight[i]} RELATIONS · ${this.ranking.partners[i]} OF ${Math.max(0, (this.tree.children[this.tree.parent[i]]?.length ?? 1) - 1)} SIBLINGS · ` : ''}${kindName(this.tree.els[i]).toUpperCase()} · ${this.tree.children[i].length} INSIDE${this.surface?.(i) ? ` · ${this.surface(i).toUpperCase()}` : ''}`
-      const meta = (v.meta ??= this.text(metaText, texts))
-      const mpx = level * 0.62
-      // Beside the title, never under it: a header held at the screen edge can reach its right side.
-      // Its right end stays on the screen: a header wider than a phone keeps its kind in view, and
-      // where the counts do not fit beside the title, the kind alone does.
-      const metaRight = Math.min(x + w - pad, this.cam.w - SAFE.right)
-      // The fallback keeps the rank, which is the first fact laid out by coupling.
-      const kindOnly = `${this.ranking ? `#${this.ranking.rank[i]} · ` : ''}${kindName(this.tree.els[i]).toUpperCase()}`
-      // The full line's width measured once per text, so choosing never re-lays it out every frame.
-      if (v.metaFull !== metaText) {
-        meta.text = metaText; v.metaEm = em(meta); v.metaFull = metaText
-      }
-      const shownMeta = titleRight + 16 < metaRight - v.metaEm! * mpx ? metaText : kindOnly
-      if (meta.text !== shownMeta) meta.text = shownMeta
-      meta.scale.set(mpx / FONT_PX)
-      if (mpx >= MIN_TEXT && w > 160 && roomy && !underBar && titleRight + 16 < metaRight - meta.width) {
-        meta.visible = true
-        meta.position.set(metaRight - meta.width, y + (hh - mpx * 1.25) / 2)
-        meta.alpha = la * 0.78
-        st.texts++
-      }
-      return
-    }
-
-    const pad = 0.07 * w
-    const inner = w - 2 * pad
+    const inner = w - 2 * pad - (disc ? disc + pad * 0.6 : 0)
     const el = this.tree.els[i]
     const par = this.tree.els[this.tree.parent[i]]?.title ?? '', route = el.metadata?.route
     const rest = el.metadata?.method && route && par.startsWith('/') && route.startsWith(par + '/') ? route.slice(par.length) : ''
@@ -644,22 +827,48 @@ export class Renderer {
     const full = name.length > 60 ? name.slice(0, 59) + '…' : name
     const title = (v.title ??= this.text(full, texts))
     v.titleEm ??= em(title)
-    const lead = glyph ? ICON + ICON_GAP : 0
-    // Laid out by coupling, a card's rank is its first fact: a badge in the corner, near title
-    // size, that the title leaves room for.
+    // A person's token is its icon; everyone else's kind sits before its name.
+    const lead = glyph && !disc ? ICON + ICON_GAP : 0
+    const left = x + pad + (disc ? disc + pad * 0.6 : 0)
+    const store = form === 'store' ? storeCap(w, h) * 2 : 0
+    const level = Math.min(h * 0.15, LEVEL[form])
+
+    // Too small for its whole name: a short landmark label at a size that is still read, then nothing.
+    if (level < LEGIBLE) {
+      const lp = Math.min(LEGIBLE, h * 0.3)
+      if (lp < MIN_TEXT) return
+      const land = landmark(full)
+      if (v.landFull !== land) { title.text = land; v.landEm = em(title); v.landFull = land }
+      const room = inner - lead * lp
+      const shown = v.titleEm * lp <= room ? full : v.landEm! * lp <= room ? land : ''
+      if (!shown) return
+      if (title.text !== shown) title.text = shown
+      title.visible = true
+      title.tint = ICE
+      title.scale.set(lp / FONT_PX)
+      const ty = y + store + Math.max(pad * 0.5, (h - store - lp * 1.25) * (disc ? 0.5 : 0.3))
+      title.position.set(left + lead * lp, ty)
+      title.alpha = la
+      if (glyph && !disc) this.icon(v, glyph, texts, left, ty + lp * 0.1, lp * ICON, color, la)
+      this.textBottom[i] = ty + lp * 1.3
+      st.texts++
+      return
+    }
+
+    // Laid out by coupling, a card's rank is its first fact: a station number in the corner, near
+    // title size, that the title leaves room for.
     let rankRoom = 0, rankBadge: BitmapText | null = null
-    const rpx = Math.min(h * 0.15, 24) * 0.85
+    const rpx = Math.min(h * 0.15, 22) * 0.78
     if (this.ranking && rpx >= 8) {
       const label = `#${this.ranking.rank[i]}`
-      rankBadge = v.rank ??= this.text(label, texts)
+      rankBadge = v.rank ??= this.text(label, texts, 0, MONO)
       if (rankBadge.text !== label) rankBadge.text = label
       rankBadge.scale.set(rpx / FONT_PX)
-      if (rankBadge.width < inner * 0.3) rankRoom = rankBadge.width + rpx * 0.6
+      if (rankBadge.width < inner * 0.3) rankRoom = rankBadge.width + rpx * 1.4
       else rankBadge = null
     }
     const tInner = inner - rankRoom
-    const px = titlePx(Math.min(h * 0.15, 24), tInner, v.titleEm + lead)
-    if (px < 6) return
+    const px = titlePx(level, tInner, v.titleEm + lead)
     // A request's step whose name its card cannot hold on one line (a long repository) shows its
     // code a title line lower, so the name has two. Decided by the card's shape alone (its width
     // against its height, both scaling with the zoom), so the code never jumps as the card grows.
@@ -675,22 +884,23 @@ export class Renderer {
       this.codeSlots.push({ i, ...box(), alpha: la })
       return
     }
+    // A component is a region labelled on its edge: its name sits on its top line, which breaks for it.
+    const onEdge = form === 'component' && y - px * 0.7 >= this.holdTop
     // A name of several words that would be cut takes two lines, larger, when the card has room.
-    const level = Math.min(h * 0.15, 24)
     let tpx = px, two: BitmapText | null = null
     // Sticky: when the card is bigger than the screen, its text block stays in view; the title then
     // has only the card's width right of where it is held.
-    const bx = Math.max(x + pad, Math.min(SAFE.left + 8, x + w - pad - inner * 0.5))
+    const bx = Math.max(left, Math.min(SAFE.left + 8, x + w - pad - inner * 0.5))
     const room = Math.min(tInner, x + w - pad - rankRoom - bx)
-    if ((v.titleEm + lead) * px > room + 1 && h > level * 5) {
+    const top0 = y + store + (onEdge ? 0 : pad * 0.8)
+    if (!onEdge && (v.titleEm + lead) * px > room + 1 && h > level * 5) {
       const previewTop = shows ? box().y : Infinity
-      const top = Math.min(level, (1.8 * (room - lead * level)) / v.titleEm, (previewTop - (y + pad * 0.8) - 2) / 2.55)
-      // Worked out again only when the room changes, not every frame.
+      const top = Math.min(level, (1.8 * (room - lead * level)) / v.titleEm, (previewTop - top0 - 2) / 2.55)
       // Where the title is held (sticky, under the bar) decides how much room the preview leaves it.
-      const held = (want: number) => Math.max(y + pad * 0.8, Math.min(SAFE.top + 8, y + h - pad - want * 6))
+      const held = (want: number) => Math.max(top0, Math.min(this.holdTop + 8, y + h - pad - want * 6))
       // Held under the bar the title moves against the code with every pixel of a pan: then the room
       // is worked out again for each; at rest it is the same every frame.
-      const key = `${Math.round(room)}|${Math.round(top * 4)}|${Math.round(px * 4)}|${Math.round(previewTop - y)}|${Math.round(Math.min(0, y + pad * 0.8 - SAFE.top - 8))}`
+      const key = `${Math.round(room)}|${Math.round(top * 4)}|${Math.round(px * 4)}|${Math.round(previewTop - y)}|${Math.round(Math.min(0, top0 - this.holdTop - 8))}`
       if (v.wrapKey !== key) {
         v.wrapKey = key
         v.wrap = null
@@ -721,7 +931,7 @@ export class Renderer {
     }
     const shownTitle = fitText(full, v.titleEm, room - lead * tpx, tpx)
     if (!two && title.text !== shownTitle) title.text = shownTitle
-    const by = Math.max(y + pad * 0.8, Math.min(SAFE.top + 8, y + h - pad - tpx * 6))
+    const by = onEdge ? y - tpx * 0.66 : Math.max(top0, Math.min(this.holdTop + 8, y + h - pad - tpx * 6))
     // A title held under the bar that would now sit on the card's code scrolls away with the card's
     // top instead, as it does once the code reaches the bar: the code is what is read there.
     const codeAt = shows ? box().y : Infinity
@@ -731,33 +941,38 @@ export class Renderer {
     }
     const shown = two ?? title
     shown.visible = true
+    shown.tint = ICE
     shown.scale.set(tpx / FONT_PX)
     shown.position.set(bx + lead * tpx, by)
-    if (glyph) this.icon(v, glyph, texts, bx, by + (tpx * 1.25 - tpx * ICON) / 2, tpx * ICON, color, la)
+    if (glyph && !disc) this.icon(v, glyph, texts, bx, by + (tpx * 1.25 - tpx * ICON) / 2, tpx * ICON, color, la)
     shown.alpha = la
     // A title held on screen never sits under a panel (the folded details header): it waits.
     if (this.hud.some(([hx, hy, hw, hh]) => hw && bx < hx + hw && hx < bx + lead * tpx + shown.width && by < hy + hh && hy < by + tpx * 1.3)) shown.visible = false
+    // The plate that breaks a component's top line for its name, in the colour behind the card.
+    if (onEdge && shown.visible) g.rect(bx - tpx * 0.3, y - 2, lead * tpx + shown.width + tpx * 0.6, 4).fill({ color: behind, alpha: 1 })
+    // The structure's title block: a band of its own colour across the top, ruled off below.
     if (rankBadge) {
       rankBadge.visible = shown.visible
-      rankBadge.tint = RANK
-      rankBadge.position.set(Math.min(x + w - pad, bx + inner) - rankBadge.width, by + (tpx - rpx) * 0.6)
+      const rx = Math.min(x + w - pad, bx + inner) - rankBadge.width - rpx * 0.45, ry = by + (tpx - rpx) * 0.6
+      rankBadge.position.set(rx, ry)
       rankBadge.alpha = la
+      this.rankMark(g, i, rankBadge, rx, ry, rpx, x, y, w, h, la)
       st.texts++
     }
     st.texts++
-    let cy = by + tpx * (two ? 2.55 : 1.3)
+    let cy = onEdge ? y + tpx * 0.75 + pad * 0.3 : by + tpx * (two ? 2.55 : 1.3)
 
     // A file says how big it is and in what, not just that it is code.
     const lines = Number(el.metadata?.lines), ext = el.metadata?.path?.match(/\.(\w+)$/)?.[1]
-    const inside = this.tree.children[i].length
+    const kids = this.tree.children[i]
     const role = el.metadata?.role
-    const kind = role === 'type' ? `Type${lines > 0 ? ` · ${lines} line${lines === 1 ? '' : 's'}` : ''}` : el.metadata?.path && lines > 0 ? `${lines} line${lines === 1 ? '' : 's'}${ext ? ` · ${ext}` : ''}` : inside && !(el.metadata?.method && w < 240) ? `${kindName(el)} · ${inside} inside` : kindName(el)
+    const kind = role === 'type' ? `Type${lines > 0 ? ` · ${lines} line${lines === 1 ? '' : 's'}` : ''}` : el.metadata?.path && lines > 0 ? `${lines} line${lines === 1 ? '' : 's'}${ext ? ` · ${ext}` : ''}` : kids.length && !(el.metadata?.method && w < 240) ? `${kindName(el)} · ${kids.length} inside` : kindName(el)
     // Rank, how much crosses its boundary, and how many of its siblings it reaches: a hub many use
     // and a part that talks to everything both rank high, and the last number tells them apart.
     const rk = this.ranking, sibs = this.tree.children[this.tree.parent[i]]?.length - 1
     const place = rk ? `${rankBadge ? '' : `#${rk.rank[i]} · `}${rk.weight[i]} relation${rk.weight[i] === 1 ? '' : 's'}${sibs > 0 ? ` · ${rk.partners[i]} of ${sibs} siblings` : ''}` : ''
     const subText = [place, kind, this.surface?.(i) ?? '', seenText(el, !!this.tree.traced), el.technology, ...el.tags.map(t => '#' + t)].filter(Boolean).join(' · ')
-    const spx = Math.min(tpx * 0.62, 14)
+    const spx = Math.min(tpx * 0.62, META_PX)
     // On a small file card the size line would meet the code preview's top: the preview says it.
     const codeTop = shows ? box().y : Infinity
     if (spx >= MIN_TEXT && subText && cy + spx * 1.3 <= codeTop) {
@@ -773,66 +988,219 @@ export class Renderer {
       sub.visible = true
       sub.scale.set(s / FONT_PX)
       sub.position.set(bx, cy)
-      sub.alpha = la * 0.78
+      sub.alpha = la
       // An endpoint no test called says so in light red, as the panel does.
-      sub.tint = this.tree.traced && el.metadata?.method && el.metadata.seen === '0' ? 0xfca5a5 : 0xffffff
+      sub.tint = this.tree.traced && el.metadata?.method && el.metadata.seen === '0' ? 0xfca5a5 : heat >= 0 ? ICE : MUTED
       st.texts++
       cy += s * 1.6
     }
+    // The structure's title block: a band of its own colour across the top, holding its name and kind, ruled off below.
+    if ((structure || form === 'queue') && by < y + h * 0.5) {
+      const hb = Math.min(h * 0.6, cy - y + pad * 0.1)
+      this.titleBlock(v, g, cards, form, x, y, w, hb, color, alpha * dim)
+      cy = Math.max(cy, y + hb + pad * 0.3)
+    }
+    this.textBottom[i] = cy
 
     // Past its last level a file shows its own source, anchored to the card so zooming reads it.
     const code = shows ? box() : null
     if (code) this.codeSlots.push({ i, ...code, alpha: la })
     const bottom = code ? code.y - pad * 0.4 : y + h - pad * 0.6
 
-    // Under a lens the card speaks in its value; a description would run under it.
-    if (el.description && !this.lens) {
-      const dpx = Math.min((FONT_PX * inner) / DESC_WRAP, 14)
-      if (dpx >= 9) {
+    // Under a lens the card speaks in its value; a description would run under it. A closed
+    // container's description gives way as its children's regions come in: the geometry says it.
+    const fade = kids.length ? 1 - smooth(MINI_A * 0.6, MINI_A * 1.6, CARD_W * openScale(this.world, i) * this.cam.z) : 1
+    // A person's description runs under its token, the card's full width.
+    const dx = disc ? x + pad : bx, dInner = disc ? w - 2 * pad : inner
+    if (disc) cy = Math.max(cy, y + Math.max(pad * 0.8, (h - disc) * 0.22) + disc + pad * 0.3)
+    if (el.description && !this.lens && fade > 0.02) {
+      const dpx = Math.min((FONT_PX * dInner) / DESC_WRAP, DESC_PX)
+      if (dpx >= 9.5) {
         const desc = (v.desc ??= this.text(shortText(el.description, 150), texts, DESC_WRAP))
         // Measured at scale 1: the text keeps last frame's scale until it is set again below.
         const dh = (desc.height / (desc.scale.y || 1)) * (dpx / FONT_PX)
         if (dh <= bottom - cy) {
           desc.visible = true
+          desc.tint = 0xd3e6ec
           desc.scale.set(dpx / FONT_PX)
-          desc.position.set(bx, cy)
-          desc.alpha = la * 0.8
+          desc.position.set(dx, cy)
+          desc.alpha = la * fade
           st.texts++
           cy += dh + dpx
         }
       }
     }
 
-    // A closed container lists what it holds, so its card says what opening it will show.
-    const kids = this.tree.children[i]
-    if (kids.length && !this.lens) {
-      const ipx = Math.min((FONT_PX * inner) / DESC_WRAP, 13)
-      if (ipx >= 9) {
-        const list = (v.inside ??= this.text(shortText(`Inside: ${kids.map(k => this.tree.els[k].title).join(' · ')}`, 170), texts, DESC_WRAP))
-        const ih = (list.height / (list.scale.y || 1)) * (ipx / FONT_PX)
-        if (ih <= bottom - cy) {
-          list.visible = true
-          list.scale.set(ipx / FONT_PX)
-          list.position.set(bx, cy)
-          list.alpha = la * 0.78
-          st.texts++
-          cy += ih + ipx
-        }
-      }
-    }
-
     // Dossier: once a leaf is most of the screen, it lists what it talks to (a file shows its code instead).
-    if (!code && w > 640 && cy < y + h - 80) {
+    if (!code && !kids.length && w > 640 && cy < y + h - 80) {
       const dossier = (v.dossier ??= this.text(this.dossierText(i), texts, DESC_WRAP * 1.2))
       const s = 13 / FONT_PX
       if (dossier.text && cy + (dossier.height / (dossier.scale.y || 1)) * s < y + h - pad) {
         dossier.visible = true
+        dossier.tint = MUTED
         dossier.scale.set(s)
         dossier.position.set(bx, cy + 10)
-        dossier.alpha = la * 0.75
+        dossier.alpha = la
         st.texts++
       }
     }
+    if (form === 'file' || form === 'type') this.fold(g, x, y, w, h, fillTint, edgeTint, behind, edgeA)
+  }
+
+  /**
+   * An open container is a thin boundary around its interior with its name in a tab at the corner:
+   * an application's tab is its title block, a component's a label on its edge. The place you are
+   * in, and the container around it, are held inside the screen as a frame with their names in view.
+   */
+  private drawOpen(i: number, v: NodeView, form: Form, glyph: Glyph | null, x: number, y: number, w: number, h: number, la: number, edgeTint: number, edgeA: number, st: FrameStats) {
+    const texts = this.textLayers[this.tree.depth[i]]
+    const [fx, fy, fw, fh, lv] = this.frameRect(i, x, y, w, h)
+    const structure = form === 'app' || form === 'browser' || form === 'mobile' || form === 'queue'
+    const color = this.colors[i]
+    const hh = HEADER * h
+    const pad = Math.min(PAD * w, 24)
+    const full = this.tree.els[i].title
+    const title = (v.title ??= this.text(full, texts))
+    v.titleEm ??= em(title)
+    // The outer frame is context, its name small and in capitals; the place you are in speaks loudest.
+    const outer = lv === 0
+    const lead = glyph && !outer ? ICON + ICON_GAP : 0
+    const level = Math.min(lv === 1 ? PLACE_PX : outer ? FRAME_PX : LEVEL[form], Math.max(hh * 0.6, lv >= 0 ? FRAME_PX : 0))
+    const room = fw - 2 * pad
+    const px = titlePx(level, room, v.titleEm + lead)
+    const tabH = px * 1.5
+    // Off the top of the screen and not held as a frame, the name has nowhere to stand.
+    const underBar = lv < 0 && fy < SAFE.top - 6
+    let titleRight = 0
+    let tabX = 0, tabW = 0
+    if (px >= 6 && !underBar) {
+      const shown = fitText(full, v.titleEm, room - lead * px, px)
+      if (title.text !== shown) title.text = shown
+      title.visible = true
+      title.tint = outer ? MUTED : ICE
+      title.scale.set(px / FONT_PX)
+      const tw = title.width + lead * px
+      const tx = Math.max(fx + pad, Math.min(SAFE.left + 8, fx + fw - pad - tw))
+      titleRight = tx + tw
+      title.position.set(tx + lead * px, fy + (tabH - px * 1.25) / 2)
+      title.alpha = la
+      if (glyph && lead) this.icon(v, glyph, texts, tx, fy + (tabH - px * ICON) / 2, px * ICON, color, la)
+      tabX = tx - px * 0.5
+      tabW = tw + px
+      st.texts++
+    }
+    const metaText = `${this.ranking ? `#${this.ranking.rank[i]} · ${this.ranking.weight[i]} RELATIONS · ${this.ranking.partners[i]} OF ${Math.max(0, (this.tree.children[this.tree.parent[i]]?.length ?? 1) - 1)} SIBLINGS · ` : ''}${kindName(this.tree.els[i]).toUpperCase()} · ${this.tree.children[i].length} INSIDE${this.surface?.(i) ? ` · ${this.surface(i).toUpperCase()}` : ''}`
+    const meta = (v.meta ??= this.text(metaText, texts, 0, MONO))
+    const mpx = Math.min(META_PX, Math.max(px * 0.55, 10))
+    // Beside the title, inside the tab: its right end stays on the screen, and where the counts do
+    // not fit, the kind alone does (the rank first, laid out by coupling).
+    const metaRight = Math.min(fx + fw - pad, this.cam.w - SAFE.right)
+    const kindOnly = `${this.ranking ? `#${this.ranking.rank[i]} · ` : ''}${kindName(this.tree.els[i]).toUpperCase()}`
+    // The full line's width measured once per text, so choosing never re-lays it out every frame.
+    if (v.metaFull !== metaText) { meta.text = metaText; v.metaEm = em(meta); v.metaFull = metaText }
+    const gap = px * 0.7
+    const shownMeta = titleRight + gap + v.metaEm! * mpx < metaRight ? metaText : kindOnly
+    if (meta.text !== shownMeta) meta.text = shownMeta
+    meta.scale.set(mpx / FONT_PX)
+    if (!outer && titleRight && mpx >= MIN_TEXT && fw > 160 && titleRight + gap + meta.width < metaRight) {
+      meta.visible = true
+      meta.tint = MUTED
+      meta.position.set(titleRight + gap, fy + (tabH - mpx * 1.25) / 2 + (px - mpx) * 0.18)
+      meta.alpha = la
+      tabW = meta.x + meta.width + px * 0.5 - tabX
+      st.texts++
+    }
+    // The boundary, drawn as lines so the tab can sit in its corner: the frame's lines are quieter
+    // than a container you look at, the outer frame quietest.
+    const gr = lv >= 0 ? this.decor[this.tree.maxDepth] : this.decor[this.tree.depth[i]]
+    const lw = outer ? 1 : structure ? 1.5 : 1
+    const a = edgeA * (outer ? 0.5 : lv === 1 ? 0.75 : structure ? 0.85 : 0.65)
+    const r = Math.min(6, fw / 4, fh / 4)
+    if (fw > 4 && fh > 4) {
+      gr.roundRect(fx, fy, fw, fh, r).stroke({ width: lw, color: edgeTint, alpha: a, alignment: 1 })
+      if (tabW > 0) {
+        // The tab: an application's in its own colour, a component's in its interior's, so it reads as a label on the edge.
+        const plate = structure ? mix(color, SURFACE, 0.7) : this.inner[i]
+        gr.roundRect(tabX, fy, Math.min(tabW, fx + fw - tabX), tabH, Math.min(4, tabH / 3)).fill({ color: plate, alpha: Math.min(1, la * 1.2) })
+        // Chips and labels keep off it, as off any text on the map.
+        this.badges.push([tabX, fy, tabW, tabH])
+        if (structure) gr.rect(tabX, fy + tabH - 1.5, Math.min(tabW, fx + fw - tabX), 1.5).fill({ color: mix(color, ICE, 0.35), alpha: la * 0.8 })
+      }
+    }
+  }
+
+  /** An application's title block: its colour in a band across the top, ruled off below; a browser wears its tabs' dots, a phone its notch. */
+  private titleBlock(v: NodeView, g: Graphics, layer: Container, form: Form, x: number, y: number, w: number, hb: number, color: number, alpha: number) {
+    if (hb < 6) return
+    const header = (v.header ??= this.nine(this.sq, layer, 8))
+    const sq = (v.headerSq ??= (() => { const s = new Sprite(Texture.WHITE); layer.addChild(s); return s })())
+    header.visible = sq.visible = true
+    header.position.set(x, y)
+    header.width = w; header.height = hb
+    sq.position.set(x, y + hb / 2)
+    sq.width = w; sq.height = hb / 2
+    header.tint = sq.tint = mix(color, SURFACE, 0.7)
+    header.alpha = sq.alpha = alpha
+    g.rect(x, y + hb - 1.5, w, 1.5).fill({ color: mix(color, ICE, 0.35), alpha: alpha * 0.9 })
+    const r = Math.max(1.5, Math.min(3.5, hb * 0.06))
+    if (form === 'browser') for (let k = 0; k < 3; k++) g.circle(x + w - r * 3 - k * r * 3.2, y + Math.min(hb / 2, r * 4), r).fill({ color: mix(color, ICE, 0.55), alpha: alpha * 0.9 })
+    if (form === 'mobile') g.roundRect(x + w / 2 - r * 5, y + r * 1.5, r * 10, r * 1.6, r).fill({ color: mix(color, ICE, 0.55), alpha: alpha * 0.9 })
+    if (form === 'queue') for (const qx of [x + w * 0.18, x + w * 0.82]) g.rect(qx, y + hb * 0.25, 1.5, hb * 0.5).fill({ color: mix(color, ICE, 0.55), alpha: alpha * 0.8 })
+  }
+
+  /** A store: a drum of stacked storage layers. */
+  private drawStore(g: Graphics, x: number, y: number, w: number, h: number, fill: number, edge: number, alpha: number, edgeA: number) {
+    const e = storeCap(w, h), lw = 1.5
+    g.rect(x, y + e, w, h - 2 * e).fill({ color: fill, alpha })
+    g.ellipse(x + w / 2, y + h - e, w / 2, e).fill({ color: fill, alpha })
+    g.ellipse(x + w / 2, y + e, w / 2, e).fill({ color: mix(fill, ICE, 0.12), alpha })
+    g.ellipse(x + w / 2, y + e, w / 2, e).stroke({ width: lw, color: edge, alpha: edgeA })
+    g.moveTo(x, y + e).lineTo(x, y + h - e).moveTo(x + w, y + e).lineTo(x + w, y + h - e).stroke({ width: lw, color: edge, alpha: edgeA })
+    // Its layers: the base and two seams above it, each a lower half ellipse.
+    for (const k of [0, 1, 2]) {
+      const cy = y + h - e - k * Math.max(e * 0.9, h * 0.08)
+      halfEllipse(g, x + w / 2, cy, w / 2, e)
+      g.stroke({ width: k ? 1 : lw, color: edge, alpha: edgeA * (k ? 0.55 : 1) })
+    }
+  }
+
+  /** An external system's open boundary: corner brackets and a broken line between them. */
+  private drawOpenBoundary(g: Graphics, x: number, y: number, w: number, h: number, edge: number, edgeA: number) {
+    const L = Math.min(w, h) * 0.2
+    g.moveTo(x, y + L).lineTo(x, y).lineTo(x + L, y)
+      .moveTo(x + w - L, y).lineTo(x + w, y).lineTo(x + w, y + L)
+      .moveTo(x + w, y + h - L).lineTo(x + w, y + h).lineTo(x + w - L, y + h)
+      .moveTo(x + L, y + h).lineTo(x, y + h).lineTo(x, y + h - L)
+      .stroke({ width: 2, color: edge, alpha: edgeA })
+    const gap = 6
+    for (const p of [[x + L + gap, y, x + w - L - gap, y], [x + w, y + L + gap, x + w, y + h - L - gap], [x + w - L - gap, y + h, x + L + gap, y + h], [x, y + h - L - gap, x, y + L + gap]]) {
+      for (const s of dashes(p, 5, 6)) { g.moveTo(s[0], s[1]); for (let k = 2; k < s.length; k += 2) g.lineTo(s[k], s[k + 1]) }
+    }
+    g.stroke({ width: 1, color: edge, alpha: edgeA * 0.5 })
+  }
+
+  /** A sheet's folded corner: cut from the card in the colour behind it, the flap turned down. */
+  private fold(g: Graphics, x: number, y: number, w: number, h: number, fill: number, edge: number, behind: number, edgeA: number) {
+    const f = Math.min(18, w * 0.09, h * 0.16)
+    if (f < 4) return
+    g.poly([x + w - f - 1, y - 1, x + w + 1, y - 1, x + w + 1, y + f + 1]).fill({ color: behind, alpha: 1 })
+    g.poly([x + w - f, y, x + w - f, y + f, x + w, y + f]).fill({ color: mix(fill, ICE, 0.22), alpha: Math.min(1, edgeA * 1.2) })
+    g.moveTo(x + w - f, y).lineTo(x + w, y + f).stroke({ width: 1, color: edge, alpha: edgeA })
+  }
+
+  /**
+   * A rank in the Coupling layout as a station number: the first is a filled ice disc and its card
+   * gets a second outline, central rather than guilty (problems keep their own red).
+   */
+  private rankMark(g: Graphics, i: number, badge: BitmapText, rx: number, ry: number, rpx: number, x: number, y: number, w: number, h: number, la: number) {
+    const first = this.ranking!.rank[i] === 1
+    const bw = badge.width + rpx * 0.9, bh = rpx * 1.45
+    const px0 = rx - rpx * 0.45, py0 = ry + rpx * 0.62 - bh / 2
+    if (first) {
+      g.roundRect(px0, py0, bw, bh, bh / 2).fill({ color: ICE, alpha: la })
+      g.roundRect(x - 5, y - 5, w + 10, h + 10, 9).stroke({ width: 1, color: ICE, alpha: la * 0.55 })
+    } else g.roundRect(px0, py0, bw, bh, bh / 2).stroke({ width: 1, color: MUTED, alpha: la * 0.8 })
+    badge.tint = first ? CANVAS : ICE
   }
 
   private icon(v: NodeView, glyph: Glyph, layer: Container, x: number, y: number, size: number, color: number, alpha: number) {
@@ -840,7 +1208,7 @@ export class Renderer {
     s.visible = true
     s.position.set(x, y)
     s.width = s.height = size
-    s.tint = mix(color, 0xffffff, 0.45)
+    s.tint = color === ICE ? ICE : mix(color, ICE, 0.55)
     s.alpha = alpha * 0.9
   }
 
@@ -926,7 +1294,7 @@ export class Renderer {
       // Clip to the screen; an end that leaves it gets a chip naming where the edge goes.
       let clipped = pts
       if (!tOn || !sOn) {
-        const c = clipToScreen(pts, W, H, sOn, SAFE)
+        const c = clipToScreen(pts, W, H, sOn, this.clip)
         if (!c) continue
         clipped = c
         if (hot || (!sel && !reading)) {
@@ -1003,7 +1371,7 @@ export class Renderer {
     // Many edges at rest fade to faint strokes (96 in a busy component); focus draws its own bright.
     // Hovering brightens the hovered card's own edges and leaves the rest as they were; only a
     // selection pushes everything else back.
-    const base = sel ? 0.1 : Math.max(0.14, Math.min(0.75, 0.85 - drawn.length / 130))
+    const rest = Math.max(0.14, Math.min(0.75, 0.85 - drawn.length / 130)), base = sel ? rest + (0.1 - rest) * this.quiet : rest
     // Thin lines draw first, so a heavy one sharing their gutter stays on top and reads as heavy.
     const style: [Graphics, number, number, number][] = [
       [g, 0, EDGE, base], [g, 0, EDGE, base], [g, 0, EDGE, base], [hg, 0.5, OUT, 0.95], [hg, 0.5, IN, 0.95], [g, 0.3, RUNTIME, Math.min(0.9, base + 0.3)], [hg, 1, STEP, 0.95], [hg, 0.5, EDGE, 0.75],
@@ -1060,7 +1428,7 @@ export class Renderer {
       if (w < 8 || x + w < -50 || y + h < -50 || x > this.cam.w + 50 || y > this.cam.h + 50) return
       g.roundRect(x - pad, y - pad, w + pad * 2, h + pad * 2, 12 + pad).stroke({ width, color, alpha })
     }
-    if (this.hover > 0 && this.hover !== this.selected) line(this.hover, 2, 1, 0xcbd5e1, 0.6)
+    if (this.hover > 0 && this.hover !== this.selected) line(this.hover, 2, 1, MUTED, 0.6)
     if (this.target > 0 && this.target !== this.selected) line(this.target, 3, 2, this.endKind[this.target] === 2 ? IN : OUT, 0.95)
     if (this.selected > 0) line(this.selected, 3, 2, 0xffffff, 0.95)
     // The line picked for the panel: drawn over in white, as the selection is outlined.
@@ -1071,6 +1439,18 @@ export class Renderer {
       g.moveTo(p[0], p[1])
       for (let k = 2; k < p.length; k += 2) g.lineTo(p[k], p[k + 1])
       g.stroke({ width: 3.5, color: 0xffffff, alpha: 0.95, join: 'round', cap: 'round' })
+    }
+    // One pulse runs along a followed arrow, from where it starts to where it goes, then stops.
+    const p = this.pulseOn
+    if (!p) return
+    const u = (this.time - p.t0) / PULSE_MS
+    const l = this.lines.find(l => (l.s === p.s && l.t === p.t) || (l.s === p.t && l.t === p.s))
+    if (u >= 1 || u < 0 || !l) { if (u >= 1) this.pulseOn = null; return }
+    const pts = l.s === p.s ? l.pts : reversePts(l.pts)
+    const ease = 1 - (1 - u) ** 3
+    for (const [k, r, a] of [[0, 6, 0.95], [0.06, 4.5, 0.5], [0.12, 3, 0.25]]) {
+      const at = along(pts, Math.max(0, ease - k))
+      if (at) g.circle(at[0], at[1], r).fill({ color: 0xffffff, alpha: a * (1 - u * 0.6) })
     }
   }
 
@@ -1217,9 +1597,9 @@ export class Renderer {
       placed.push([x, y, cw, ch])
       chip.bg.position.set(x, y)
       chip.bg.width = cw; chip.bg.height = ch
-      chip.bg.tint = c.kind === Kind.Out ? mix(OUT, BG, 0.35) : c.kind === Kind.In ? 0x1893a7 : mix(this.colors[node], BG, 0.45)
+      chip.bg.tint = c.kind === Kind.Out ? mix(OUT, BG, 0.35) : c.kind === Kind.In ? 0x1893a7 : mix(this.colors[node], SURFACE, 0.55)
       chip.bg.alpha = 1
-      chip.text.tint = c.kind === Kind.Out || c.kind === Kind.In ? 0x0b0f17 : 0xffffff
+      chip.text.tint = c.kind === Kind.Out || c.kind === Kind.In ? CANVAS : ICE
       chip.text.position.set(x + 8, y + (ch - px * 1.25) / 2)
       chip.bg.visible = chip.text.visible = true
       k++
@@ -1266,9 +1646,9 @@ export class Renderer {
       placed.push([x, y, cw, ch])
       lab.bg.position.set(x, y)
       lab.bg.width = cw; lab.bg.height = ch
-      lab.bg.tint = sp.kind === Kind.Out ? mix(OUT, BG, 0.75) : sp.kind === Kind.In ? mix(IN, BG, 0.75) : 0x111827
+      lab.bg.tint = sp.kind === Kind.Out ? mix(OUT, BG, 0.75) : sp.kind === Kind.In ? mix(IN, BG, 0.75) : 0x0f2533
       lab.bg.alpha = 0.92
-      lab.text.tint = sp.kind === Kind.Out ? OUT : sp.kind === Kind.In ? IN : sp.kind === Kind.Runtime ? RUNTIME : 0xcbd5e1
+      lab.text.tint = sp.kind === Kind.Out ? OUT : sp.kind === Kind.In ? IN : sp.kind === Kind.Runtime ? RUNTIME : MUTED
       lab.text.position.set(x + 6, y + (ch - px * 1.25) / 2)
       lab.text.alpha = 1
       lab.bg.visible = lab.text.visible = true
@@ -1310,6 +1690,37 @@ export function breaks(s: string): string[] {
   const k = words.indexOf(long)
   const split = at.map(p => [...words.slice(0, k), long.slice(0, p), long.slice(p), ...words.slice(k + 1)].join(' '))
   return words.length > 1 ? [s, ...split] : split
+}
+
+/** Sets a nine-slice's texture, with corners to match, only when it changes. */
+function setNine(s: NineSliceSprite, tex: Texture) {
+  if (s.texture === tex) return
+  s.texture = tex
+  s.leftWidth = s.rightWidth = s.topHeight = s.bottomHeight = CORNER.get(tex) ?? 8
+}
+/** Where each card texture's nine-slice corners end: at its radius, in px of the 64 px texture. */
+const CORNER = new WeakMap<Texture, number>()
+
+/** The height of a store's top and base ellipses, on screen. */
+export function storeCap(w: number, h: number): number {
+  return Math.max(3, Math.min(h * 0.12, w * 0.1, 20))
+}
+
+/** The near half of an ellipse, as a path. */
+function halfEllipse(g: Graphics, cx: number, cy: number, rx: number, ry: number) {
+  const n = 18
+  g.moveTo(cx - rx, cy)
+  for (let k = 1; k <= n; k++) { const a = Math.PI - (k / n) * Math.PI; g.lineTo(cx + rx * Math.cos(a), cy + ry * Math.sin(a)) }
+}
+
+/**
+ * A short label that still names a card too small for its title: its first word, or for a single
+ * CamelCase word its first hump ("KingdomReadRepository" → "Kingdom").
+ */
+export function landmark(title: string): string {
+  const first = title.trim().split(/\s+/)[0] ?? ''
+  const hump = /^\p{Lu}?[\p{Ll}\p{N}]+(?=\p{Lu})/u.exec(first)?.[0]
+  return hump && hump.length >= 3 ? hump : first
 }
 
 /** A trace count as people read it: 48872 → 48,872. */
@@ -1492,4 +1903,18 @@ function reversePts(p: number[]) {
   const out: number[] = []
   for (let k = p.length - 2; k >= 0; k -= 2) out.push(p[k], p[k + 1])
   return out
+}
+
+/** The point a share `u` (0..1) of the way along a polyline, by length. */
+export function along(pts: number[], u: number): [number, number] | null {
+  let total = 0
+  for (let k = 2; k < pts.length; k += 2) total += Math.hypot(pts[k] - pts[k - 2], pts[k + 1] - pts[k - 1])
+  if (!total) return pts.length >= 2 ? [pts[0], pts[1]] : null
+  let left = Math.min(1, Math.max(0, u)) * total
+  for (let k = 2; k < pts.length; k += 2) {
+    const l = Math.hypot(pts[k] - pts[k - 2], pts[k + 1] - pts[k - 1])
+    if (left <= l && l > 0) { const f = left / l; return [pts[k - 2] + (pts[k] - pts[k - 2]) * f, pts[k - 1] + (pts[k + 1] - pts[k - 1]) * f] }
+    left -= l
+  }
+  return [pts[pts.length - 2], pts[pts.length - 1]]
 }
