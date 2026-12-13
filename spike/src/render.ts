@@ -706,7 +706,7 @@ export class Renderer {
     const structure = form === 'app' || form === 'browser' || form === 'mobile'
     // The surface each form is made of: structure solid, a component a faint region, a file paper.
     const closedTint = heat >= 0 ? mix(heat, SURFACE, 0.75)
-      : form === 'file' || form === 'type' ? mix(color, PAPER, hot || sel ? 0.86 : 0.9)
+      : form === 'file' || form === 'type' ? mix(color, PAPER, hot || sel ? 0.9 : 0.94)
       : form === 'component' || form === 'person' || form === 'external' ? mix(color, SURFACE, hot || sel ? 0.82 : 0.9)
       : mix(color, SURFACE, hot || sel ? 0.76 : 0.87)
     const closedAlpha = heat >= 0 ? 1 : form === 'component' ? 0.6 : form === 'person' ? 0.45 : form === 'external' ? 0.3 : 1
