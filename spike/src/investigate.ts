@@ -300,12 +300,17 @@ export class Investigations {
   beforeFrame(t: number) {
     const tree = this.host.tree(), r = this.host.renderer()
     if (tree !== this.treeSeen) {
+      // The first model is no new version: what a link opened on it before the first frame (a
+      // problem's what-if) already points into it.
+      const replaced = this.treeSeen != null
       this.treeSeen = tree
       this.version++
-      this.preview = null
-      this.why = null
-      this.changeAt = -1
-      if (this.route) { const m = this.host.requests(); const again = m && requestRoute(m, this.route.endpoint); this.route = again ? { endpoint: this.route.endpoint, ...again } : null }
+      if (replaced) {
+        this.preview = null
+        this.why = null
+        this.changeAt = -1
+      }
+      if (replaced && this.route) { const m = this.host.requests(); const again = m && requestRoute(m, this.route.endpoint); this.route = again ? { endpoint: this.route.endpoint, ...again } : null }
       this.applyMarks()
       this.revealFrom = this.host.lens() === 'changed' ? t : -1
     }

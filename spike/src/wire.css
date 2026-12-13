@@ -16,6 +16,8 @@ body:has(.wire:not([hidden]):not(.closing)) :is(#arrows, .lens-legend) { display
 .wire .w-line.k-runtime { stroke: var(--runtime); stroke-width: 2; }
 .wire .w-line.k-types { stroke-dasharray: 2 4; }
 .wire .w-one { stroke-width: 3; }
+/* No line is established on one end: the wire only says the two are related. */
+.wire .w-loose { stroke-dasharray: 6 6; opacity: 0.6; }
 .wire .w-label { fill: var(--runtime); font: 600 13px system-ui, sans-serif; paint-order: stroke; stroke: var(--canvas); stroke-width: 4px; }
 
 .wire .w-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); min-width: 0; }
@@ -77,6 +79,13 @@ body:has(.wire:not([hidden]):not(.closing)) :is(#arrows, .lens-legend) { display
 .wire .w-code .w-at { background: rgba(196, 181, 253, 0.16); box-shadow: inset 3px 0 0 var(--runtime); }
 .wire .w-code .w-note { color: var(--dim); font: 12px/1.5 system-ui, sans-serif; white-space: normal; padding-top: 10px; }
 .wire .w-code.w-none { white-space: normal; padding: 14px; color: var(--dim); font: 13px/1.5 system-ui, sans-serif; }
+/* A far end the caller's line does not establish: a related file, and the names it may reach. */
+.wire .w-pane.w-related { border-style: dashed; }
+.wire .w-cands { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.wire .w-cand { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); font: 12px ui-monospace, Consolas, monospace; padding: 2px 8px; border-radius: 6px; cursor: pointer; min-height: 28px; }
+.wire .w-cand[aria-pressed="true"] { border-color: var(--focus); color: var(--focus); }
+/* A hand-written link: the model's own sentence, as the evidence. */
+.wire .w-said .w-rel { display: block; color: var(--text); font: 600 16px/1.4 system-ui, sans-serif; }
 .wire .w-actions { display: flex; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
 .wire .w-actions button { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; cursor: pointer; min-height: 32px; }
 .wire .w-actions .w-read { background: var(--act); color: var(--act-ink); border-color: var(--act); font-weight: 600; }

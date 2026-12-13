@@ -10,7 +10,7 @@ import type { PanelRows } from '../details'
 import { endpointOf, type Api, type ApiFilter } from '../endpoints'
 import type { Renderer } from '../render'
 import type { Places } from '../places'
-import { same, type View } from './logic'
+import { same, type ProblemPlace, type View } from './logic'
 import { Help, Menu, Palette, Toast, Tooltip, type Command } from './ui'
 import type { WireState } from '../wire'
 
@@ -50,6 +50,9 @@ export interface Ctx {
   /** The arrow being followed (wire.ts), for the place; and setting it back from a place (null folds it up). */
   wireState: () => WireState | null
   restoreWire: (w: WireState | null) => void
+  /** The problem open in the panel, for the place; and opening it again from a place (null leaves the panel as the selection drew it). */
+  problemState: () => ProblemPlace | null
+  restoreProblem: (p: ProblemPlace | null) => void
   /** Moves keyboard focus to the panel's heading. */
   focusPanel: () => void
   /** Closes the top layer the page holds over the map (the code reader); false when there is none. */
@@ -89,7 +92,7 @@ export function installControls(c: Ctx) {
 
   const view = (): View => {
     const path = renderer.breadcrumb(), here = path[path.length - 1] ?? 0
-    return { x: cam.x, y: cam.y, z: cam.z, selected: renderer.selected > 0 ? tree.els[renderer.selected].id : null, here: here > 0 ? tree.els[here].id : null, wire: c.wireState() }
+    return { x: cam.x, y: cam.y, z: cam.z, selected: renderer.selected > 0 ? tree.els[renderer.selected].id : null, here: here > 0 ? tree.els[here].id : null, wire: c.wireState(), problem: c.problemState() }
   }
   /**
    * Moving by hand (wheel, drag, arrow keys) is a trip too: where it started is recorded once the
@@ -130,6 +133,7 @@ export function installControls(c: Ctx) {
     c.select(v.selected ? tree.byId.get(v.selected) ?? -1 : -1)
     // An arrow followed there comes back with its call open; one followed here and not there folds up.
     c.restoreWire(v.wire ?? null)
+    c.restoreProblem(v.problem ?? null)
   }
   const back = () => { settle(true); if (!c.places.back()) toast.show('No earlier place') }
   const forward = () => c.places.forward()

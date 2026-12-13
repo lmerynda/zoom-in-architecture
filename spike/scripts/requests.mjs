@@ -212,12 +212,10 @@ export function buildRequests(graph, map, model) {
         // next, titled with what the first imports of the second when it does, so a layered layout
         // draws the steps left to right. A type hangs off the handler that names it, a branch's view
         // off the handler that renders it.
-        const names = (from, to) => {
-          const r = graph.edges.find(x => x.from === from && x.to === to && !x.types) ?? graph.edges.find(x => x.from === from && x.to === to)
-          return r && (r.names.length > 3 ? `${r.names.slice(0, 3).join(', ')} +${r.names.length - 3}` : r.names.join(', '))
-        }
-        steps.slice(1).forEach((p, k) => relations.push({ source: sid.get(steps[k]), target: sid.get(p), title: names(steps[k], p) || (views.includes(p) ? 'renders' : 'then') }))
-        for (const p of e.types) if (sid.has(p) && sid.has(e.file)) relations.push({ source: sid.get(e.file), target: sid.get(p), title: names(e.file, p) || 'names' })
+        const names = (from, to) => (graph.edges.find(x => x.from === from && x.to === to && !x.types) ?? graph.edges.find(x => x.from === from && x.to === to))?.names ?? []
+        const titled = ns => (ns.length > 3 ? `${ns.slice(0, 3).join(', ')} +${ns.length - 3}` : ns.join(', '))
+        steps.slice(1).forEach((p, k) => { const ns = names(steps[k], p); relations.push({ source: sid.get(steps[k]), target: sid.get(p), title: titled(ns) || (views.includes(p) ? 'renders' : 'then'), names: ns }) })
+        for (const p of e.types) if (sid.has(p) && sid.has(e.file)) { const ns = names(e.file, p); relations.push({ source: sid.get(e.file), target: sid.get(p), title: titled(ns) || 'names', names: ns }) }
         if (branches) for (const p of views) if (sid.has(p) && sid.has(e.file)) relations.push({ source: sid.get(e.file), target: sid.get(p), title: 'renders' })
         // Back out: the page it renders, or the handler's own answer (a redirect, a body). One answer
         // ends the numbered path; each of several is a Response card of its own.

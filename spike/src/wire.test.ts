@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
-import { citeFromWords, citeWords, declLine, endOf, provenanceOf, provenanceWords, strands } from './wire'
+import { citeFromWords, citeWords, declLine, endOf, provenanceOf, provenanceWords, resolveUse, strands } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -14,7 +14,8 @@ const model: ModelJson = {
     { source: 'web.code', target: 'api.store', title: 'reads source (/source)', kind: 'runtime', via: 'HTTP', evidence: [{ at: 'web/code.ts:230', line: 230, code: 'fetch(`/source`)' }, { at: 'server/config.ts:107', line: 107, code: "use('/source')" }] },
     // Both ends cited, the far end's line in its own card, listed first.
     { source: 'api.store', target: 'web.main', title: 'keeps models', kind: 'runtime', via: 'HTTP', seen: 3, seenOf: 'requests', evidence: [{ at: 'web/main.ts:61', line: 61, code: 'fetch(models)' }, { at: 'api/store.mjs:39', line: 39, code: 'writeAtomic(…)' }] },
-    { source: 'web.main', target: 'api.types', title: 'Model, Ünïcode, 2bad', kind: 'code', lines: [3, 40] },
+    // Its title lists the first few names; `names` holds them all.
+    { source: 'web.main', target: 'api.types', title: 'Model, Ünïcode, Kind +1', kind: 'code', names: ['Model', 'Ünïcode', 'Kind', 'helper'], lines: [3, 40] },
   ],
 }
 const tree = new Tree(model)
@@ -28,7 +29,7 @@ describe('strands', () => {
     expect(list.map(x => x.kind)).toEqual(['runtime', 'runtime', 'code'])
     const keeps = list.find(x => x.title === 'keeps models')!
     expect(keeps.dir).toBe(-1)
-    expect(list.find(x => x.title === 'Model, Ünïcode, 2bad')!.dir).toBe(1)
+    expect(list.find(x => x.title === 'Model, Ünïcode, Kind +1')!.dir).toBe(1)
   })
 
   it('splits cited lines by the end they are in, whatever order the evidence lists them', () => {
@@ -43,11 +44,11 @@ describe('strands', () => {
     expect(reads.far.map(c => `${c.path}:${c.line}`)).toEqual(['server/config.ts:107'])
   })
 
-  it('keeps a use’s own lines on its near end and the identifier names it imports', () => {
+  it('keeps a use’s own lines on its near end and every name it imports, past those its title lists', () => {
     const use = list.find(x => x.kind === 'code')!
     expect(use.near.map(c => c.line)).toEqual([3, 40])
     expect(use.far).toEqual([])
-    expect(use.names).toEqual(['Model', 'Ünïcode'])
+    expect(use.names).toEqual(['Model', 'Ünïcode', 'Kind', 'helper'])
   })
 
   it('carries nothing for an arrow with no relations', () => {
@@ -60,10 +61,10 @@ describe('provenanceOf', () => {
   it('says who made a link, that its lines are cited, and what the tests showed', () => {
     expect(provenanceOf(tree, k('keeps models')).map(p => p.key)).toEqual(['mapped', 'cited', 'observed'])
     expect(provenanceOf(tree, k('reads source (/source)')).map(p => p.key)).toEqual(['mapped', 'cited', 'outside'])
-    expect(provenanceOf(tree, k('Model, Ünïcode, 2bad')).map(p => p.key)).toEqual(['scanned', 'cited'])
+    expect(provenanceOf(tree, k('Model, Ünïcode, Kind +1')).map(p => p.key)).toEqual(['scanned', 'cited'])
   })
   it('counts the cited lines', () => {
-    expect(provenanceWords(provenanceOf(tree, k('Model, Ünïcode, 2bad')).find(p => p.key === 'cited')!).label).toBe('Cited · 2 lines')
+    expect(provenanceWords(provenanceOf(tree, k('Model, Ünïcode, Kind +1')).find(p => p.key === 'cited')!).label).toBe('Cited · 2 lines')
   })
   it('says a link written by hand in a sample is hand-written, never scanned, and cites nothing', () => {
     const hand = new Tree({ name: 'bank', elements: [el('customer', null), el('bank', null), el('bank.atm', 'bank')], relations: [{ source: 'customer', target: 'bank.atm', title: 'Withdraws cash using' }] })
@@ -78,21 +79,62 @@ describe('provenanceOf', () => {
 
 describe('endOf', () => {
   const ends = (t: Tree, list = strands(t, 1, 2, [0])) => list.map(x => [endOf(t, x, 'near'), endOf(t, x, 'far')])
-  it('settles a hand-written link’s two ends at once on why there is no code', () => {
-    const hand = new Tree({ name: 'bank', elements: [el('customer', null), el('bank', null)], relations: [{ source: 'customer', target: 'bank', title: 'Withdraws cash using' }] })
-    for (const e of ends(hand)[0]) expect(e).toEqual({ show: 'nothing', why: expect.stringMatching(/by hand/) })
+  it('shows a hand-written link’s own two endpoints, the one inside a card included, not the cards that hold them', () => {
+    const hand = new Tree({ name: 'bank', elements: [el('customer', null), el('bank', null), el('bank.atm', 'bank'), el('bank.web', 'bank')], relations: [{ source: 'customer', target: 'bank.atm', title: 'Withdraws cash using' }, { source: 'customer', target: 'bank.web', title: 'Visits the website' }] })
+    const [atm, web] = strands(hand, hand.byId.get('customer')!, hand.byId.get('bank')!, [0, 1]).sort((a, b) => a.k - b.k)
+    expect(endOf(hand, atm, 'near')).toEqual({ show: 'endpoint', el: hand.byId.get('customer') })
+    expect(endOf(hand, atm, 'far')).toEqual({ show: 'endpoint', el: hand.byId.get('bank.atm') })
+    expect(endOf(hand, web, 'far')).toEqual({ show: 'endpoint', el: hand.byId.get('bank.web') })
+  })
+  it('says a trace-only link was observed in tests and that the map has no source location for it, on both ends', () => {
+    const t = new Tree({ name: 'm', published: { at: 'x', traced: { at: 'x', command: 'npm test', exit: 0, seen: 1, total: 1 } }, elements: [el('step', null, { metadata: { path: 'Ctl.java' } }), el('db', null)], relations: [{ source: 'step', target: 'db', title: 'reads note', kind: 'runtime', seen: 202, seenOf: 'requests', tables: 'reads note', origin: 'trace' }] })
+    const [near, far] = ends(t)[0]
+    expect(near).toEqual({ show: 'file', path: 'Ctl.java', why: expect.stringMatching(/observed .*no source location/) })
+    expect(far).toEqual({ show: 'nothing', why: 'Tests observed this request\'s store activity (reads note, in 202 requests). The map has no source location for the call.' })
+    expect(JSON.stringify([near, far])).not.toMatch(/other end’s line/)
+  })
+  it('says the other end’s line makes a runtime link only when the other end cites one', () => {
+    const t = new Tree({ name: 'm', published: { at: 'x' }, elements: [el('web', null, { metadata: { path: 'web.ts' } }), el('api', null)], relations: [{ source: 'web', target: 'api', title: 'calls', kind: 'runtime', evidence: [{ at: 'web.ts:4', line: 4, code: 'fetch()' }] }] })
+    expect(ends(t)[0][1]).toEqual({ show: 'nothing', why: expect.stringMatching(/other end’s line makes it/) })
   })
   it('looks up a scanned use’s far end where its file declares the names, and shows its own cited line', () => {
     const use = strands(tree, id('web'), id('api'), all).find(x => x.kind === 'code')!
     expect(endOf(tree, use, 'near')).toEqual({ show: 'line', cite: { path: 'web/main.ts', line: 3 } })
     expect(endOf(tree, use, 'near', 1)).toEqual({ show: 'line', cite: { path: 'web/main.ts', line: 40 } })
-    expect(endOf(tree, use, 'far')).toEqual({ show: 'declaration', path: 'api/types.ts', names: ['Model', 'Ünïcode'] })
+    expect(endOf(tree, use, 'far')).toEqual({ show: 'declaration', path: 'api/types.ts', names: ['Model', 'Ünïcode', 'Kind', 'helper'] })
   })
   it('offers the file of an end with no cited line, and nothing where the end has no file', () => {
     const t = new Tree({ name: 'm', published: { at: 'x' }, elements: [el('web', null, { metadata: { path: 'web.ts' } }), el('db', null)], relations: [{ source: 'web', target: 'db', title: 'stores', kind: 'runtime', evidence: [] }] })
     const [near, far] = ends(t)[0]
-    expect(near).toEqual({ show: 'file', path: 'web.ts' })
-    expect(far).toEqual({ show: 'nothing', why: expect.stringMatching(/No line is cited/) })
+    expect(near).toEqual({ show: 'file', path: 'web.ts', why: 'The map names this link without citing a line on either end.' })
+    expect(far).toEqual({ show: 'nothing', why: 'The map names this link without citing a line on either end.' })
+  })
+})
+
+describe('resolveUse', () => {
+  const names = ['changeItems', 'ghostPairs', 'sinceText', 'ChangeItem']
+  it('reaches the one name a caller line uses, telling names apart by case and by length', () => {
+    expect(resolveUse('function row(c: ChangeItem) {', names)).toEqual({ to: 'name', name: 'ChangeItem' })
+    expect(resolveUse('  const items = changeItems(tree)', names)).toEqual({ to: 'name', name: 'changeItems' })
+    expect(resolveUse('  pairs = ghostPairs(a, b)', names)).toEqual({ to: 'name', name: 'ghostPairs' })
+  })
+  it('establishes nothing for a line that uses several of the names, and offers those', () => {
+    expect(resolveUse("import { ChangeItem, changeItems, ghostPairs } from './changes'", names)).toEqual({ to: 'unknown', why: 'several', names: ['changeItems', 'ghostPairs', 'ChangeItem'] })
+  })
+  it('establishes nothing for a line that uses none of them, nor for a longer name that starts with one, and offers them all', () => {
+    expect(resolveUse('const changeItemsCount = 0', names)).toEqual({ to: 'unknown', why: 'none', names })
+    expect(resolveUse('', names)).toEqual({ to: 'unknown', why: 'none', names })
+  })
+  it('establishes nothing for a line it could not read, unless the use imports one name only', () => {
+    expect(resolveUse(null, names)).toEqual({ to: 'unknown', why: 'unread', names })
+    expect(resolveUse(null, ['View'])).toEqual({ to: 'name', name: 'View' })
+  })
+  it('offers nothing to choose for a use that names nothing', () => {
+    expect(resolveUse('x()', [])).toEqual({ to: 'unknown', why: 'none', names: [] })
+  })
+  it('reads non-ASCII names and $ as part of a name', () => {
+    expect(resolveUse('let a = Ünïcodeß + Ünïcode', ['Ünïcode', 'Model'])).toEqual({ to: 'name', name: 'Ünïcode' })
+    expect(resolveUse('read($state)', ['$state', 'state'])).toEqual({ to: 'name', name: '$state' })
   })
 })
 
