@@ -146,7 +146,8 @@ export class JourneyBar {
     if (cur && list) {
       // Both measured from the bar (their offset parent): the stop's place inside the list's scroll.
       const l = cur.offsetLeft - list.offsetLeft, r = l + cur.offsetWidth
-      if (l < list.scrollLeft || r > list.scrollLeft + list.clientWidth) list.scrollLeft = Math.max(0, l - (list.clientWidth - cur.offsetWidth) / 2)
+      // Centred where it fits; a stop wider than the list shows its start.
+      if (l < list.scrollLeft || r > list.scrollLeft + list.clientWidth) list.scrollLeft = Math.max(0, l - Math.max(0, list.clientWidth - cur.offsetWidth) / 2)
     }
   }
 

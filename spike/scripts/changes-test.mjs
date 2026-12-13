@@ -116,15 +116,15 @@ try {
   await sleep(400)
   const held = await page.evaluate(() => {
     const s = window.__spike, id = i => s.tree.els[i].id
-    return { mute: s.renderer.mute?.size ?? 0, fresh: s.tree.relNew.filter(Boolean).length, drawnFresh: s.last().fresh, banner: document.querySelector('.compare-banner')?.hidden === false ? document.querySelector('.compare-banner').textContent : null, solid: s.inv.drawn.routes.filter(r => !r.ghost).map(r => `${id(r.a)}>${id(r.b)}`), veils: s.inv.drawn.veils.map(id), moved: s.inv.drawn.routes.filter(r => r.ghost && r.color === 0xc084fc).map(r => `${id(r.a)}>${id(r.b)}`) }
+    return { mute: s.renderer.mute?.size ?? 0, fresh: s.tree.relNew.filter(Boolean).length, drawnFresh: s.last().fresh, banner: document.querySelector('.compare-banner')?.hidden === false ? document.querySelector('.compare-banner').textContent : null, legend: getComputedStyle(document.querySelector('.lens-legend')).visibility, solid: s.inv.drawn.routes.filter(r => !r.ghost).map(r => `${id(r.a)}>${id(r.b)}`), veils: s.inv.drawn.veils.map(id), moved: s.inv.drawn.routes.filter(r => r.ghost && r.color === 0xc084fc).map(r => `${id(r.a)}>${id(r.b)}`) }
   })
-  check('holding C takes the new arrows off the map and says the structure before is showing', held.mute === held.fresh && held.fresh > 0 && held.drawnFresh === 0 && /^The structure before/.test(held.banner ?? ''), JSON.stringify(held))
+  check('holding C takes the new arrows off the map and says the structure before is showing, in place of the lens legend', held.mute === held.fresh && held.fresh > 0 && held.drawnFresh === 0 && /^The structure before/.test(held.banner ?? '') && held.legend === 'hidden', JSON.stringify(held))
   check('held, the removed arrow is drawn as it was, the new part veiled and the moved file pointing back to the part it left', held.solid.includes('server.orders>db') && held.veils.includes('server.store') && held.moved.some(m => m.endsWith('>server.orders')), JSON.stringify(held))
   await shot('3b-hold-c')
   await page.keyboard.up('c')
   await sleep(300)
-  const released = await page.evaluate(() => ({ mute: window.__spike.renderer.mute, banner: document.querySelector('.compare-banner').hidden, fresh: window.__spike.last().fresh }))
-  check('letting go of C brings the structure now back', released.mute === null && released.banner && released.fresh > 0, JSON.stringify(released))
+  const released = await page.evaluate(() => ({ legend: getComputedStyle(document.querySelector('.lens-legend')).visibility, mute: window.__spike.renderer.mute, banner: document.querySelector('.compare-banner').hidden, fresh: window.__spike.last().fresh }))
+  check('letting go of C brings the structure now back', released.mute === null && released.banner && released.fresh > 0 && released.legend === 'visible', JSON.stringify(released))
   // The panel's hold button does the same for a pointer or a finger.
   const btn = await page.evaluate(() => { const b = document.querySelector('#details .d-hold'); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })
   await page.mouse.move(btn[0], btn[1])
