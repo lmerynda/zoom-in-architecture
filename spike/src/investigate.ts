@@ -35,6 +35,8 @@ export interface Host {
   setLens(name: 'structure' | 'changed'): void
   select(i: number): void
   inspect(a: number, b: number): void
+  /** The arrow a → b in the panel, its two cards framed open together as an open problem's are. */
+  openArrow(a: number, b: number): void
   frame(nodes: number[]): void
   /** The Requests model: this view's in Requests, the one beside it in Architecture; null until known. */
   requests(): ModelJson | null
@@ -210,7 +212,7 @@ export class Investigations {
     }
   }
 
-  /** Change k of the list: its card selected, its arrow opened, or a removed arrow's two ends framed with its ghost. */
+  /** Change k of the list, framed where it shows: its card selected, its arrow opened between its two cards, or a removed arrow's two ends with its ghost. */
   goChange(k: number) {
     const t = this.host.tree()
     if (!t.changed) return
@@ -218,7 +220,7 @@ export class Investigations {
     if (!c) return
     this.changeAt = k
     if ((c.kind === 'dependency' || c.kind === 'crossing') && c.a > 0 && c.b > 0) {
-      if (c.how === 'added') this.host.inspect(c.a, c.b)
+      if (c.how === 'added') this.host.openArrow(c.a, c.b)
       else { this.host.frame([c.a, c.b]); this.host.announce(`Removed: ${c.title}, drawn as a ghost route`) }
     } else if (c.kind === 'moved' && c.a > 0) {
       this.host.select(c.a)
