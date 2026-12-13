@@ -207,22 +207,23 @@ export interface ProblemReport {
   unlayered: number
 }
 
-/** The uses the rules judge: one file's use in code of another, not made by an entry file. */
-export function judgedRelations(tree: Tree): number[] {
+/** The uses the rules judge: one file's use in code of another, not made by an entry file; none of `without`. */
+export function judgedRelations(tree: Tree, without?: ReadonlySet<number>): number[] {
   const out: number[] = []
   for (let k = 0; k < tree.relKind.length; k++) {
     const s = tree.rels[k * 2], t = tree.rels[k * 2 + 1]
-    if (tree.relKind[k] === 'code' && isFile(tree, s) && isFile(tree, t) && !isEntry(tree, s)) out.push(k)
+    if (tree.relKind[k] === 'code' && isFile(tree, s) && isFile(tree, t) && !isEntry(tree, s) && !without?.has(k)) out.push(k)
   }
   return out
 }
 
 /**
  * Every problem on the map, most telling first within each kind: cycles (a few uses against many
- * first), uses against the grain (most first), then the heaviest couplings.
+ * first), uses against the grain (most first), then the heaviest couplings. `without`: relations
+ * left out, as if they were gone (whatIf).
  */
-export function findProblems(tree: Tree): ProblemReport {
-  const judged = judgedRelations(tree)
+export function findProblems(tree: Tree, without?: ReadonlySet<number>): ProblemReport {
+  const judged = judgedRelations(tree, without)
   const title = (i: number) => tree.els[i].title
   const plural = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`
   const part = (i: number) => isPart(tree, i)
@@ -400,6 +401,53 @@ export function findProblem(tree: Tree, report: ProblemReport, key: ProblemKey |
   return report.list.findIndex(p => p.kind === key.kind && !!p.both === key.both && ringOf(tree, p) === key.ring && ((id(p.a) === key.a && id(p.b) === key.b) || (key.both && id(p.a) === key.b && id(p.b) === key.a)))
 }
 
+/**
+ * What the graph would say if a problem's uses were gone: its flagged uses for a cycle or a use
+ * against the grain, every use between the pair for a coupling. Whether the problem itself is still
+ * found, and the cycles at its level before and after (one that only moved to a lighter use stays
+ * counted). It reads the graph only: it cannot say a change that removes those uses exists.
+ */
+export interface WhatIf {
+  removed: number[]
+  /** The problem is still found without them (a ring may close another way). */
+  survives: boolean
+  cyclesBefore: Problem[]
+  cyclesAfter: Problem[]
+  /** Every problem on the map, before and after. */
+  before: number
+  after: number
+  report: ProblemReport
+}
+
+export function whatIf(tree: Tree, report: ProblemReport, k: number): WhatIf {
+  const p = report.list[k]
+  const removed = [...p.rels]
+  const next = findProblems(tree, new Set(removed))
+  // Cycles at the problem's level, as one level's rings: a ring through any part under it counts there.
+  const atLevel = (r: ProblemReport) => r.list.filter(q => q.kind === 'cycle' && q.level === p.level)
+  return {
+    removed, survives: findProblem(tree, next, problemKey(tree, p)) >= 0,
+    cyclesBefore: atLevel(report), cyclesAfter: atLevel(next), before: report.list.length, after: next.list.length, report: next,
+  }
+}
+
+/** The what-if in words: what goes, what stays, and that it is the graph's answer only. */
+export function whatIfText(tree: Tree, p: Problem, w: WhatIf): { verdict: string; level: string; caveat: string } {
+  const uses = `${w.removed.length} use${w.removed.length === 1 ? '' : 's'}`
+  const way = p.kind === 'coupling' ? `between ${tree.els[p.a].title} and ${tree.els[p.b].title}` : p.both ? `between ${tree.els[p.a].title} and ${tree.els[p.b].title}, both ways` : `from ${tree.els[p.a].title} to ${tree.els[p.b].title}`
+  const what = p.kind === 'cycle' ? 'this cycle' : p.kind === 'grain' ? 'this use against the grain' : 'this coupling'
+  const verdict = w.survives
+    ? `Without the ${uses} ${way}, ${what} is still found: the parts still reach each other another way.`
+    : `Without the ${uses} ${way}, ${what} is gone.`
+  const titles = (l: Problem[]) => l.map(q => q.title).join(', ')
+  const kept = w.cyclesAfter.length
+  const place = p.level > 0 ? `in ${tree.els[p.level].title}` : 'at the top of the map'
+  const level = !w.cyclesBefore.length && !kept
+    ? `No cycle ${place} before or after.`
+    : `Cycles ${place}: ${w.cyclesBefore.length} now, ${kept} after${kept ? ` (${titles(w.cyclesAfter)})` : ''}. Problems on the whole map: ${w.before} now, ${w.after} after.`
+  return { verdict, level, caveat: 'A preview of the graph only: the map and the code are unchanged, and it cannot say a refactoring that removes these uses exists.' }
+}
+
 const KIND_NAME: Record<ProblemKind, string> = { cycle: 'Cycles', grain: 'Against the grain', coupling: 'Heaviest couplings' }
 const KIND_ONE: Record<ProblemKind, string> = { cycle: 'Cycle', grain: 'Against the grain', coupling: 'Heavy coupling' }
 /** Rows a group shows before "Show N more". */
@@ -486,7 +534,7 @@ export function problemsSection(tree: Tree, report: ProblemReport, here: number,
  * Above an open problem's arrow: which problem it is, why it is listed, the ring it closes, and
  * buttons for the previous, the next and the list (a phone has no ] or [).
  */
-export function problemNote(tree: Tree, p: Problem, k: number, total: number, act: { step: (dir: 1 | -1) => void; list: () => void }): HTMLElement {
+export function problemNote(tree: Tree, p: Problem, k: number, total: number, act: { step: (dir: 1 | -1) => void; list: () => void; whatIf?: (on: boolean) => WhatIf | null }, previewing = false): HTMLElement {
   const box = el('section', `d-problem k-${p.kind}`)
   box.setAttribute('aria-label', `Problem ${k + 1} of ${total}`)
   box.append(el('span', 'd-kindtag', `Problem ${k + 1} of ${total} · ${KIND_ONE[p.kind]}`), el('p', '', p.why))
@@ -495,5 +543,24 @@ export function problemNote(tree: Tree, p: Problem, k: number, total: number, ac
   const button = (text: string, label: string, run: () => void) => { const b = el('button', '', text); b.setAttribute('aria-label', label); b.onclick = run; return b }
   nav.append(button('← Previous', 'Previous problem ([)', () => act.step(-1)), button('Next →', 'Next problem (])', () => act.step(1)), button('Back to the list', 'Back to the list of problems', act.list))
   box.append(nav)
+  if (act.whatIf && p.rels.length) {
+    const what = act.whatIf
+    const label = p.kind === 'coupling' ? 'What if these uses disappeared?' : `What if ${p.rels.length === 1 ? 'this use' : `these ${p.rels.length} uses`} disappeared?`
+    const toggle = el('button', 'd-whatif-toggle', label)
+    const out = el('div', 'd-whatif')
+    out.setAttribute('role', 'status')
+    const show = (on: boolean) => {
+      const w = what(on)
+      toggle.setAttribute('aria-pressed', String(!!w))
+      toggle.textContent = w ? 'End the preview' : label
+      box.classList.toggle('previewing', !!w)
+      if (!w) return void out.replaceChildren()
+      const t = whatIfText(tree, p, w)
+      out.replaceChildren(el('p', w.survives ? 'd-whatif-kept' : 'd-whatif-gone', t.verdict), el('p', '', t.level), el('p', 'd-hint', t.caveat))
+    }
+    toggle.onclick = () => show(toggle.getAttribute('aria-pressed') !== 'true')
+    box.append(toggle, out)
+    if (previewing) show(true)
+  }
   return box
 }
