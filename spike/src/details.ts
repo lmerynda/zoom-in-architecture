@@ -305,23 +305,35 @@ function proof(evidence: EvidenceJson[], files: Set<string>, open: (path: string
  * With nothing selected, the panel is an outline of the place you are in: each card of the level
  * as a button saying what it is, what it holds, and how much it uses and is used, in the order
  * the map ranks them (the busiest first). Arrow keys move along it; Enter selects. It is how a
- * keyboard or a screen reader walks the map.
+ * keyboard or a screen reader walks the map. In a file there is nothing inside: the outline is the
+ * file itself, its path, size and how much it uses and is used, with Read code.
  */
-export function renderOutline(panel: HTMLElement, tree: Tree, here: number, relationsOf: (i: number) => { out: Rel[]; inn: Rel[] }, select: (i: number) => void, lead: HTMLElement[] = []) {
+export function renderOutline(panel: HTMLElement, tree: Tree, here: number, relationsOf: (i: number) => { out: Rel[]; inn: Rel[] }, select: (i: number) => void, read: (i: number) => void, lead: HTMLElement[] = []) {
   const e = tree.els[here]
+  const file = here > 0 && !tree.children[here].length && !!e.metadata?.path
   const head = el('div', 'd-head')
   head.append(el('span', 'd-kind', here > 0 ? kindWord(tree, here) : 'Whole map'), el('h2', '', e.title))
   if (here > 0) {
     // The place itself can be selected too, to see what it uses and what uses it.
     const actions = el('div', 'd-actions')
-    const show = el('button', 'primary', 'Show what it uses')
+    const show = el('button', file ? '' : 'primary', 'Show what it uses')
     show.onclick = () => select(here)
+    if (file) { const rc = el('button', 'primary', 'Read code'); rc.onclick = () => read(here); actions.append(rc) }
     actions.append(show)
     head.append(actions)
   }
   const kids = tree.children[here]
   // The same counts the panel heads its Uses and Used by lists with, once the card is selected.
   const count = (i: number) => { const r = relationsOf(i); return { uses: relationRows(tree, i, r.out).length, usedBy: relationRows(tree, i, r.inn).length } }
+  if (file) {
+    const box = el('section', 'd-outline d-file')
+    const lines = Number(e.metadata!.lines), c = count(here)
+    box.append(el('h3', '', 'File'), el('code', 'd-filepath', e.metadata!.path), el('p', '', [lines > 0 ? `${lines} line${lines === 1 ? '' : 's'}` : '', `uses ${c.uses}`, `used by ${c.usedBy}`].filter(Boolean).join(' · ')))
+    panel.replaceChildren(head, ...(e.description ? [el('p', '', e.description.replace(/s+/g, ' ').trim())] : []), ...lead, box)
+    panel.classList.add('outline')
+    panel.hidden = false
+    return
+  }
   const rows = kids.map(k => ({ k, ...count(k) })).sort((a, b) => b.uses + b.usedBy - a.uses - a.usedBy || tree.els[a.k].title.localeCompare(tree.els[b.k].title))
   const box = el('section', 'd-outline')
   box.append(el('h3', '', `Inside · ${kids.length}`))

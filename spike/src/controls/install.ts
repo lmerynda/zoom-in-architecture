@@ -1,5 +1,6 @@
 import type { Application } from 'pixi.js'
 import type { Camera } from '../camera'
+import type { CodeView } from '../code'
 import { importance, rankKey, ranks, type World } from '../layout'
 import type { Lens, LensName } from '../lens'
 import type { Minimap } from '../minimap'
@@ -28,8 +29,10 @@ export interface Ctx {
   /** How far the wheel may zoom in at a screen point: past it, what is under the cursor has nothing more to show. */
   zoomLimit: (sx: number, sy: number) => number
   zoomFloor: () => number
-  /** Opens element i's code where it starts, at a size that reads. */
+  /** Reads element i's file: in place when the map offers it (its caption shows), else where its part starts. */
   read: (i: number) => void
+  /** The code on the map: which file its caption offers to read, and the wheel's push toward reading it. */
+  code: CodeView
   /** The details panel's rows, in the order shown: ] and [ walk them. */
   rows: () => PanelRows
   /** The browser's history of places: Back, Forward and the address. */
@@ -220,8 +223,8 @@ export function installControls(c: Ctx) {
   const canvas = c.app.canvas
   canvas.addEventListener('wheel', e => {
     e.preventDefault()
-    // A sideways scroll zooms nothing: no move, so no trip for Back to return from.
-    if (!e.deltaY) return
+    // A sideways scroll zooms nothing: no move, so no trip for Back to return from. Under the reader the map is still.
+    if (!e.deltaY || canvas.closest('[inert]')) return
     menu.close()
     tooltip.close()
     moved()
@@ -232,16 +235,34 @@ export function installControls(c: Ctx) {
     const intoCode = n > 0 && !tree.children[n].length && !!tree.els[n].metadata?.path && world.rect[n * 4 + 2] * cam.z > cam.w * 0.4
     const limit = c.zoomLimit(e.offsetX, e.offsetY)
     cam.zoomAt(e.offsetX, e.offsetY, Math.exp(-d * (intoCode && d < 0 ? 0.0038 : 0.0022)), limit, c.zoomFloor())
+    const atLimit = d < 0 && cam.z >= limit * 0.97
+    // Past a reading column's end the wheel pushes on toward reading, shown on the caption; a pause lets
+    // go. Only a scroll begun at the end pushes: one that zoomed up to it stops there, on the column.
+    const offer = c.code.offer()
+    const t = performance.now()
+    if (t - wheeled > PUSH_GAP) begunAtEnd = atLimit
+    wheeled = t
+    if (atLimit && begunAtEnd && offer?.at && offer.i === n) {
+      push = (t - pushed > PUSH_GAP ? 0 : push) - d
+      pushed = t
+      c.code.press(push / PUSH)
+      if (push >= PUSH) { push = 0; c.code.press(0); return c.read(n) }
+    } else if (push) { push = 0; c.code.press(0) }
     // The wheel never stops without saying why: at a file, how to read it; in a gap, where to point.
-    if (d < 0 && cam.z >= limit * 0.97 && performance.now() - stopSaid > 2500) {
-      stopSaid = performance.now()
+    if (atLimit && t - stopSaid > 2500) {
+      stopSaid = t
       const file = n > 0 && !tree.children[n].length && tree.els[n].metadata?.path
-      toast.show(file ? `Press Enter or double-click to read ${tree.els[n].title}` : 'Nothing further here: point at a card to go into it', file ? 'Enter' : '')
-      if (file && renderer.selected !== n) c.select(n)
+      toast.show(file ? `Keep scrolling or press Enter to read ${tree.els[n].title}` : 'Nothing further here: point at a card to go into it', file ? 'Enter' : '')
+      // Where the panel is a sheet over the map, selecting would cover the code.
+      if (file && renderer.selected !== n && innerWidth >= 1100) c.select(n)
     }
   }, { passive: false })
   let stopSaid = 0
+  /** How far the wheel has pushed past a reading column's end, in wheel px; it reads the file at PUSH. */
+  let push = 0, pushed = 0, wheeled = 0, begunAtEnd = false
+  const PUSH = 500, PUSH_GAP = 700
   let drag: { x: number; y: number; t: number; vx: number; vy: number; moved: number } | null = null
+  let lastTap: { t: number; x: number; y: number; hit: number } | null = null
   /**
    * Two fingers pinch: the map zooms by the change in their distance around their midpoint and
    * pans with it. A pinch never ends in a tap: lifting the fingers selects nothing.
@@ -304,6 +325,14 @@ export function installControls(c: Ctx) {
       // On a shared trunk the panel lists every arrow there, as the tooltip did; one opens directly.
       if (lines.length) return void (c.pickEdge(lines), (drag = null))
       const hit = renderer.pick(e.offsetX, e.offsetY)
+      // A second tap on the same card soon after is a double-tap: touch sends no dblclick, so it goes in (a file: read) here.
+      const tap = { t: performance.now(), x: e.clientX, y: e.clientY, hit }
+      if (e.pointerType === 'touch' && lastTap && tap.t - lastTap.t < 350 && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < 24 && lastTap.hit === hit) {
+        lastTap = null
+        drag = null
+        return enter(hit)
+      }
+      lastTap = e.pointerType === 'touch' ? tap : null
       c.select(hit)
       remember(hit)
     } else if (performance.now() - drag.t < 80) cam.release(drag.vx, drag.vy)
@@ -380,6 +409,9 @@ export function installControls(c: Ctx) {
     if (k === '[') return cycleTarget('in', e.shiftKey ? -1 : 1)
     if (k === 'enter') {
       if (renderer.target > 0) { const n = renderer.target; clearTarget(); return goSelect(n) }
+      // The caption on the code promises Enter reads the file it names: that file, before the selection.
+      const offered = c.code.offer()
+      if (offered) return c.read(offered.i)
       if (renderer.selected > 0) enter(renderer.selected)
     }
   })

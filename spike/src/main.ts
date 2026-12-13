@@ -1,7 +1,7 @@
 import { Application } from 'pixi.js'
 import { Camera } from './camera'
 import { changeCount, renderChanges, sinceText } from './changes'
-import { CodeView } from './code'
+import { CodeView, READ_LH, type Cite, type Offer } from './code'
 import { installControls } from './controls/install'
 import { endpointsUnder, relationsAcross, stepRole, renderApi, renderDetails, renderEdge, renderFeature, renderLines, renderOutline, surfaceLead, type PanelActions, type PanelRows, type Surface } from './details'
 import { buildApi, callsIn, endpointOf, featureFacts, isPage, markedEntries, topCounts, type ApiFilter } from './endpoints'
@@ -28,8 +28,6 @@ const view = new URLSearchParams(location.search).get('view')
 /** The Architecture view laid out by coupling instead of map order: a layout of the same model. */
 const coupling = !view && new URLSearchParams(location.search).get('layout') === 'coupling'
 const modelFile = view ? `${modelName}.${view}` : modelName
-/** The largest on-screen font size the wheel zooms code on the map to. */
-const MAX_READ_PX = 28
 const TYPES_KEY = 'zoom.showTypes'
 
 /** After the breadcrumb, what an uploaded map was built from, so an old map does not pass for a current one. */
@@ -215,6 +213,8 @@ async function main() {
   const minimap = new Minimap(minimapEl, tree, world)
   $('fitall').onclick = () => controls.go(0)
   const code = new CodeView($('code'), modelName, tree)
+  // The caption and the gutter's glyphs take the pointer; a wheel over them still zooms the map.
+  $('code').addEventListener('wheel', e => { e.preventDefault(); app.canvas.dispatchEvent(new WheelEvent('wheel', e)) }, { passive: false })
   // Reduced motion: no flights, the view cuts to where it goes.
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const motion = () => { cam.maxFlightMs = reduced.matches ? 0 : 700 }
@@ -565,16 +565,16 @@ async function main() {
   addEventListener('pointerdown', () => { problemFocus = null }, true)
   let controls: ReturnType<typeof installControls>
   /**
-   * How far the wheel may zoom in at a screen point: a file until its code reads comfortably (or,
-   * with no code to show, to a screen and a half); empty space in a card until that card is a
+   * How far the wheel may zoom in at a screen point: a file until its code reads at full size across
+   * the view (or, with no code to show, to a screen and a half); empty space in a card until that card is a
    * screen and a half wide, so a wheel on a gutter never dives into nothing. Pointing at a card
    * inside goes on.
    */
   const zoomLimit = (sx: number, sy: number) => {
     const i = renderer.pick(sx, sy)
     if (i > 0 && !tree.children[i].length) {
-      const font = code.fontOf(i)
-      if (font) return (cam.z * MAX_READ_PX) / font
+      const room = code.room(i)
+      if (room) return cam.z * room
     }
     // Empty space in a container: on until its smallest card is most of a screen wide, so the
     // wheel never strands you in a gap, yet always reaches readable names.
@@ -603,17 +603,41 @@ async function main() {
   let reading: { id: string; line: number } | null = null
   const reader = new Reader()
   reader.onLine = line => { if (reading) reading.line = line }
-  // Closed, the panels it hid come back (a phone's sheet): what the reader asked to see is framed for them.
-  reader.onClose = () => { reading = null; document.body.classList.remove('reading'); $('stage').inert = false; app.canvas.focus({ preventScroll: true }); requestAnimationFrame(refit) }
+  /** Where a file read in place was opened from: the camera to return to, and its card. */
+  let readFrom: { i: number; cam: [number, number, number] } | null = null
+  // Closed, the panels it hid come back (a phone's sheet): what the reader asked to see is framed for
+  // them. Read in place, the map returns exactly where it was, the line last read where the reader left it.
+  reader.onClose = at => {
+    reading = null; document.body.classList.remove('reading'); $('stage').inert = false; app.canvas.focus({ preventScroll: true })
+    const from = readFrom
+    readFrom = null
+    code.press(0)
+    requestAnimationFrame(() => {
+      refit()
+      if (!from) return
+      cam.stop()
+      cam.set(...from.cam)
+      // The line last read where the reader left it, or just above a sheet the panel now opens over it.
+      const sheet = !details.hidden && innerWidth < 1100 ? details.getBoundingClientRect().top : innerHeight
+      if (at) code.pin(from.i, at.line, Math.min(at.y, sheet - READ_LH * 3) - app.canvas.getBoundingClientRect().top)
+    })
+  }
   /**
    * Reads card i's file at a line: the card is selected and framed among its neighbours, and its
    * code opens over the map in one scrolling column. Double-click, Enter, Read code and a cited
-   * line all come here.
+   * line all come here. Offered on the map (`here`: the caption names it), it is read in place: the
+   * camera stays, the reader grows out of the reading column, and closing returns to that camera.
    */
-  const openCode = async (i: number, line: number) => {
+  const openCode = async (i: number, line: number, here: Offer | null) => {
     const path = tree.els[i]?.metadata?.path
     if (i <= 0 || !path) return
-    if (renderer.selected !== i) controls.goSelect(i)
+    code.press(0)
+    if (here) {
+      readFrom = { i, cam: [cam.x, cam.y, cam.z] }
+      cam.stop()
+      // Where the panel is a sheet over the map, selecting would cover the code being read.
+      if (renderer.selected !== i && innerWidth >= 1100) select(i)
+    } else if (renderer.selected !== i) controls.goSelect(i)
     // Fetching and preparing a big file takes a moment; say so at once.
     // The map under the reader takes no focus or keys while the code covers it.
     $('stage').inert = true
@@ -630,8 +654,21 @@ async function main() {
       if (p > 0) controls.goSelect(p)
       else if (p === 0) { select(-1); fit(0) }
     }
-    reader.open(path, tree.els[i].title, tree.els[tree.parent[i]].title, line, src, () => void openCode(i, line))
+    // The column's place in screen px, as the reader measures itself.
+    const c = app.canvas.getBoundingClientRect(), at = here?.at ?? null
+    const from = at && { y: at.y + c.top, x: at.x + c.left, box: { x0: at.box.x0 + c.left, y0: at.box.y0 + c.top, x1: at.box.x1 + c.left, y1: at.box.y1 + c.top } }
+    reader.open(path, tree.els[i].title, tree.els[tree.parent[i]].title, line, src, () => void openCode(i, line, null), from)
   }
+  /** Reads card i's file: in place when the map offers it now, else from where its part starts. */
+  const read = (i: number) => {
+    const o = code.offer()
+    void (o?.i === i ? openCode(i, o.line, o) : openCode(i, startOf(i), null))
+  }
+  // A cited line's glyph opens the arrow it is evidence for; where the reader hides the panel, it closes first.
+  const cite = (x: Cite) => { if (reader.isOpen && innerWidth < 1100) reader.close(); actions.inspect(x.s, x.t) }
+  code.onRead = read
+  code.onCite = cite
+  reader.onCite = cite
   /** Opens the page at another view of this map, at a place: Requests for an endpoint, Architecture for a part. */
   // The page it opens puts keyboard focus on what it opens at, as a selection here would.
   const cross = (to: string | null, w: PlaceWords) => {
@@ -654,7 +691,7 @@ async function main() {
   const actions: PanelActions = {
     go: j => controls.goSelect(j),
     // A file this view does not show (a scheduled job, from Requests) opens in Architecture.
-    openPath: (path, line, near) => { const j = cardOf(path, near); if (j > 0) void openCode(j, line); else if (view === 'requests') cross(null, { at: null, file: path, line }) },
+    openPath: (path, line, near) => { const j = cardOf(path, near); if (j > 0) void openCode(j, line, null); else if (view === 'requests') cross(null, { at: null, file: path, line }) },
     part: id => { if (view === 'requests') return cross(null, { at: id }); const j = tree.byId.get(id) ?? -1; if (j > 0) controls.goSelect(j) },
     callingPages: async id => { const ids = (await pageCalls()).get(id) ?? []; const t = new Map(archEls().map(e => [e.id, e.title])); return ids.map(p => ({ id: p, title: t.get(p) ?? p })) },
     source: path => {
@@ -662,7 +699,7 @@ async function main() {
       // A failed read is not kept: the next selection asks again.
       return sources.get(path)!
     },
-    read: j => void openCode(j, startOf(j)),
+    read,
     inspect: (a, b) => { pickEdge({ s: a, t: b }, { rels: relationsAcross(tree, a, b) }); focusHeading() },
     enter: j => controls.enterPlace(j),
     endpoint: id => openEndpoint(id),
@@ -766,7 +803,7 @@ async function main() {
     let problemRow: HTMLElement | null | undefined = null
     if (renderer.lens?.name === 'changed') { renderChanges(details, tree, { select: j => controls.goSelect(j), inspect: actions.inspect }); problemsPlace = -1 }
     else {
-      renderOutline(details, tree, here, j => renderer.relationsOf(j), j => controls.goSelect(j), surfaceLead(tree, here, surface, actions))
+      renderOutline(details, tree, here, j => renderer.relationsOf(j), j => controls.goSelect(j), read, surfaceLead(tree, here, surface, actions))
       // The problems listed here; the row of the one just left takes focus back.
       // The problem being returned to, else the one its run started from; else the row that had focus.
       const wanted = problems && problemFocus ? [findProblem(tree, problems, problemFocus), findProblem(tree, problems, originKey)] : [focusedProblem]
@@ -1114,7 +1151,7 @@ async function main() {
     return { at: v.selected, in: v.here, file: path, line: r?.line, lens: renderer.lens?.name ?? null, req: view === 'requests' ? null : undefined }
   }, () => cam.w)
   controls = installControls({
-    app, tree, world, cam, renderer, minimap, lenses, coupling, setLens, select, fit, now, zoomLimit, zoomFloor, read: i => void openCode(i, startOf(i)), rows: () => rows, places, pickEdge, edgeOpen, stepProblem, focusPanel: () => focusHeading(), closeTop: () => { if (!reader.isOpen) return false; reader.close(); return true },
+    app, tree, world, cam, renderer, minimap, lenses, coupling, setLens, select, fit, now, zoomLimit, zoomFloor, read, code, rows: () => rows, places, pickEdge, edgeOpen, stepProblem, focusPanel: () => focusHeading(), closeTop: () => { if (!reader.isOpen) return false; reader.close(); return true },
     api: () => surface.api, requests: view === 'requests', endpoint: id => openEndpoint(id), list: f => showApi(f), showFeature,
   })
   resize()
@@ -1194,7 +1231,7 @@ async function main() {
     if (target > 0) select(target)
     const framed = inside > 0 ? inside : target
     if (framed > 0) setFrame(framed)
-    if (target > 0 && file && line) void openCode(target, line)
+    if (target > 0 && file && line) void openCode(target, line, null)
     places.update(controls.view())
     // Arrived from another view by a pick in the panel or search: focus is on what was picked.
     let crossed = false
@@ -1449,7 +1486,7 @@ async function main() {
     cam.step(t, dt)
     stepMorph(t)
     last = renderer.frame(t)
-    code.update(renderer.codeSlots, cam.w, cam.h)
+    code.update(renderer.codeSlots, cam.w, cam.h, renderer.pointer)
     const path = renderer.breadcrumb()
     // Reading a file on the map, the minimap steps back: still there to click, no longer over the code.
     const here = path[path.length - 1] ?? 0
@@ -1524,7 +1561,7 @@ async function main() {
       get problems() { return problems }, get problemAt() { return problemAt }, openProblem,
       /** Which pages call which endpoints: an open feature's panel is drawn for the last time once this settles. */
       pageCalls,
-      fit, safeTop, fly: (i: number) => controls.go(i), select, setLens, unhover: () => { renderer.pointer = null }, last: () => last, id: (s: string) => tree.byId.get(s) ?? -1,
+      code, fit, safeTop, fly: (i: number) => controls.go(i), select, setLens, unhover: () => { renderer.pointer = null }, last: () => last, id: (s: string) => tree.byId.get(s) ?? -1,
       frames: () => ({ cpu: values(cpu), delta: values(delta) }),
       resetFrames: () => { cpu.k = delta.k = 0; cpu.full = delta.full = false },
       /** Recording: stop real time, then advance the scene by exact steps. */

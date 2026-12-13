@@ -258,8 +258,40 @@
     #code { position: fixed; top: 0; left: 0; right: 0; bottom: 0; pointer-events: none; overflow: hidden; }
     .code { position: absolute; overflow: hidden; background: rgba(3, 6, 12, 0.7); border-radius: 6px; }
     .code[hidden] { display: none; }
-    .code-cap { position: absolute; padding: 4px 10px; border-radius: 6px; background: rgba(9, 12, 20, 0.92); border: 1px solid var(--line); color: var(--text); font: 13px ui-monospace, Consolas, monospace; white-space: nowrap; }
+    /* The one caption: the file the screen offers to read, where in it, and Read file. It takes the pointer; the code under it does not. */
+    .code-cap { position: absolute; z-index: 2; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px); padding: 3px 4px 3px 10px; border-radius: 8px; background: rgba(9, 12, 20, 0.94); border: 1px solid var(--line); color: var(--text); font: 13px ui-monospace, Consolas, monospace; white-space: nowrap; pointer-events: auto; overflow: hidden; }
     .code-cap[hidden] { display: none; }
+    .code-cap .cap-path { overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; min-width: 0; }
+    .code-cap .cap-at { color: var(--dim); flex: none; }
+    .code-cap .cap-read { flex: none; background: #f8fafc; color: #0b1220; border: 0; border-radius: 6px; padding: 4px 10px; font: 600 13px 'Segoe UI', system-ui, sans-serif; cursor: pointer; }
+    .code-cap .cap-read kbd { font: 11px ui-monospace, Consolas, monospace; margin-left: 6px; padding: 0 4px; border: 1px solid rgba(11, 18, 32, 0.35); border-radius: 4px; }
+    /* The wheel's push past the end of a reading column, toward reading: a bar filling along the caption's foot. */
+    .code-cap .cap-press { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: #f8fafc; transform-origin: 0 0; transform: scaleX(var(--press, 0)); }
+    .code-cap.pressing .cap-at::after { content: ' · keep scrolling to read'; color: var(--text); }
+    @media (pointer: coarse) { .code-cap .cap-read { min-height: 44px; padding: 0 14px; } .code-cap .cap-read kbd { display: none; } }
+    /* A reading column: one column at reading size, numbers in a gutter locked to the view's left edge. */
+    .code-read { position: absolute; overflow: hidden; background: rgba(3, 6, 12, 0.86); border-radius: 6px; }
+    .code-read[hidden] { display: none; }
+    .code-read .code-lines, .code-read .code-gut { position: absolute; font-family: ui-monospace, Consolas, monospace; color: #cbd5e1; white-space: pre; }
+    .code-read .code-lines span { display: block; padding-right: 2ch; }
+    .code-read .code-lines i { display: none; }
+    .code-read .code-lines em { font-style: normal; }
+    .code-read .code-lines .kw { color: #c4b5fd; } .code-read .code-lines .str { color: #86efac; } .code-read .code-lines .com { color: #8a99b0; font-style: italic; } .code-read .code-lines .num { color: #fdba74; } .code-read .code-lines .ty { color: #7dd3fc; }
+    .code-read .code-lines .mark { background: rgba(34, 211, 238, 0.07); }
+    .code-read .code-lines .cited { background: rgba(196, 181, 253, 0.16); }
+    .code-read .code-lines span b { margin-left: 2ch; padding: 0 0.6ch; font-weight: 600; font-size: 0.8em; color: #67e8f9; border: 1px solid rgba(34, 211, 238, 0.5); border-radius: 4px; }
+    .code-read .code-lines .cited b { color: var(--runtime); border-color: rgba(196, 181, 253, 0.6); }
+    .code-read .code-gut { background: rgba(5, 8, 14, 0.96); color: var(--faint); text-align: right; box-sizing: border-box; padding-right: 1ch; border-right: 1px solid rgba(148, 163, 184, 0.14); }
+    .code-read .code-gut span { display: block; position: relative; }
+    .code-read .code-gut .cited { color: #cbd5e1; box-shadow: inset 3px 0 var(--runtime); }
+    /* A cited line's glyph: the arrow it is evidence for, a click away (→ from this file, ← into it). */
+    .code-read .code-gut .cite { position: absolute; left: 0.4ch; top: 0; font-weight: 700; color: var(--runtime); cursor: pointer; pointer-events: auto; }
+    .code-read .code-gut .cite + .cite { left: 1.6ch; }
+    .code-read .code-gut .cite:hover { color: #f8fafc; }
+    /* Unfolding from the miniature: the column opens out from the line under the pointer. */
+    .code-read.unfold { animation: unfold 0.24s cubic-bezier(.2, .7, .2, 1); }
+    @keyframes unfold { from { clip-path: inset(max(0px, calc(var(--a) - 14px)) 0 calc(100% - var(--a) - 14px) 0); opacity: 0.5; } to { clip-path: inset(0); opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .code-read.unfold { animation: none; } }
     /* Both are laid out at 16 px from the card's top-left and scaled; columns sit where the code view puts them. */
     .code pre, .code canvas { position: absolute; left: 0; top: 0; margin: 0; transform-origin: 0 0; }
     .code pre[hidden] { display: none; }
@@ -406,7 +438,7 @@
       .reader .reader-actions button { font-size: 0; min-width: 44px; min-height: 44px; padding: 0; }
       .reader .reader-copy::before { content: '⧉' / ''; font-size: 19px; }
       .reader .reader-copy.copied::before { content: '✓' / ''; color: var(--ok); }
-      .reader .reader-close::before { content: '✕' / ''; font-size: 15px; }
+      .reader .reader-close::before { content: 'Map' / ''; font-size: 13px; padding: 0 8px; }
     }
     @media (max-width: 1099px) { body.reading #details { display: none; } }
     .reader-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
@@ -424,8 +456,16 @@
     .reader-scroll { flex: 1; overflow: auto; }
     .reader-scroll:focus-visible { outline-offset: -2px; }
     body:not(.kbd) .reader-scroll:focus-visible { outline: none; }
-    .reader pre { margin: 0; padding: 8px 0 40vh; font: 13px/20px ui-monospace, Consolas, monospace; color: #cbd5e1; user-select: text; }
-    .reader pre span { display: block; white-space: pre; padding: 0 16px 0 8px; }
+    .reader pre { margin: 0; padding: 8px 0 40vh; font: 15px/22px ui-monospace, Consolas, monospace; color: #cbd5e1; user-select: text; }
+    .reader pre span { display: block; position: relative; white-space: pre; padding: 0 16px 0 34px; }
+    /* A cited line's glyph in the gutter's margin: the arrow it is evidence for (→ from this file, ← into it). */
+    .reader pre .cite { position: absolute; top: 1px; width: 14px; height: 20px; padding: 0; border: 0; background: none; color: var(--runtime); font: 700 13px/20px ui-monospace, Consolas, monospace; cursor: pointer; user-select: none; }
+    .reader pre .cite:hover, .reader pre .cite:focus-visible { color: #f8fafc; }
+    /* Says once that the wheel now scrolls the code, then goes. */
+    .reader-hint { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); padding: 6px 12px; border-radius: 8px; background: rgba(15, 23, 42, 0.96); border: 1px solid rgba(148, 163, 184, 0.35); color: #e2e8f0; font: 13px 'Segoe UI', system-ui, sans-serif; pointer-events: none; white-space: nowrap; animation: hintin 0.18s ease; }
+    .reader-hint[hidden] { display: none; }
+    @keyframes hintin { from { opacity: 0; transform: translate(-50%, -4px); } }
+    @media (prefers-reduced-motion: reduce) { .reader-hint { animation: none; } }
     .reader pre i { font-style: normal; color: var(--faint); margin-right: 2ch; user-select: none; }
     .reader pre em { font-style: normal; }
     .reader pre .kw { color: #c4b5fd; } .reader pre .str { color: #86efac; } .reader pre .com { color: #8a99b0; font-style: italic; } .reader pre .num { color: #fdba74; } .reader pre .ty { color: #7dd3fc; }
