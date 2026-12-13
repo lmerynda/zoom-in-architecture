@@ -4,14 +4,14 @@
 // Also: after a search, ] and Enter step from the selection's heading to what it uses; and a first
 // visit's one question, followed on a desktop, a phone and at 200%.
 // usage: node scripts/wire-test.mjs [outDir]   (dev server running)
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const outDir = process.argv[2] ?? 'shots/wire'
 const base = process.env.SPIKE_URL ?? 'http://localhost:5180/'
 mkdirSync(outDir, { recursive: true })
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   args: ['--window-size=1440,900', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],

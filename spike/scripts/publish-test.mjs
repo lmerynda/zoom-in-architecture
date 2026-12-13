@@ -4,7 +4,7 @@
 // and once the copy is gone the viewer still shows its code: it never reads the project.
 // Removes the copy and its import afterwards.
 // usage: node scripts/publish-test.mjs [outDir]   (dev server running)
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,7 +27,7 @@ const zoom = (...args) => {
 }
 let watcher
 
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   args: ['--window-size=1600,1000', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],

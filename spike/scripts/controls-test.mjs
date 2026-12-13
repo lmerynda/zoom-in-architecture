@@ -1,14 +1,14 @@
 // Black-box checks of the controls: few of them, each doing one thing, none acting behind a
 // dialog, readable text, and motion that is short and stops when asked.
 // usage: node scripts/controls-test.mjs [outDir]   (dev server running)
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const outDir = process.argv[2] ?? 'shots/controls'
 const base = process.env.SPIKE_URL ?? 'http://localhost:5180/'
 mkdirSync(outDir, { recursive: true })
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   // Software GL: headless Chrome on the GPU stalls mid-flight on some machines; these checks need no speed.

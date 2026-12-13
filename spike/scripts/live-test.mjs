@@ -1,7 +1,7 @@
 // End-to-end check of live mode: edit a LikeC4 file while the map is open, and verify the
 // open map updates in place. Restores the file afterwards.
 // usage: node scripts/live-test.mjs [outDir]   (dev server running)
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -11,7 +11,7 @@ const file = 'model/acme/model.c4'
 mkdirSync(outDir, { recursive: true })
 const original = readFileSync(file, 'utf8')
 
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   args: ['--window-size=1600,1000', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],

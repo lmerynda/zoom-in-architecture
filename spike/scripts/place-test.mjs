@@ -2,14 +2,14 @@
 // the browser's Back and Forward move between places, a view switch keeps the subject, and a file
 // opens to read in one scrolling column, at the line asked for.
 // usage: node scripts/place-test.mjs [outDir]   (dev server running)
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const outDir = process.argv[2] ?? 'shots/place'
 const base = process.env.SPIKE_URL ?? 'http://localhost:5180/'
 mkdirSync(outDir, { recursive: true })
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   // Software GL: headless Chrome on the GPU stalls mid-flight on some machines; these checks need no speed.

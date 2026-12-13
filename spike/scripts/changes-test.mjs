@@ -5,7 +5,7 @@
 // too), lights the cards and draws the new arrows green, and lists each change in the panel, a new
 // one a jump to its card or arrow. Publishes under a name of its own and removes only that import.
 // usage: node scripts/changes-test.mjs [outDir]   (dev server running; SPIKE_URL names it)
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,7 +26,7 @@ const zoom = (...args) => {
 }
 const map = JSON.parse(readFileSync('test/fixtures/polyglot-map.json', 'utf8'))
 
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   args: ['--window-size=1600,1000', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],

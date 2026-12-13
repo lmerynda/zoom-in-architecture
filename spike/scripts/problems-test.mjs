@@ -1,14 +1,14 @@
 // Black-box checks of the Problems view: the outline's list, a problem's arrow and why it is listed,
 // the warning mark on the map, ] and [ through problems, and where there are none.
 // usage: node scripts/problems-test.mjs [outDir]   (dev server running; SPIKE_URL names it)
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const outDir = process.argv[2] ?? 'shots/problems'
 const base = process.env.SPIKE_URL ?? 'http://localhost:5180/'
 mkdirSync(outDir, { recursive: true })
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   args: ['--window-size=1600,1000', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],

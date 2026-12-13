@@ -165,12 +165,14 @@ node scripts/place-test.mjs                                # checks places: the 
 node scripts/endpoints-test.mjs                            # checks the surface: the endpoint list, search, Serves, an endpoint's effects, features, places
 node scripts/live-test.mjs                                 # edits a model while the map is open, checks the live update
 node scripts/problems-test.mjs                             # checks the Problems list, a problem's arrow, the map's mark, ] and [
-node scripts/wire-test.mjs                                 # follows a wire on this repo's map: split, paired code, Esc and Back, a link, a phone; ] after a search
+node scripts/wire-test.mjs                                 # follows a wire on this repo's map: split, paired code, Esc and Back, a link, a phone; ] after a search; the first visit on a desktop, a phone and at 200%
 node scripts/publish-test.mjs                              # publishes a map like an agent, edits the repo, checks the map follows
 node scripts/changes-test.mjs                              # publishes a fixture twice, checks what changed: count, lens, green arrows, list
 node scripts/traces-test.mjs                               # publishes a fixture with a trace, checks pages and tests in the panels
 node scripts/record.mjs acme-controls code-dive            # frame-exact MP4s into shots/video/ (code-* scenes use this repo's map)
 ```
+
+Every one of these launches Chrome through `scripts/browser.mjs`, which runs one browser at a time on the machine: a run waits while another holds the lock folder (`ZOOM_BROWSER_LOCK`, else `zoom-browser.lock` in the temp folder), so suites from parallel worktrees take turns instead of sharing the CPU.
 
 `probe.mjs` drives Chrome (set `CHROME` to another binary), wheel-zooms from the overview into the deepest element, flies back out, pans the overview, and writes frame-time percentiles plus `window.__spike.gpu` so you can see which GPU rendered.
 
