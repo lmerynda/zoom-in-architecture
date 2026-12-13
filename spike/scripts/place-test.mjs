@@ -301,7 +301,7 @@ try {
     s.select(-1)
     // Nothing pointed at: the caption names the file at the view's middle.
     s.unhover()
-    s.cam.set(r[i * 4] + r[i * 4 + 2] / 2, r[i * 4 + 1] + r[i * 4 + 3] * 0.7, (s.cam.w * 0.45) / r[i * 4 + 2])
+    s.cam.set(r[i * 4] + r[i * 4 + 2] / 2, r[i * 4 + 1] + r[i * 4 + 3] * 0.7, (s.cam.w * 0.32) / r[i * 4 + 2])
     // The caption of the frame before the move is not this one's.
     for (let k = 0; k < 3; k++) await new Promise(r => requestAnimationFrame(r))
     for (let k = 0; k < 120 && document.querySelector('.code-cap').hidden; k++) await new Promise(r => setTimeout(r, 50))
@@ -327,6 +327,10 @@ try {
   // Search to a part puts the old selection down: the panel, the address and a reload all name the
   // part found, and Back brings the old selection back.
   await open('model=knights-of-darkness&at=devtools')
+  await landed()
+  // The outline, asked for from the bar, is the panel that names the place found.
+  await page.evaluate(() => document.getElementById('outline').click())
+  await page.evaluate(i => window.__spike.select(i), await page.evaluate(() => window.__spike.id('devtools')))
   await landed()
   await page.evaluate(() => document.querySelector('#stage canvas').focus())
   await page.keyboard.press('/')
@@ -387,6 +391,10 @@ try {
   // still names that part, because the bar frames as the bar it is at rest.
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
   await open('model=knights-of-darkness&at=devtools')
+  await landed()
+  // The outline, asked for from the bar, is the panel that names the place found.
+  await page.evaluate(() => document.getElementById('outline').click())
+  await page.evaluate(i => window.__spike.select(i), await page.evaluate(() => window.__spike.id('devtools')))
   await landed()
   await page.mouse.move(200, 820)
   await page.evaluate(() => document.querySelector('#stage canvas').focus())

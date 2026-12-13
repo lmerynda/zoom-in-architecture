@@ -7,9 +7,9 @@ export interface ModelEntry { name: string; title: string; source: 'sample' | 'i
  * many models there are. A model with more than one view (its architecture, its requests) gets a
  * view switch in `views`, beside the lenses: like a lens, it is a way of looking at the open
  * model, not another model. Architecture has two layouts, as mapped and by coupling, in a Layout
- * menu beside it: the same cards, arranged another way.
+ * menu of its own (`layoutNav`): the same cards, arranged another way, chosen apart from the view.
  */
-export async function renderModelTabs(nav: HTMLElement, viewsNav: HTMLElement, current: string, n: string | null, view: string | null, coupling: boolean): Promise<ModelEntry | undefined> {
+export async function renderModelTabs(nav: HTMLElement, viewsNav: HTMLElement, layoutNav: HTMLElement, current: string, n: string | null, view: string | null, coupling: boolean): Promise<ModelEntry | undefined> {
   let entries: ModelEntry[] = []
   try { entries = await (await fetch(`${import.meta.env.BASE_URL}models/index.json?v=${Date.now()}`)).json() } catch { /* none extracted yet */ }
   const tab = (href: string, label: string, on: boolean, cls = '') => {
@@ -29,8 +29,9 @@ export async function renderModelTabs(nav: HTMLElement, viewsNav: HTMLElement, c
   const arch = `?model=${current}`
   viewsNav.replaceChildren(...(views.length ? [label('View'), tab(`${arch}${coupling ? '&layout=coupling' : ''}`, 'Architecture', !view), ...views.map(v => tab(`${arch}&view=${v}`, v[0].toUpperCase() + v.slice(1), view === v))] : []))
   // Architecture's layouts: every map but a synthetic one, which has no map to rank.
-  if (!view && current !== 'synthetic') viewsNav.append(label('Layout'), layoutMenu(arch, coupling))
+  layoutNav.replaceChildren(...(!view && current !== 'synthetic' ? [label('Layout'), layoutMenu(arch, coupling)] : []))
   viewsNav.hidden = !viewsNav.childElementCount
+  layoutNav.hidden = !layoutNav.childElementCount
 
   const heading = (s: string) => { const h = document.createElement('div'); h.className = 'menu-head'; h.textContent = s; return h }
   const menu = document.createElement('div')

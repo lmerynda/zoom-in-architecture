@@ -72,6 +72,9 @@ export class Places {
   moved(v: View) { if (this.fresh && !same(this.fresh, v, this.viewportW())) this.fresh = null }
 
   /** Back one place; false when this is the first place of the visit. */
+  /** Whether Back has a place of this visit to go to. */
+  get canBack() { return this.k > 0 }
+
   back(): boolean {
     if (this.k <= 0) return false
     history.back()

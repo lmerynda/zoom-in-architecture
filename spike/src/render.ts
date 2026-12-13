@@ -1444,6 +1444,20 @@ export class Renderer {
       for (let k = 2; k < p.length; k += 2) g.lineTo(p[k], p[k + 1])
       g.stroke({ width: 3.5, color: 0xffffff, alpha: 0.95, join: 'round', cap: 'round' })
     }
+    // A row of the panel under the pointer or focus: every drawn line between its two sides, and the far card.
+    const hot = this.hot
+    if (hot) {
+      const under = (root: number, n: number) => n === root || this.tree.isAncestor(root, n)
+      const color = hot.dir === 'in' ? IN : OUT
+      for (const l of this.lines) {
+        if (!((under(hot.a, l.s) && under(hot.b, l.t)) || (under(hot.b, l.s) && under(hot.a, l.t)))) continue
+        const p = l.pts
+        g.moveTo(p[0], p[1])
+        for (let k = 2; k < p.length; k += 2) g.lineTo(p[k], p[k + 1])
+        g.stroke({ width: 4, color: 0xffffff, alpha: 0.95, join: 'round', cap: 'round' })
+      }
+      line(this.rep(hot.b), 4, 2, color, 0.95)
+    }
     // One pulse runs along a followed arrow, from where it starts to where it goes, then stops.
     const p = this.pulseOn
     if (!p) return
@@ -1457,6 +1471,9 @@ export class Renderer {
       if (at) g.circle(at[0], at[1], r).fill({ color: 0xffffff, alpha: a * (1 - u * 0.6) })
     }
   }
+
+  /** The two sides of a panel row being pointed at, and its direction from `a`: lit on the map. */
+  hot: { a: number; b: number; dir: 'out' | 'in' } | null = null
 
   /** Removes everything this renderer drew, when a new model version replaces it. */
   destroy() {

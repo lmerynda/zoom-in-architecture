@@ -6,7 +6,7 @@ import { langOf, tokenize } from './syntax'
 import { installControls } from './controls/install'
 import { endpointsUnder, relationsAcross, stepRole, renderApi, renderDetails, renderEdge, renderFeature, renderLines, renderOutline, surfaceLead, type PanelActions, type PanelRows, type Surface } from './details'
 import { buildApi, callsIn, endpointOf, featureFacts, isPage, markedEntries, topCounts, type ApiFilter } from './endpoints'
-import { LensBar, ago } from './hud'
+import { BarFit, LensBar, ZoomBar, ago } from './hud'
 import { CARD_W, importance, layoutJobs, openScale, placeWorld, rankKey, ranks, siblingPartners, type LocalLayout, type World } from './layout'
 import { runLayout } from './layoutPool'
 import { buildLenses, type LensName } from './lens'
@@ -34,6 +34,8 @@ const view = new URLSearchParams(location.search).get('view')
 /** The Architecture view laid out by coupling instead of map order: a layout of the same model. */
 const coupling = !view && new URLSearchParams(location.search).get('layout') === 'coupling'
 const modelFile = view ? `${modelName}.${view}` : modelName
+/** Where the inspector is a bottom sheet (index.html says the same): a phone, or any narrow screen held upright. */
+const SHEET = '(max-width: 599px), (max-width: 1099px) and (orientation: portrait)'
 const TYPES_KEY = 'zoom.showTypes'
 
 /** After the breadcrumb, what an uploaded map was built from, so an old map does not pass for a current one. */
@@ -184,7 +186,7 @@ async function main() {
   const t0 = performance.now()
   // Whether the open model is a project's upload (not a sample), for its provenance in the breadcrumb.
   let uploaded = false, crumbsStale = false
-  void renderModelTabs($('models'), $('views'), modelName, new URLSearchParams(location.search).get('n'), view, coupling)
+  void renderModelTabs($('models'), $('views'), $('layout'), modelName, new URLSearchParams(location.search).get('n'), view, coupling)
     .then(entry => { uploaded = entry?.source === 'import'; crumbsStale = true })
   const model = await loadModel()
   // The current model version; live updates replace all four.
@@ -254,9 +256,11 @@ async function main() {
   const now = () => (manual ? simNow : performance.now())
 
   /**
-   * The camera that shows node i in the screen the panels leave free: below the top bar and the
-   * breadcrumb, left of the details panel, and beside or above the minimap, whichever leaves it
-   * larger. A container fills that space; a single file is shown among its neighbours.
+   * The screen's free frames, as [left, top, right, bottom]: below the bar, left of the inspector
+   * column (and a pinned one beside it), above a phone's sheet, and above or beside the minimap
+   * while it shows. A folded sheet frames as the head it is; one raised to full, as half, since a
+   * strip that thin frames nothing. The minimap waits while the whole map is in view: framing the
+   * whole map leaves it out, framing a part keeps clear of it, whatever it shows this moment.
    */
   /** The welcome stands at the foot on a narrow screen (CSS), so the map is framed above it; wide, it stands beside its connection. */
   const narrowIntro = () => innerWidth < 1100
@@ -281,22 +285,18 @@ async function main() {
     box.style.top = `${at[1]}px`
     box.style.bottom = 'auto'
   }
-  /** The screen's free frames, as [left, top, right, bottom]: below the bar, beside or above the panel, beside or above the minimap. */
-  const freeFrames = () => {
+  const freeFrames = (whole = $('minimap').classList.contains('whole')) => {
     const W = cam.w, H = cam.h
     const box = (id: string) => { const e = document.getElementById(id); return e && !e.hidden && e.getClientRects().length ? e.getBoundingClientRect() : null }
-    const top = box('top'), panel = box('details'), mini = box('minimap'), hello = box('welcome')
+    const top = box('top'), panel = box('details'), pin = box('pinned'), mini = box('minimap'), hello = box('welcome')
     const t = Math.max(top?.bottom ?? 0, box('journey')?.bottom ?? 0) + 8
-    // A panel over the map (narrow: the bottom sheet) takes its share; a column beside it is off the map already.
-    // A folded sheet frames as the bar it is. So does an outline that is about to fold: a search
-    // that puts the selection down frames its find before the outline replaces the open sheet
-    // (its grip, folded, comes with the next redraw). An outline the reader opened stays open.
-    const d = $('details'), folding = d.classList.contains('outline') && !d.querySelector(':scope > .d-grip')
-    const sheet = panel && panel.top > H / 2 ? (d.classList.contains('collapsed') || folding ? { top: H - 46 } : panel) : null
-    const right = panel && !sheet && panel.left < W ? panel.left - 12 : W, bottom = Math.min(sheet ? sheet.top - 12 : H - 28, hello && narrowIntro() && hello.top > H / 2 ? hello.top - 12 : Infinity)
-    const over = mini && mini.left < W ? mini : null
-    const frames: [number, number, number, number][] = [[0, t, right, bottom]]
-    if (over && !panel) frames[0] = [0, t, right, over.top - 8]
+    const d = $('details'), sheetMode = matchMedia(SHEET).matches
+    const sheet = panel && sheetMode ? { top: d.classList.contains('collapsed') ? H - (d.querySelector<HTMLElement>(':scope > .d-grip')?.offsetHeight ?? 56) : d.classList.contains('full') ? H / 2 : panel.top } : null
+    const columns = [panel, pin].filter((p): p is DOMRect => !!p && !sheetMode && p.left < W)
+    const right = columns.length ? Math.min(...columns.map(p => p.left)) - 12 : W
+    const bottom = Math.min(sheet ? sheet.top - 12 : H - 28, hello && narrowIntro() && hello.top > H / 2 ? hello.top - 12 : Infinity)
+    const over = mini && mini.left < W && !whole ? mini : null
+    const frames: [number, number, number, number][] = [[0, t, right, over ? over.top - 8 : bottom]]
     if (over) frames.push([0, t, Math.min(right, over.left - 8), bottom])
     return frames
   }
@@ -306,9 +306,15 @@ async function main() {
   const frameFor = (i: number, w0: World = world, m: typeof morph = null) => {
     const r = w0.rect, W = cam.w, H = cam.h
     const scaleOf = (k: number) => (!m || m.wasOpen[k] ? openScale(w0, k) : openScale(m.to, k) * (r[k * 4 + 2] / m.to.rect[k * 4 + 2]))
-    const frames = freeFrames()
-    const fill = i === 0 ? 0.96 : tree.children[i].length ? 0.9 : 0.4
-    const w = r[i * 4 + 2], h = r[i * 4 + 3]
+    const frames = freeFrames(i === 0)
+    // The whole landscape takes about four fifths of its frame, a margin round it saying it is all there is.
+    const fill = i === 0 ? 0.82 : tree.children[i].length ? 0.9 : 0.4
+    // The whole map frames what is drawn on it, its cards, not the empty room its layout left round them.
+    let x0 = r[i * 4], y0 = r[i * 4 + 1], w = r[i * 4 + 2], h = r[i * 4 + 3]
+    if (i === 0 && tree.children[0].length) {
+      const k = tree.children[0], x1 = Math.max(...k.map(c => r[c * 4] + r[c * 4 + 2])), y1 = Math.max(...k.map(c => r[c * 4 + 1] + r[c * 4 + 3]))
+      x0 = Math.min(...k.map(c => r[c * 4])); y0 = Math.min(...k.map(c => r[c * 4 + 1])); w = x1 - x0; h = y1 - y0
+    }
     // A crowded level framed with a margin can come out too small to open: it uses the margin, up
     // to filling its frame, so its children are drawn with their names.
     const opens = i > 0 && tree.children[i].length ? (OPEN_A + 12) / (CARD_W * scaleOf(i)) : 0
@@ -339,7 +345,7 @@ async function main() {
       const z = Math.min(whole, Math.max(fill * whole, opens))
       if (z <= best.z) continue
       // The target's centre goes to the frame's centre.
-      best = { z, x: r[i * 4] + w / 2 - ((l + rr) / 2 - W / 2) / z, y: r[i * 4 + 1] + h / 2 - ((tt + bb) / 2 - H / 2) / z }
+      best = { z, x: x0 + w / 2 - ((l + rr) / 2 - W / 2) / z, y: y0 + h / 2 - ((tt + bb) / 2 - H / 2) / z }
     }
     return best
   }
@@ -555,7 +561,7 @@ async function main() {
   // since the details panel opens and closes and layout settles after the first frame.
   const measureHud = () => {
     // Both legends: the arrows' at the foot, the lens's under the bar.
-    renderer.hud = ['stats', 'minimap', 'help', 'details', 'arrows', 'lens-legend'].map(id => { const e = document.getElementById(id) ?? document.querySelector(`.${id}`); const r = e && !e.hidden ? e.getBoundingClientRect() : null; return r ? [r.x, r.y, r.width, r.height] : [0, 0, 0, 0] })
+    renderer.hud = ['stats', 'minimap', 'help', 'details', 'pinned', 'arrows', 'lens-legend', 'zoombar', 'thumb-back'].map(id => { const e = document.getElementById(id) ?? document.querySelector(`.${id}`); const r = e && !e.hidden ? e.getBoundingClientRect() : null; return r ? [r.x, r.y, r.width, r.height] : [0, 0, 0, 0] })
   }
   cam.resize(app.screen.width, app.screen.height)
   setWhole()
@@ -608,33 +614,104 @@ async function main() {
   // Selection: click a card to focus its relations; the panel lists them, each a jump.
   const details = $('details')
   /**
-   * Narrow, the panel is a bottom sheet with a grip: a button naming what the sheet holds that folds
-   * it to a bar and opens it again. The outline starts folded, so the map keeps the screen; a
-   * selection starts open. Folded, everything below the grip is hidden from pointer, Tab and screen
-   * reader alike, so a tap on the bar never lands on a row that slid under the finger.
+   * On a phone the panel is a bottom sheet with three heights: folded to its head, half the
+   * screen, and full. The head stays on top as it scrolls: what it holds (while folded), the way in
+   * (Read code, Enter: the panel's own primary button, never scrolled away), raise and lower, and
+   * Close. Dragging the head moves the sheet, settling on the nearest height. A selection opens it;
+   * the outline keeps the height it had. Folded, everything below the head is hidden from pointer,
+   * Tab and screen reader alike, so a tap on the head never lands on a row that slid under it.
    */
+  type SheetPos = 'collapsed' | 'half' | 'full'
+  const SHEET_POS: SheetPos[] = ['collapsed', 'half', 'full']
   let focusInPanel = false
   details.addEventListener('focusin', () => { focusInPanel = true })
   details.addEventListener('focusout', ev => { if (!details.contains(ev.relatedTarget as Node | null)) focusInPanel = false })
-  const setSheet = (open: boolean) => {
-    details.classList.toggle('collapsed', !open)
-    const g = details.querySelector<HTMLButtonElement>(':scope > .d-grip')
-    if (g) { g.setAttribute('aria-expanded', String(open)); g.querySelector('i')!.textContent = open ? 'Hide' : 'Show' }
+  const sheetPos = (): SheetPos => (details.classList.contains('collapsed') ? 'collapsed' : details.classList.contains('full') ? 'full' : 'half')
+  const setSheetPos = (pos: SheetPos) => {
+    // A sheet that changes height changes the map's room: what was framed is framed again in it.
+    if (pos !== sheetPos() && matchMedia(SHEET).matches) requestAnimationFrame(refit)
+    details.classList.toggle('collapsed', pos === 'collapsed')
+    details.classList.toggle('full', pos === 'full')
+    details.style.maxHeight = ''
+    const g = details.querySelector<HTMLElement>(':scope > .d-grip')
+    if (g) {
+      g.querySelector('.d-grip-title')!.setAttribute('aria-expanded', String(pos !== 'collapsed'))
+      g.querySelector<HTMLButtonElement>('.d-grip-up')!.disabled = pos === 'full'
+      g.querySelector<HTMLButtonElement>('.d-grip-down')!.disabled = pos === 'collapsed'
+    }
+    measureHud()
   }
+  /** Open (half, or full if it was full) or folded. */
+  const setSheet = (open: boolean) => setSheetPos(open ? (sheetPos() === 'full' ? 'full' : 'half') : 'collapsed')
+  const step = (d: 1 | -1) => setSheetPos(SHEET_POS[Math.max(0, Math.min(2, SHEET_POS.indexOf(sheetPos()) + d))])
+  /** What the panel held at its last redraw, so the outline keeps its height across redraws. */
+  let heldKind = ''
   const addGrip = () => {
     if (details.hidden || details.firstElementChild?.classList.contains('d-grip')) return
     const kind = details.querySelector('.d-kind')?.textContent ?? '', title = details.querySelector('h2')?.textContent ?? ''
-    const g = document.createElement('button')
+    const button = (cls: string, text: string, label: string) => { const b = document.createElement('button'); b.className = cls; b.type = 'button'; b.textContent = text; b.setAttribute('aria-label', label); b.title = label; return b }
+    const g = document.createElement('div')
     g.className = 'd-grip'
-    g.append(Object.assign(document.createElement('b'), { textContent: title }), Object.assign(document.createElement('span'), { textContent: kind }), document.createElement('i'))
-    g.setAttribute('aria-controls', 'details')
-    g.onclick = () => { setSheet(details.classList.contains('collapsed')); measureHud() }
+    const name = button('d-grip-title', '', `${title}: show or fold the panel`)
+    name.append(Object.assign(document.createElement('b'), { textContent: title }), Object.assign(document.createElement('span'), { textContent: kind }))
+    name.setAttribute('aria-controls', 'details')
+    name.onclick = () => setSheet(sheetPos() === 'collapsed')
+    g.append(name)
+    const primary = details.querySelector<HTMLButtonElement>('.d-actions button.primary')
+    if (primary) {
+      const act = button('d-grip-act', primary.textContent ?? '', primary.textContent ?? '')
+      act.onclick = () => primary.click()
+      g.append(act)
+    }
+    const up = button('d-grip-up', '▴', 'Raise the panel'), down = button('d-grip-down', '▾', 'Lower the panel'), close = button('d-grip-close', '✕', 'Close the panel')
+    up.onclick = () => step(1)
+    down.onclick = () => step(-1)
+    close.onclick = () => closePanel()
+    g.append(up, down, close)
+    // A press on the head itself (not on one of its buttons) shows or folds it, as its name does.
+    g.addEventListener('click', e => { if (e.target === g) setSheet(sheetPos() === 'collapsed') })
+    dragSheet(g)
     const wasFocused = focusInPanel && !details.contains(document.activeElement)
+    const isOutline = details.classList.contains('outline')
     details.prepend(g)
-    // A followed wire has the screen: the arrow it was opened from stays folded to its bar.
-    setSheet(!details.classList.contains('outline') && !wire.isOpen)
-    // A redraw of a folded sheet would drop focus to the page: it goes to the new grip.
-    if (wasFocused && details.classList.contains('collapsed')) g.focus({ preventScroll: true })
+    // The outline keeps its height across redraws, and comes back folded when a selection is put
+    // down, so the map is clear for the next pick; opened from the bar it opens at half. A followed
+    // wire has the screen: the arrow it was opened from stays folded to its head.
+    setSheetPos(wire.isOpen ? 'collapsed' : isOutline && heldKind === 'outline' ? sheetPos() : isOutline && heldKind === 'other' ? 'collapsed' : sheetPos() === 'full' ? 'full' : 'half')
+    heldKind = isOutline ? 'outline' : 'other'
+    // A redraw of a folded sheet would drop focus to the page: it goes to the new head.
+    if (wasFocused && details.classList.contains('collapsed')) name.focus({ preventScroll: true })
+  }
+  /** Dragging the head moves the sheet with the finger; let go, it settles on the nearest height. */
+  const dragSheet = (g: HTMLElement) => {
+    let from: { y: number; h: number; id: number } | null = null
+    // A drag that starts on the name is a drag: the press that ends it does not also fold the sheet.
+    let dragged = false
+    g.addEventListener('click', e => { if (dragged) { dragged = false; e.stopPropagation(); e.preventDefault() } }, true)
+    g.addEventListener('pointerdown', e => {
+      dragged = false
+      if ((e.target as Element).closest('button:not(.d-grip-title)')) return
+      from = { y: e.clientY, h: details.getBoundingClientRect().height, id: e.pointerId }
+      g.setPointerCapture(e.pointerId)
+    })
+    g.addEventListener('pointermove', e => {
+      if (!from || e.pointerId !== from.id || Math.abs(e.clientY - from.y) < 6) return
+      details.classList.remove('collapsed', 'full')
+      details.style.maxHeight = `${Math.max(56, Math.min(innerHeight - ($('top').offsetHeight + 8), from.h + from.y - e.clientY))}px`
+    })
+    const end = (e: PointerEvent) => {
+      if (!from || e.pointerId !== from.id) return
+      const moved = Math.abs(e.clientY - from.y)
+      from = null
+      if (moved < 6) { details.style.maxHeight = ''; return }
+      dragged = true
+      const h = details.getBoundingClientRect().height, full = innerHeight - $('top').offsetHeight - 8
+      const near = ([[56, 'collapsed'], [innerHeight * 0.5, 'half'], [full, 'full']] as [number, SheetPos][]).sort((a, b) => Math.abs(a[0] - h) - Math.abs(b[0] - h))[0][1]
+      setSheetPos(near)
+      requestAnimationFrame(refit)
+    }
+    g.addEventListener('pointerup', end)
+    g.addEventListener('pointercancel', end)
   }
   new MutationObserver(addGrip).observe(details, { childList: true })
   // Focus taken elsewhere (search, the map) cancels a problem row's pending return of focus.
@@ -854,6 +931,7 @@ async function main() {
     enter: j => controls.enterPlace(j),
     endpoint: id => openEndpoint(id),
     list: f => showApi(f),
+    hover: (a, b, dir) => { renderer.hot = b > 0 ? { a, b, dir } : null },
   }
   /** Laid out by coupling, why a card ranks where it does among its siblings. */
   const rankText = (i: number) => {
@@ -924,14 +1002,119 @@ async function main() {
   const showDetails = () => {
     rows = renderDetails(details, tree, j => renderer.relationsOf(j), renderer.selected, actions, rankText(renderer.selected), surface)
     if (coupling && renderer.selected > 0) inv.rankBox(details, renderer.selected)
+    renderer.hot = null
     outlined = -1
-    if (renderer.selected <= 0) return showOutline()
+    if (renderer.selected <= 0) { revealed = ''; return showOutline() }
     // An endpoint opened from the list leads back to it.
     if (backToList && tree.els[renderer.selected].id === backToList.id) {
       const f = backToList.filter
       backButton('Endpoints', () => showApi(f))
     }
+    reveal(renderer.selected)
   }
+  /**
+   * The inspector opening over the map keeps the selected card where the reader is looking: once
+   * the panel is up, the camera glides only as far as brings the card out from under it (a card
+   * too big for the space keeps its title in view). Nothing moves when it is clear already.
+   */
+  // By id: a live update renumbers the cards, and the same selection is not a new one.
+  let revealed = ''
+  const reveal = (i: number) => {
+    if (tree.els[i].id === revealed) return
+    revealed = tree.els[i].id
+    requestAnimationFrame(() => {
+      if (renderer.selected !== i || intended() === i || cam.flying || details.hidden) return
+      const [l, t, r, b] = freeFrames()[0]
+      const [x, y, w, h] = renderer.screenRectOf(i), m = 16
+      const shift = (lo: number, hi: number, a: number, size: number) => {
+        // Bigger than the space: moved only if hardly any of it is left in view, to show its start.
+        if (size + 2 * m > hi - lo) return Math.min(a + size, hi) - Math.max(a, lo) < 120 ? lo + m - a : 0
+        return a < lo + m ? lo + m - a : a + size > hi - m ? hi - m - (a + size) : 0
+      }
+      const dx = shift(l, r, x, w), dy = shift(t, b, y, h)
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
+      const vw = cam.w / cam.z, vh = cam.h / cam.z
+      cam.flyTo(cam.x - dx / cam.z - vw / 2, cam.y - dy / cam.z - vh / 2, vw, vh, now(), 1)
+    })
+  }
+  /** Whether the reader asked for the outline (the bar's Outline button): it stays until closed. */
+  let outlineOpen = false
+  const setOutline = (open: boolean) => {
+    outlineOpen = open
+    $('outline').setAttribute('aria-expanded', String(open))
+    outlined = -1
+    if (open && (renderer.selected > 0 || edgeOpen())) select(-1)
+    else if (renderer.selected <= 0 && !edgeOpen()) showOutline()
+  }
+  $('outline').onclick = () => setOutline(!(outlineOpen && !details.hidden && details.classList.contains('outline')))
+  /**
+   * Close (✕, or a phone sheet's head): what the panel holds is put down. An arrow or list goes,
+   * then the selection; the outline closes itself; the Changed list turns its lens off.
+   */
+  const closePanel = () => {
+    if (details.classList.contains('outline')) {
+      if (renderer.lens?.name === 'changed') setLens('structure')
+      if (outlineOpen) setOutline(false)
+    } else {
+      select(-1)
+    }
+    app.canvas.focus({ preventScroll: true })
+  }
+  /**
+   * Pin: the panel as it is now stays beside the inspector, its rows still live, while the
+   * selection moves on: two sides of a boundary compared without losing either. A wide screen only.
+   */
+  const pinned = $('pinned')
+  const unpin = () => { pinned.hidden = true; pinned.replaceChildren(); measureHud() }
+  const pin = () => {
+    const keep = [...details.children].filter(c => !c.classList.contains('d-grip'))
+    keep.find(c => c.classList.contains('d-head'))?.querySelector('.d-tools')?.remove()
+    const label = document.createElement('div')
+    label.className = 'd-pinned-label'
+    label.textContent = 'Pinned'
+    pinned.replaceChildren(label, ...keep)
+    const head = pinned.querySelector('.d-head')
+    const close = document.createElement('button')
+    close.textContent = '✕'
+    close.setAttribute('aria-label', 'Unpin')
+    close.title = 'Unpin'
+    close.onclick = () => { unpin(); details.querySelector<HTMLElement>('.d-pin')?.focus() }
+    const tools = document.createElement('div')
+    tools.className = 'd-tools'
+    tools.append(close)
+    head?.append(tools)
+    pinned.hidden = false
+    // The inspector draws the selection again, to be replaced by the next one.
+    revealed = tree.els[renderer.selected].id
+    showDetails()
+    measureHud()
+    controls.toast.show('Pinned: select another card to compare')
+  }
+  /** Each panel drawn gets its tools: Pin for a card, Close for all. */
+  const addTools = () => {
+    const head = details.querySelector(':scope > .d-head')
+    if (details.hidden || !head || head.querySelector('.d-tools')) return
+    const tools = document.createElement('div')
+    tools.className = 'd-tools'
+    if (renderer.selected > 0 && !details.classList.contains('outline') && !edgeOpen()) {
+      const p = document.createElement('button')
+      p.className = 'd-pin'
+      p.textContent = '⇲'
+      p.setAttribute('aria-label', 'Pin this panel to compare')
+      p.title = 'Pin this panel beside the next one, to compare'
+      p.onclick = pin
+      tools.append(p)
+    }
+    const x = document.createElement('button')
+    x.className = 'd-close'
+    x.textContent = '✕'
+    x.setAttribute('aria-label', 'Close the panel')
+    x.title = 'Close (Esc)'
+    x.onclick = closePanel
+    tools.append(x)
+    head.append(tools)
+  }
+  new MutationObserver(addTools).observe(details, { childList: true })
   /** A "← Back to …" at the head of the panel. */
   const backButton = (to: string, run: () => void) => {
     const b = document.createElement('button')
@@ -950,6 +1133,19 @@ async function main() {
     const focusedProblem = details.contains(document.activeElement) ? Number((document.activeElement as HTMLElement).dataset.problem ?? -1) : -1
     const was = outlinedBefore
     outlinedBefore = here
+    const said = here > 0 ? `In ${tree.els[here].title}: ${tree.children[here].length} inside` : `Whole map: ${tree.children[0].length} parts`
+    // Not asked for, the outline takes no room: the map is the whole window.
+    if (!outlineOpen && renderer.lens?.name !== 'changed') {
+      // Focus in the panel going away goes to the map, never to the page.
+      if (details.contains(document.activeElement)) app.canvas.focus({ preventScroll: true })
+      details.hidden = true
+      details.replaceChildren()
+      details.classList.add('outline')
+      problemsPlace = -1
+      heldKind = ''
+      if (here !== was) $('announce').textContent = said
+      return
+    }
     // Under the Changed lens the panel lists what changed since the upload before, wherever you are.
     let problemRow: HTMLElement | null | undefined = null
     if (renderer.lens?.name === 'changed') { renderChanges(details, tree, { go: k => inv.goChange(k), compare: on => inv.compare(on) }); problemsPlace = -1 }
@@ -967,13 +1163,13 @@ async function main() {
     if (problemRow) problemRow.focus()
     // Or, when that card is not listed here, the outline's heading: focus stays in the panel.
     else if (focused != null) {
-      const row = [...details.querySelectorAll<HTMLElement>('.d-outline button')].find(b => b.textContent === focused)
+      const row = [...details.querySelectorAll<HTMLElement>('.d-outline button, .d-problems > summary')].find(b => b.textContent === focused)
       const h = details.querySelector<HTMLElement>('h2')
       if (h) h.tabIndex = -1
       ;(row ?? h)?.focus({ preventScroll: true })
     }
     // A screen reader hears the place when it changes.
-    if (here !== was) $('announce').textContent = here > 0 ? `In ${tree.els[here].title}: ${tree.children[here].length} inside` : `Whole map: ${tree.children[0].length} parts`
+    if (here !== was) $('announce').textContent = said
   }
   /** The place the outline last named, to announce only a change of place. */
   let outlinedBefore = -1
@@ -1095,7 +1291,8 @@ async function main() {
     if (inPanel) focusHeading()
     return true
   }
-  const focusHeading = () => { const h = details.querySelector<HTMLElement>('h2'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); h.scrollIntoView({ block: 'nearest' }) } }
+  // With the panel gone (no outline asked for), focus goes to the map.
+  const focusHeading = () => { if (details.hidden) return app.canvas.focus({ preventScroll: true }); const h = details.querySelector<HTMLElement>('h2'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); h.scrollIntoView({ block: 'nearest' }) } }
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
   /**
    * Picks a line for the panel: what it carries and why, relation by relation. Several lines (a
@@ -1210,6 +1407,9 @@ async function main() {
     controls.leave()
     problemAt = k
     problemsOpen = true
+    // Problems are walked from the outline's list: it is there to come back to.
+    outlineOpen = true
+    $('outline').setAttribute('aria-expanded', 'true')
     problemFocus = null
     showProblem(k)
     $('announce').textContent = `Problem ${k + 1} of ${problems.list.length}: ${p.title}. ${p.why}`
@@ -1292,6 +1492,30 @@ async function main() {
     b.setAttribute('aria-pressed', String(on))
     b.onclick = () => setLens(on ? 'structure' : 'changed')
   }
+  /**
+   * Beside it, how many problems the map's structure has: a button that opens the outline on
+   * their list, at the whole map when the place you are in lists none.
+   */
+  const problemsChip = () => {
+    const n = problems?.list.length ?? 0, b = $('problems')
+    b.hidden = !n
+    if (!n) return
+    b.textContent = `${n} problem${n === 1 ? '' : 's'}`
+    b.title = 'List the problems in the map’s structure: cycles, uses against the grain, the heaviest couplings'
+    b.onclick = () => {
+      problemsOpen = true
+      setOutline(true)
+      outlined = -1
+      showOutline()
+      const list = () => details.querySelector<HTMLDetailsElement>('.d-problems')
+      if (!list()) { controls.go(0); return }
+      if (details.classList.contains('collapsed')) setSheet(true)
+      list()!.open = true
+      list()!.scrollIntoView({ block: 'nearest' })
+      details.querySelector<HTMLElement>('.d-problems > summary')?.focus({ preventScroll: true })
+      markProblems()
+    }
+  }
   // Lenses: strategy-game overlays colouring every card by one measure.
   const lenses = buildLenses(tree)
   const lensBar = new LensBar(lenses)
@@ -1308,6 +1532,18 @@ async function main() {
   lensBar.onPick = setLens
   lensBar.show(null)
   changesChip()
+  problemsChip()
+  // One row for the bar: what does not fit goes behind More, the least needed first.
+  const barFit = new BarFit($('top'), ['help', 'outline', 'lens', 'layout', 'views', 'changes', 'problems', 'models'].map(id => (id === 'lens' ? document.querySelector<HTMLElement>('.lensbar')! : $(id))))
+  barFit.fit()
+  const zoomBar = new ZoomBar({
+    fit: () => controls.go(0),
+    // About the middle of the map the panels leave free, eased as the wheel's zoom is.
+    zoom: k => { const [l, t, r, b] = freeFrames()[0], x = (l + r) / 2, y = (t + b) / 2; cam.zoomAt(x, y, k, zoomLimit(x, y), zoomFloor()) },
+  })
+  $('thumb-back').onclick = () => controls.back()
+  // The sheet's height, for what rides above it (Back).
+  new ResizeObserver(() => document.documentElement.style.setProperty('--sheet', `${matchMedia(SHEET).matches && !details.hidden ? details.getBoundingClientRect().height : 0}px`)).observe(details)
 
   const places = new Places(v => {
     const r = reading && (v.selected === reading.id || v.here === reading.id) ? reading : null
@@ -1585,8 +1821,10 @@ async function main() {
     lensBar.setLenses(lenses)
     lensBar.show(renderer.lens)
     outlined = -1
-    // The count of changes is the new model's.
+    // The count of changes is the new model's, and of problems; a pinned panel spoke of the old one.
     changesChip()
+    problemsChip()
+    unpin()
     minimap.tree = next; minimap.world = live; lastMini = ''; neighbourhood.tree = next; neighbourhood.world = live; neighbourhood.hide()
     code.reset(next)
     controls.swap({ tree: next, world: live, renderer })
@@ -1671,7 +1909,7 @@ async function main() {
     }).catch(e => console.error(e))
   })
   // A newly published map gets its tab without a reload.
-  import.meta.hot?.on('models:index', () => renderModelTabs($('models'), $('views'), modelName, new URLSearchParams(location.search).get('n'), view, coupling))
+  import.meta.hot?.on('models:index', () => renderModelTabs($('models'), $('views'), $('layout'), modelName, new URLSearchParams(location.search).get('n'), view, coupling))
 
 
 
@@ -1761,6 +1999,9 @@ async function main() {
     const whole = renderer.breadcrumb().length === 0 && cam.z <= (frameFor(0).z * 1.15)
     minimapEl.classList.toggle('whole', whole)
     if (!cam.flying && !overview.active) { places.update(controls.view()); viewLinks() }
+    zoomBar.show(cam.z, renderer.wholeZ || frameFor(0).z)
+    // Back under the thumb on a phone, once there is somewhere to go back to.
+    $('thumb-back').hidden = !matchMedia(SHEET).matches || !places.canBack
     measureHud()
   }, 250)
 
@@ -1777,7 +2018,7 @@ async function main() {
       get problems() { return problems }, get problemAt() { return problemAt }, openProblem, inv,
       /** Which pages call which endpoints: an open feature's panel is drawn for the last time once this settles. */
       pageCalls,
-      code, fit, safeTop, fly: (i: number) => controls.go(i), select, setLens, unhover: () => { renderer.pointer = null }, last: () => last, id: (s: string) => tree.byId.get(s) ?? -1,
+      code, fit, safeTop, freeFrames, fly: (i: number) => controls.go(i), select, setLens, unhover: () => { renderer.pointer = null }, last: () => last, id: (s: string) => tree.byId.get(s) ?? -1,
       frames: () => ({ cpu: values(cpu), delta: values(delta) }),
       resetFrames: () => { cpu.k = delta.k = 0; cpu.full = delta.full = false },
       /** Recording: stop real time, then advance the scene by exact steps. */

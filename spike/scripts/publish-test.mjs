@@ -165,7 +165,8 @@ try {
     await sleep(2800)
     const under = await page.evaluate(() => {
       const s = window.__spike, r = s.world.rect
-      const boxes = ['crumbs', 'top', 'minimap'].map(id => document.getElementById(id).getBoundingClientRect())
+      // The minimap waits, unseen, while the whole map is in view: the map may run under it then.
+      const boxes = ['crumbs', 'top', 'minimap'].map(id => document.getElementById(id)).filter(e => !e.classList.contains('whole') && getComputedStyle(e).display !== 'none').map(e => e.getBoundingClientRect())
       return s.tree.children[0].filter(i => {
         const [x, y] = s.cam.toScreen(r[i * 4], r[i * 4 + 1]), w = r[i * 4 + 2] * s.cam.z, h = r[i * 4 + 3] * s.cam.z
         return boxes.some(b => x < b.right && b.left < x + w && y < b.bottom && b.top < y + h)
@@ -244,19 +245,20 @@ try {
   const read = await page.evaluate(() => ({ dblclicks: window.__dblclicks, sel: window.__spike.renderer.selected, text: document.querySelectorAll('.reader pre > span').length }))
   check('double-clicking a file opens its code to read', fileAt.under === fileAt.f && read.dblclicks === 1 && read.sel === fileAt.f && read.text > 0, JSON.stringify({ ...fileAt, ...read }))
   await page.keyboard.press('Escape')
-  // On a wide screen the details panel is a column beside the map: it never covers a card, so
-  // selecting one moves nothing.
+  // On a wide screen the details panel is a column beside the map: it never covers the selected card.
+  // A card already clear of it stays where it is; one under it glides out, and only as far as needed.
   const column = await page.evaluate(async () => {
     const s = window.__spike, wait = ms => new Promise(res => setTimeout(res, ms))
     s.select(-1); s.unhover(); s.fit(0)
     await wait(1500)
     const before = [s.cam.x, s.cam.y, s.cam.z]
+    const pw = Math.min(380, Math.max(280, innerWidth * 0.26)), [x0, , w0] = s.renderer.screenRectOf(1), clearBefore = x0 + w0 <= innerWidth - pw - 24 - 12
     s.select(1)
-    await wait(800)
-    const panel = document.getElementById('details').getBoundingClientRect(), canvas = document.querySelector('#stage canvas').getBoundingClientRect()
-    return { panelLeft: panel.x, mapRight: canvas.right, still: [s.cam.x, s.cam.y, s.cam.z].every((v, k) => v === before[k]) }
+    await wait(1200)
+    const panel = document.getElementById('details').getBoundingClientRect(), [x, , w] = s.renderer.screenRectOf(1)
+    return { panelLeft: panel.x, cardRight: x + w, clearBefore, still: [s.cam.x, s.cam.y, s.cam.z].every((v, k) => v === before[k]), zoom: s.cam.z === before[2] }
   })
-  check('the details panel is beside the map, and selecting moves nothing', column.panelLeft >= column.mapRight && column.still, JSON.stringify(column))
+  check('the details panel never covers the selected card, and a card clear of it stays put', column.cardRight <= column.panelLeft + 1 && column.zoom && (column.still || !column.clearBefore), JSON.stringify(column))
   // Empty space says how to get back: deep in a card's empty corner a hint shows, and goes on the way out.
   const empty = await page.evaluate(async () => {
     const s = window.__spike, r = s.world.rect, i = s.id('server'), wait = ms => new Promise(res => setTimeout(res, ms))
@@ -383,7 +385,8 @@ try {
   // an endpoint's tables are under its Reads and writes.
   check('the view switch sits with the lenses, not among the models', await page.evaluate(() => {
     const views = document.querySelector('#views'), lenses = document.querySelector('.lensbar')
-    return !views.hidden && views.nextElementSibling === lenses && !document.querySelector('#models').textContent.includes('Requests')
+    // View, then Layout, then Colour by: the ways of showing the map side by side.
+    return !views.hidden && [views.nextElementSibling, views.nextElementSibling?.nextElementSibling].includes(lenses) && !document.querySelector('#models').textContent.includes('Requests')
   }))
   await page.evaluate(() => [...document.querySelectorAll('#views a')].find(a => a.textContent === 'Requests').click())
   await page.waitForFunction(() => location.search.includes('view=requests') && window.__spike?.ready, { timeout: 60000 })

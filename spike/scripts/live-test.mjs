@@ -102,7 +102,8 @@ try {
       await sleep(600)
     }
   }
-  const framing = id => page.evaluate(id => { const s = window.__spike, i = id ? s.id(id) : 0; return { cam: [s.cam.x, s.cam.y, s.cam.z], rect: s.renderer.screenRectOf(i).map(Math.round), w: s.cam.w, h: s.cam.h, panel: document.getElementById('details').getBoundingClientRect().left } }, id)
+  // The panel's left edge, or the window's right when no panel is open (the map is full width then).
+  const framing = id => page.evaluate(id => { const s = window.__spike, i = id ? s.id(id) : 0; return { cam: [s.cam.x, s.cam.y, s.cam.z], rect: s.renderer.screenRectOf(i).map(Math.round), w: s.cam.w, h: s.cam.h, panel: (d => d.hidden ? innerWidth : d.getBoundingClientRect().left)(document.getElementById('details')) } }, id)
   /** Opens the map at 1600×1000 with an update ready that adds three parts at the top, moving every card. */
   const fresh = async () => {
     await page.setViewport({ width: 1600, height: 1000 })

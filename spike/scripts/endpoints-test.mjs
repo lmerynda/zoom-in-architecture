@@ -33,7 +33,9 @@ const ready = async () => {
   await page.waitForFunction(() => window.__spike.renderer.surface != null, { timeout: 10000 }).catch(() => {})
   await sleep(500)
 }
-const open = async q => { await page.goto(`${base}?${q}`, { waitUntil: 'load' }); await ready() }
+// The outline, where the surface leads, is opened from the bar and stays until closed; a selection is kept.
+const outlineOn = async () => { await page.evaluate(() => { const s = window.__spike, at = s.renderer.selected; document.getElementById('outline').click(); if (at > 0) s.select(at) }); await sleep(200) }
+const open = async q => { await page.goto(`${base}?${q}`, { waitUntil: 'load' }); await ready(); await outlineOn() }
 const landed = async () => { await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 30000 }); await sleep(400) }
 const selected = () => page.evaluate(() => { const s = window.__spike, i = s.renderer.selected; return i > 0 ? s.tree.els[i].id : null })
 const query = () => page.evaluate(() => Object.fromEntries(new URLSearchParams(location.search)))
@@ -58,7 +60,7 @@ const showFeature = async name => {
   check(`the ${name} panel is open`, await page.evaluate(f => document.querySelector('#details h2')?.textContent === f, name))
 }
 const clickText = (sel, text) => page.evaluate((sel, text) => { const b = [...document.querySelectorAll(sel)].find(x => x.textContent.startsWith(text)); b?.click(); return !!b }, sel, text)
-const crossed = async view => { await page.waitForFunction(v => (new URLSearchParams(location.search).get('view') ?? '') === v && window.__spike?.ready, { timeout: 60000 }, view); await ready() }
+const crossed = async view => { await page.waitForFunction(v => (new URLSearchParams(location.search).get('view') ?? '') === v && window.__spike?.ready, { timeout: 60000 }, view); await ready(); await outlineOn() }
 
 try {
   // 1. From a cold map, the API in one press: the welcome counts the endpoints and lists them all.
@@ -100,7 +102,11 @@ try {
   check('Esc in the words clears them first', (await panel()).rows.length === 3)
   await page.keyboard.press('Escape')
   await sleep(200)
-  check('a second Esc puts the list down: the outline is back, focus on its heading', (await panel()).kind === 'Whole map' && await page.evaluate(() => document.activeElement === document.querySelector('#details h2')))
+  // The outline was not asked for: the list goes and the map takes its room back.
+  check('a second Esc puts the list down and the panel with it, focus on the map', await page.evaluate(() => document.getElementById('details').hidden && document.activeElement === document.querySelector('#stage canvas')))
+  await page.evaluate(() => document.getElementById('outline').click())
+  await sleep(200)
+  check('the outline, opened from the bar, is the whole map’s',(await panel()).kind === 'Whole map')
 
   // Reachable from the default view: the whole map's outline leads with the surface.
   const outline = await page.evaluate(() => [...document.querySelectorAll('#details .d-surface button')].map(b => b.textContent))
@@ -116,7 +122,10 @@ try {
   await open(`${map}&at=backend.market.offers.marketController`)
   await landed()
   const serves = await page.evaluate(() => {
-    const d = document.getElementById('details'), first = d.querySelector('.d-file').nextElementSibling
+    // Under the head's way in and its stat row (and a rank line), the panel's first section.
+    const d = document.getElementById('details')
+    let first = d.querySelector('.d-stats').nextElementSibling
+    while (first?.classList.contains('d-rank')) first = first.nextElementSibling
     return { lead: first?.querySelector('h3')?.textContent, rows: [...first.querySelectorAll('.d-ep b')].map(b => b.textContent) }
   })
   check('a controller\'s panel leads with Serves, its routes in file order', serves.lead === 'Serves · 5' && serves.rows.join() === '/market/create,/market/allies,/market/{resource},/market/{id}/buy,/market/{id}/withdraw', JSON.stringify(serves))
@@ -338,6 +347,7 @@ try {
   page.on('request', slow)
   await page.goto(`${base}?${map}`, { waitUntil: 'load' })
   await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+  await outlineOn()
   await page.evaluate(() => [...document.querySelectorAll('#details .d-outline button')].find(b => b.querySelector('b').textContent === 'Game server').focus())
   await page.keyboard.press('Enter')
   await sleep(3500)
