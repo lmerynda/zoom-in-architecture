@@ -477,7 +477,7 @@
     #travel { white-space: nowrap; overflow: hidden; gap: 10px; text-align: left; background: var(--panel); border: 1px solid var(--line); color: var(--dim); border-radius: 10px; padding: 8px 12px; font: inherit; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
     #travel:hover { color: var(--text); border-color: rgba(226, 232, 240, 0.4); }
     /* Toast */
-    .toast { position: fixed; z-index: 50; left: 50%; bottom: 96px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none; display: flex; gap: 10px; align-items: center; background: rgba(10, 14, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); color: #e2e8f0; padding: 9px 14px; border-radius: 10px; font-size: 13px; transition: opacity 0.18s, transform 0.18s; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); }
+    .toast { position: fixed; z-index: 50; left: 50%; bottom: 96px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none; display: flex; gap: 10px; align-items: center; background: rgba(10, 14, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); color: #e2e8f0; padding: 9px 14px; border-radius: 10px; font-size: 13px; transition: opacity 0.18s, transform 0.18s; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); max-width: min(560px, calc(100vw - 24px)); width: max-content; }
     .toast.show { opacity: 1; transform: translate(-50%, 0); }
     /* Palette */
     .palette { position: fixed; z-index: 30; left: 50%; top: 14vh; transform: translate(-50%, 0); width: min(680px, 90vw); background: #090c14; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 14px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7); overflow: hidden; }

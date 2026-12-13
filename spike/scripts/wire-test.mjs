@@ -1,7 +1,8 @@
 // Checks following a wire on this repo's own map: a click on the HTTP arrow between the viewer and
 // its service splits it into its calls, a call opens on its two cited lines side by side, Esc and
 // Back fold it up a step at a time to the same camera, a link reopens it, and a phone stacks it.
-// Also: after a search, ] and Enter step from the selection's heading to what it uses.
+// Also: after a search, ] and Enter step from the selection's heading to what it uses; and a first
+// visit's one question, followed on a desktop, a phone and at 200%.
 // usage: node scripts/wire-test.mjs [outDir]   (dev server running)
 import puppeteer from 'puppeteer-core'
 import { mkdirSync } from 'node:fs'
@@ -74,7 +75,9 @@ try {
   const j = st.strands.findIndex(t => t.startsWith("reads a file's uploaded source"))
   check('the call that reads source is listed', j >= 0, JSON.stringify(st.strands))
   await page.evaluate(j => document.querySelectorAll('.wire .w-strand')[j].click(), j)
-  await sleep(1200)
+  // Each end's source arrives on its own request: wait for both, not a guess at how long that takes.
+  await page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length === 2, { timeout: 15000 }).catch(() => {})
+  await sleep(600)
   st = await state()
   check('a call opens on the line that makes it and the line that answers it', st.panes[0]?.startsWith('spike/src/code.ts:230') && st.panes[1]?.startsWith('spike/vite.config.ts:107'), JSON.stringify(st.panes))
   check('both cited lines are marked', st.at.includes('230') && st.at.includes('107'), JSON.stringify(st.at))
@@ -168,6 +171,43 @@ try {
   await landed()
   const after = await page.evaluate(() => window.__spike.tree.els[window.__spike.renderer.selected]?.id)
   check('after a search, ] steps to what the file uses and Enter goes there', before === 'viewer.code.code' && target > 0 && after && after !== before, JSON.stringify({ before, target, after }))
+
+  // A first visit asks one question about the best-cited link, and Follow answers it; on a phone and at 200% too.
+  const firstVisit = async () => {
+    await page.goto(`${base}?model=zoom-in-architecture`, { waitUntil: 'load' })
+    await page.evaluate(() => { localStorage.clear(); sessionStorage.clear() })
+    await page.goto(`${base}?model=zoom-in-architecture`, { waitUntil: 'load' })
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await sleep(1500)
+    return page.evaluate(() => {
+      const w = document.getElementById('welcome'), r = w.getBoundingClientRect(), b = w.querySelector('.follow')?.getBoundingClientRect()
+      const hit = b && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)
+      return { shown: !w.hidden, q: w.querySelector('.w-question')?.textContent, inside: r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1, reachable: !!hit && hit.closest('.follow') !== null }
+    })
+  }
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    const w = await firstVisit()
+    check(`on ${label}, a first visit asks how the viewer talks to its service, inside the screen, Follow in reach`, w.shown && w.q === 'How does Viewer talk to Viewer service?' && w.inside && w.reachable, JSON.stringify(w))
+    await shot(`05-first-${label.replace('%', 'pct')}`)
+    await page.click('#welcome .follow')
+    await sleep(1500)
+    const followed = await state()
+    const after = await page.evaluate(() => {
+      const b = document.querySelector('.wire .w-strand')?.getBoundingClientRect()
+      const hit = b && document.elementFromPoint(b.left + b.width / 2, Math.min(b.top + b.height / 2, innerHeight - 2))
+      return { welcome: !document.getElementById('welcome').hidden, seen: localStorage.getItem('zoom.introSeen'), firstCallInReach: !!hit && hit.closest('.w-strand') !== null }
+    })
+    check(`on ${label}, the first call is in reach, not under the panel`, after.firstCallInReach, JSON.stringify(after))
+    check(`on ${label}, Follow opens the link's 4 calls and puts the welcome away for good`, followed.open && followed.strands.length === 4 && !after.welcome && after.seen === '1', JSON.stringify({ strands: followed.strands, ...after }))
+    await shot(`06-followed-${label.replace('%', 'pct')}`)
+  }
+  await page.setViewport({ width: 1440, height: 900 })
+  await firstVisit()
+  await page.click('#welcome .ok')
+  await sleep(600)
+  const freely = await page.evaluate(() => ({ welcome: !document.getElementById('welcome').hidden, wire: !!document.querySelector('.wire:not([hidden])'), seen: localStorage.getItem('zoom.introSeen') }))
+  check('Explore freely puts the welcome away without opening anything', !freely.welcome && !freely.wire && freely.seen === '1', JSON.stringify(freely))
 
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {

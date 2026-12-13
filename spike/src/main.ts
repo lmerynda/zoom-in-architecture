@@ -602,7 +602,8 @@ async function main() {
     g.onclick = () => { setSheet(details.classList.contains('collapsed')); measureHud() }
     const wasFocused = focusInPanel && !details.contains(document.activeElement)
     details.prepend(g)
-    setSheet(!details.classList.contains('outline'))
+    // A followed wire has the screen: the arrow it was opened from stays folded to its bar.
+    setSheet(!details.classList.contains('outline') && !wire.isOpen)
     // A redraw of a folded sheet would drop focus to the page: it goes to the new grip.
     if (wasFocused && details.classList.contains('collapsed')) g.focus({ preventScroll: true })
   }
@@ -1282,9 +1283,9 @@ async function main() {
   /** The steps of a followed first link, said as they are taken. */
   const coachStep = (to: WireState | null) => {
     if (!guiding) return
-    if (to && to.call == null) controls.toast.show('Each strand is one call', 'pick one to see the code on both ends')
-    else if (to) controls.toast.show('The call, and what answers it', 'Esc goes back a step at a time')
-    else { guiding = false; controls.toast.show('Back where you started', 'scroll for depth, click arrows to cross · ? lists the rest') }
+    if (to && to.call == null) controls.toast.show('Each strand is one call: pick one to see the code on both ends')
+    else if (to) controls.toast.show('The call, and what answers it · back a step at a time', 'Esc')
+    else { guiding = false; controls.toast.show('Back where you started: scroll for depth, click an arrow to follow it · every control', '?') }
   }
   refreshSurface()
   intro()
