@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Camera, flight } from './camera'
 import { CARD_H, CARD_W, cardH, cardW, centreOut, contentBox, GUTTER, importance, lanePlace, layoutJobs, openScale, TYPE_H, placeWorld, rankKey, ranks, siblingPartners, spans, STRETCH, toLocal, toWorldX, toWorldY, type LocalLayout } from './layout'
 import { aggregateEdges, arrowLabel, plainDoc, ranInTests, Tree, type ModelJson } from './model'
-import { citedLines, codeBox, codeLayout, holdMinimap, lineHtml, linePoint, parseMarks, splitLines, viewWindow } from './code'
+import { citedLines, citesOf, codeBox, codeLayout, columnTop, holdMinimap, lineHtml, linePoint, newspaperLine, parseMarks, splitLines, viewWindow } from './code'
 import { langOf, tokenize, type LineState } from './syntax'
 import { formOf, glyphOf } from './icons'
 import { along, breaks, clipToScreen, dashes, fitText, junctions, landmark, repeatsNearby, seenText as cardSeen, shortText, storeCap, titlePx, weightTier } from './render'
@@ -767,8 +767,49 @@ describe('code view', () => {
       relations: [{ source: 'a', target: 'b', title: '', evidence: [{ at: 'src/a.ts:3', line: 3, code: '' }, { at: 'src/a.ts:7-8', line: 7, code: '' }, { at: 'gone.ts:1', line: 1, code: null }] }],
     })
     const c = citedLines(t)
-    expect([...c.get('src/a.ts')!]).toEqual([3, 7, 8])
+    expect([...c.get('src/a.ts')!]).toEqual([[3, [0]], [7, [0]], [8, [0]]])
     expect(c.has('gone.ts')).toBe(true)
+  })
+
+  it('gives each cited line one glyph per arrow, pointing the way it runs from the file', () => {
+    const t = new Tree({
+      name: 'm', elements: [el('a', null), { ...el('a.f', 'a'), title: 'Fetcher' }, el('b', null), el('c', null)],
+      relations: [
+        { source: 'a.f', target: 'b', title: 'GET /x', evidence: [{ at: 'f.ts:4', line: 4, code: '' }, { at: 'f.ts:9', line: 9, code: '' }] },
+        { source: 'a.f', target: 'b', title: 'POST /x', evidence: [{ at: 'f.ts:4', line: 4, code: '' }] },
+        { source: 'c', target: 'a', title: '', evidence: [{ at: 'f.ts:9', line: 9, code: '' }] },
+      ],
+    })
+    const f = t.byId.get('a.f')!, lines = citedLines(t).get('f.ts')
+    expect([...lines!]).toEqual([[4, [0, 1]], [9, [0, 2]]])
+    const g = citesOf(t, f, lines)
+    // Two relations between the same cards are one arrow; a file inside the arrow's end is cited coming in.
+    expect(g.get(4)!.map(c => [c.out, c.label])).toEqual([[true, 'Open the arrow Fetcher → b: GET /x']])
+    expect(g.get(9)!.map(c => [t.els[c.s].id, t.els[c.t].id, c.out])).toEqual([['a.f', 'b', true], ['c', 'a', false]])
+    expect(citesOf(t, f, undefined).size).toBe(0)
+  })
+
+  it('pins a reading column: the pinned line at its place, never a gap past either end', () => {
+    const slot = { y: 100, h: 400 }
+    // Line 50 (0-based) held at the card's middle, 20 px lines, 200 lines in all.
+    expect(columnTop(slot, 200, 20, { line: 50, frac: 0.5 })).toBe(100 + 200 - 50 * 20)
+    // Near the start the first line stays at the top; near the end the last stays at the foot.
+    expect(columnTop(slot, 200, 20, { line: 2, frac: 0.5 })).toBe(100)
+    expect(columnTop(slot, 200, 20, { line: 199, frac: 0.1 })).toBe(100 + 400 - 200 * 20)
+    // A file shorter than the slot starts at its top, wherever it was pinned; an empty one too.
+    expect(columnTop(slot, 10, 20, { line: 9, frac: 0.9 })).toBe(100)
+    expect(columnTop(slot, 0, 20, { line: 0, frac: 0 })).toBe(100)
+  })
+
+  it('finds the line under a point of a miniature laid out in columns', () => {
+    const slot = { x: 0, y: 0, w: 1000, h: 200 }
+    const { columns } = codeLayout(400, 60, slot.w, slot.h)
+    expect(columns).toBeGreaterThan(1)
+    expect(newspaperLine(slot, 400, 60, 0, 0)).toBe(0)
+    // The last column's foot is the last line; past the edges it is clamped to the file.
+    expect(newspaperLine(slot, 400, 60, slot.w * 2, slot.h * 2)).toBeLessThanOrEqual(400)
+    expect(newspaperLine(slot, 400, 60, slot.w - 1, slot.h - 1)).toBeGreaterThan(400 - 400 / columns)
+    expect(newspaperLine(slot, 400, 60, -50, -50)).toBe(0)
   })
 
   it('numbers lines, marks cited ones and escapes markup', () => {

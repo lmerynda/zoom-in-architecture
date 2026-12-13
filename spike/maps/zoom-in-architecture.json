@@ -43,7 +43,7 @@
     { "from": "developer", "to": "viewer", "title": "browses maps" },
     { "from": "agent", "to": "mapper.cli", "title": "runs graph, check, publish" },
     { "from": "spike/scripts/graph.mjs", "to": "repo", "title": "reads files and git history", "via": "File",
-      "evidence": ["spike/scripts/graph.mjs:47", "spike/scripts/graph.mjs:654"] },
+      "evidence": ["spike/scripts/graph.mjs:47", "spike/scripts/graph.mjs:663"] },
     { "from": "spike/scripts/map.mjs", "to": "repo", "title": "reads the commit a bundle is built from", "via": "Process",
       "evidence": ["spike/scripts/map.mjs:306"] },
     { "from": "spike/scripts/trace.mjs", "to": "repo", "title": "runs the project's own end-to-end tests, lists its Java sources", "via": "Process",
@@ -55,14 +55,14 @@
     { "from": "spike/scripts/zoom.mjs", "to": "spike/scripts/store.mjs", "title": "uploads bundles, pulls maps (/upload, /maps)", "via": "HTTP",
       "evidence": ["spike/scripts/zoom.mjs:65", "spike/scripts/zoom.mjs:247", "spike/scripts/zoom.mjs:267", "spike/scripts/zoom.mjs:271", "spike/vite.config.ts:55", "spike/vite.config.ts:81", "spike/vite.config.ts:90"] },
     { "from": "spike/scripts/store.mjs", "to": "spike/src/main.ts", "title": "keeps models/<name>.json and index.json", "via": "HTTP",
-      "evidence": ["spike/scripts/store.mjs:39", "spike/src/main.ts:66", "spike/src/main.ts:162", "spike/src/main.ts:173", "spike/src/main.ts:1297", "spike/src/main.ts:1599"] },
+      "evidence": ["spike/scripts/store.mjs:39", "spike/src/main.ts:64", "spike/src/main.ts:160", "spike/src/main.ts:171", "spike/src/main.ts:1332", "spike/src/main.ts:1634"] },
     { "from": "spike/src/main.ts", "to": "spike/scripts/store.mjs", "title": "reads cited lines for the details panel (/source)", "via": "HTTP",
-      "evidence": ["spike/src/main.ts:785", "spike/vite.config.ts:107"] },
+      "evidence": ["spike/src/main.ts:820", "spike/vite.config.ts:107"] },
     { "from": "spike/scripts/store.mjs", "to": "spike/src/models.ts", "title": "lists models in index.json", "via": "HTTP",
       "evidence": ["spike/scripts/store.mjs:39", "spike/src/models.ts:14"] },
     { "from": "spike/src/code.ts", "to": "spike/scripts/store.mjs", "title": "reads a file's uploaded source (/source)", "via": "HTTP",
-      "evidence": ["spike/src/code.ts:228", "spike/vite.config.ts:107"] },
+      "evidence": ["spike/src/code.ts:336", "spike/vite.config.ts:107"] },
     { "from": "spike/scripts/extract-likec4.mjs", "to": "spike/src/main.ts", "title": "extracts sample models", "via": "File",
-      "evidence": ["spike/scripts/store.mjs:39", "spike/src/main.ts:66"] }
+      "evidence": ["spike/scripts/store.mjs:39", "spike/src/main.ts:64"] }
   ]
 }

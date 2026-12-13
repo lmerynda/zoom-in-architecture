@@ -33,6 +33,138 @@ const open = async q => { await page.goto(`${base}?${q}`, { waitUntil: 'load' })
 const landed = async () => { await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 30000 }); await sleep(400) }
 const selected = () => page.evaluate(() => { const s = window.__spike, i = s.renderer.selected; return i > 0 ? s.tree.els[i].id : null })
 const query = () => page.evaluate(() => Object.fromEntries(new URLSearchParams(location.search)))
+/** Wheel notches at a screen point every `gap` ms, as a real wheel sends them: one continuous scroll. */
+const spin = (x, y, n, gap = 30) => page.evaluate(async (x, y, n, gap) => {
+  const c = document.querySelector('#stage canvas')
+  for (let k = 0; k < n; k++) {
+    c.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: x, clientY: y, bubbles: true, cancelable: true }))
+    await new Promise(r => setTimeout(r, gap))
+  }
+}, x, y, n, gap)
+/** The code on the map now: the reading column's font, the file offered, the caption, and whether the reader is open. */
+const codeNow = () => page.evaluate(() => {
+  const s = window.__spike, col = [...document.querySelectorAll('.code-read')].find(c => !c.hidden), o = s.code.offer(), cap = document.querySelector('.code-cap')
+  const gut = col?.querySelector('.code-gut').getBoundingClientRect()
+  return { font: col ? parseFloat(col.querySelector('.code-lines').style.fontSize) : null, gutLeft: gut?.left ?? null, offer: o && { i: o.i, line: o.line, y: o.at?.y ?? null }, cap: cap.hidden ? null : cap.textContent, reader: !document.querySelector('.reader').hidden, cam: [s.cam.x, s.cam.y, s.cam.z], selected: s.renderer.selected }
+})
+const sameCam = (a, b) => a.every((v, k) => Math.abs(v - b[k]) <= 1e-9 * Math.max(1, Math.abs(v)))
+
+/**
+ * From a file card to reading its code, on this repository's own map: line counts agree, Enter
+ * reads the file the caption names, the wheel grows text only to the reading size, scrolling on
+ * past the end reads the file in place, Esc returns to the same camera and line, and a cited line's
+ * glyph opens its arrow.
+ */
+async function readingThreshold(name, viewport) {
+  await page.setViewport(viewport)
+  await open('model=zoom-in-architecture&in=viewer.code')
+  await landed()
+  const i = await page.evaluate(() => window.__spike.tree.els.findIndex(e => e.metadata?.path === 'spike/src/code.ts'))
+  const counts = await page.evaluate(async i => { const s = window.__spike; return { card: Number(s.tree.els[i].metadata.lines), source: (await s.code.measure(i))?.lines } }, i)
+  check(`${name}: a file's card and its source give one line count`, counts.card > 0 && counts.card === counts.source, JSON.stringify(counts))
+
+  // Wheel into the file without selecting it until the caption names it, then Enter reads that file.
+  const at = () => page.evaluate(i => { const r = window.__spike.renderer.screenRectOf(i); return [r[0] + r[2] / 2, r[1] + r[3] * 0.75] }, i)
+  let [x, y] = await at()
+  let shown = await codeNow()
+  for (let k = 0; k < 40 && !shown.cap; k++) { await spin(x, y, 1); await page.waitForFunction(() => window.__spike.cam.settled, { timeout: 5000 }); [x, y] = await at(); shown = await codeNow() }
+  check(`${name}: wheeling into a file, the caption names it and Read file before anything is selected`, !!shown.cap && shown.cap.includes('spike/src/code.ts') && /Read file/.test(shown.cap) && shown.selected <= 0 && shown.offer?.i === i, JSON.stringify(shown))
+  await page.evaluate(() => document.querySelector('#stage canvas').focus())
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => !document.querySelector('.reader').hidden, { timeout: 15000 }).catch(() => {})
+  const entered = await page.evaluate(() => ({ open: !document.querySelector('.reader').hidden, where: document.querySelector('.reader-where').textContent }))
+  check(`${name}: Enter reads the file the caption names`, entered.open && entered.where.startsWith('spike/src/code.ts:'), JSON.stringify(entered))
+  await page.keyboard.press('Escape')
+  await sleep(500)
+  check(`${name}: Esc returns from it to the same camera`, sameCam(shown.cam, (await codeNow()).cam), JSON.stringify([shown.cam, (await codeNow()).cam]))
+
+  // One continuous scroll: the code unfolds into a column whose text stops at the reading size, and stays on the map.
+  ;[x, y] = await at()
+  await spin(x, y, 80)
+  const grown = await codeNow()
+  await spin(x, y, 40)
+  await page.waitForFunction(() => window.__spike.cam.settled, { timeout: 5000 })
+  const more = await codeNow()
+  await shot(`code-${name}-column`)
+  check(`${name}: the wheel grows the code only to the reading size, in one column with its numbers in view`, grown.font >= 14 && grown.font <= 15 && more.font === 15 && grown.gutLeft >= 0 && grown.gutLeft < viewport.width / 2, JSON.stringify({ grown, more }))
+  check(`${name}: a scroll that zoomed up to the end stops there, on the map`, !grown.reader && !more.reader && Math.abs(more.cam[2] / grown.cam[2] - 1) < 0.01, JSON.stringify({ grown: grown.cam, more: more.cam }))
+
+  // Scrolling on past the end reads the file in place: the line named at the same height, a note that the wheel changed.
+  await sleep(900)
+  const before = await codeNow()
+  await spin(x, y, 12)
+  await page.waitForFunction(() => !document.querySelector('.reader').hidden, { timeout: 15000 }).catch(() => {})
+  await sleep(500)
+  const read = await page.evaluate(() => {
+    const r = document.querySelector('.reader'), line = r.querySelector('pre .at'), hint = r.querySelector('.reader-hint')
+    return { open: !r.hidden, line: Number(r.querySelector('.reader-where').textContent.split(':').pop()), top: line?.getBoundingClientRect().top, hint: hint.hidden ? null : hint.textContent, back: r.querySelector('.reader-close').getAttribute('aria-label') }
+  })
+  await shot(`code-${name}-reader`)
+  check(`${name}: scrolling on past the end reads the file in place, the same line at the same height`, read.open && read.line === before.offer.line && Math.abs(read.top - before.offer.y) <= 3, JSON.stringify({ before: before.offer, read }))
+  check(`${name}: the reader says the wheel now scrolls the code, and Back to map stays in view`, /wheel now scrolls the code/.test(read.hint ?? '') && /Back to map/.test(read.back), JSON.stringify(read))
+
+  // Esc goes back to the same camera, the line last read where the reader left it.
+  await page.evaluate(() => { document.querySelector('.reader-scroll').scrollTop += 22 * 25 })
+  await sleep(400)
+  const left = await page.evaluate(() => { const r = document.querySelector('.reader'), n = Number(r.querySelector('.reader-where').textContent.split(':').pop()); const sc = r.querySelector('.reader-scroll'), top = sc.getBoundingClientRect().top + 8 + (n - 1) * 22 - sc.scrollTop; return { n, top } })
+  await page.keyboard.press('Escape')
+  await sleep(600)
+  const back = await page.evaluate(n => { const g = [...document.querySelectorAll('.code-read:not([hidden]) .code-gut span')].find(s => s.textContent.replace(/\D/g, '') === String(n)), d = document.getElementById('details'); return { top: g?.getBoundingClientRect().top ?? null, reader: !document.querySelector('.reader').hidden, sheet: !d.hidden && innerWidth < 1100 ? d.getBoundingClientRect().top : innerHeight } }, left.n)
+  const after = await codeNow()
+  await shot(`code-${name}-back`)
+  // A phone's sheet, open again over the map, does not cover it: the line stands just above the sheet then.
+  check(`${name}: Esc returns to the same camera, the line last read at the height the reader left it`, !back.reader && sameCam(before.cam, after.cam) && back.top != null && Math.abs(back.top - Math.min(left.top, back.sheet - 66)) <= 3, JSON.stringify({ left, back, cam: [before.cam, after.cam] }))
+
+  // A cited line's glyph opens the arrow it is evidence for, from the reader and from the map.
+  await page.evaluate(() => document.querySelector('#stage canvas').focus())
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.querySelector('.reader pre .cite'), { timeout: 15000 }).catch(() => {})
+  // Past the reader's growing out of the column.
+  await sleep(500)
+  const glyph = await page.evaluate(() => { const g = document.querySelector('.reader pre .cite'); return g && { line: Number(g.dataset.line), label: g.getAttribute('aria-label') } })
+  await page.evaluate(() => { const g = document.querySelector('.reader pre .cite'); g.scrollIntoView({ block: 'center' }) })
+  await page.click('.reader pre .cite').catch(() => {})
+  await sleep(500)
+  const fromReader = await page.evaluate(() => ({ edge: !!window.__spike.renderer.edge, heading: document.querySelector('#details h2')?.textContent ?? '' }))
+  check(`${name}: a cited line's glyph in the reader opens its arrow`, !!glyph && /Open the arrow/.test(glyph.label) && fromReader.edge, JSON.stringify({ glyph, fromReader }))
+  if (!(await page.evaluate(() => document.querySelector('.reader').hidden))) await page.keyboard.press('Escape')
+  await sleep(300)
+  // Back on the map at that cited line (the reader left there), its glyph is in the column's gutter.
+  await page.evaluate(() => window.__spike.select(-1))
+  await page.keyboard.press('Escape')
+  await sleep(300)
+  await page.evaluate(() => document.querySelector('#stage canvas').focus())
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => !document.querySelector('.reader').hidden && document.querySelector('.reader pre .cite'), { timeout: 15000 }).catch(() => {})
+  await page.evaluate(n => { const r = document.querySelector('.reader'); [...r.querySelectorAll('.reader-rail button')].find(b => b.dataset.line === String(n))?.click() }, glyph?.line ?? 0)
+  await sleep(300)
+  await page.keyboard.press('Escape')
+  await sleep(700)
+  const colGlyph = await page.evaluate(() => { const g = document.querySelector('.code-read:not([hidden]) .code-gut .cite'); if (!g) return null; const r = g.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, over = document.elementFromPoint(x, y); return { x, y, line: g.dataset.line, over: over === g ? 'glyph' : `${over?.tagName}.${over?.className} #${over?.id}`, frames: window.__spike.frames().delta.slice(-10).map(Math.round) } })
+  if (colGlyph) await page.mouse.click(colGlyph.x, colGlyph.y)
+  await sleep(500)
+  const fromMap = await page.evaluate(() => !!window.__spike.renderer.edge)
+  check(`${name}: on the map, the cited line's glyph in the column's gutter opens its arrow`, !!colGlyph && fromMap, JSON.stringify({ colGlyph, fromMap }))
+
+  // A touch screen reads with the caption's Read file.
+  if (viewport.hasTouch) {
+    await page.keyboard.press('Escape')
+    await sleep(300)
+    await page.tap('.code-cap .cap-read')
+    await page.waitForFunction(() => !document.querySelector('.reader').hidden, { timeout: 15000 }).catch(() => {})
+    check(`${name}: tapping Read file reads the file in place`, await page.evaluate(() => !document.querySelector('.reader').hidden && document.querySelector('.reader-where').textContent.startsWith('spike/src/code.ts')))
+    await shot(`code-${name}-tapped`)
+    await page.keyboard.press('Escape')
+    await sleep(500)
+    // A double-tap on the code reads it too: two taps sent at a finger's pace (puppeteer's own taps wait on frames).
+    const [tx, ty] = await page.evaluate(() => { const b = [...document.querySelectorAll('.code-read')].find(c => !c.hidden).getBoundingClientRect(); return [b.left + b.width * 0.6, b.top + b.height * 0.5] })
+    const cdp = await page.createCDPSession(), pt = [{ x: tx, y: ty }]
+    await Promise.all(['touchStart', 'touchEnd', 'touchStart', 'touchEnd'].map(type => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchStart' ? pt : [] })))
+    await page.waitForFunction(() => !document.querySelector('.reader').hidden, { timeout: 15000 }).catch(() => {})
+    check(`${name}: a double-tap on the code reads it in place`, await page.evaluate(() => !document.querySelector('.reader').hidden && document.querySelector('.reader-where').textContent.startsWith('spike/src/code.ts')))
+    await page.keyboard.press('Escape')
+  }
+}
 
 try {
   await open('model=knights-of-darkness')
@@ -161,16 +293,26 @@ try {
   check('the wheel at its limit over a file says how to read it', /read/i.test(said), said)
   void fx; void fy
 
-  // A long file filling the screen while its code is only a thumbnail says what it is and how to read it.
+  // A long file taking much of the screen while its code is only a thumbnail says what it is and how to read it.
   const cap = await page.evaluate(async () => {
     const s = window.__spike, t = s.tree, r = s.world.rect
     const i = t.els.findIndex(e => Number(e.metadata?.lines) > 500)
     s.select(-1)
-    s.cam.set(r[i * 4] + r[i * 4 + 2] / 2, r[i * 4 + 1] + r[i * 4 + 3] * 0.7, (s.cam.w * 0.8) / r[i * 4 + 2])
-    for (let k = 0; k < 120 && ![...document.querySelectorAll('.code-cap')].some(c => !c.hidden); k++) await new Promise(r => setTimeout(r, 50))
-    return [...document.querySelectorAll('.code-cap')].find(c => !c.hidden)?.textContent ?? null
+    // Nothing pointed at: the caption names the file at the view's middle.
+    s.unhover()
+    s.cam.set(r[i * 4] + r[i * 4 + 2] / 2, r[i * 4 + 1] + r[i * 4 + 3] * 0.7, (s.cam.w * 0.45) / r[i * 4 + 2])
+    // The caption of the frame before the move is not this one's.
+    for (let k = 0; k < 3; k++) await new Promise(r => requestAnimationFrame(r))
+    for (let k = 0; k < 120 && document.querySelector('.code-cap').hidden; k++) await new Promise(r => setTimeout(r, 50))
+    return { path: t.els[i].metadata.path, lines: (await s.code.measure(i))?.lines, cap: document.querySelector('.code-cap').hidden ? null : document.querySelector('.code-cap').textContent }
   })
-  check('a file too small to read names its path, size and how to read it', !!cap && /lines/.test(cap) && /Enter to read/.test(cap), String(cap))
+  check('a file too small to read names its path, size and how to read it', !!cap.cap && cap.cap.includes(cap.path) && cap.cap.includes(`${cap.lines} lines`) && /Read file/.test(cap.cap) && /Enter/.test(cap.cap), JSON.stringify(cap))
+
+  await readingThreshold('1440', { width: 1440, height: 900 })
+  await readingThreshold('200%', { width: 720, height: 450, deviceScaleFactor: 2 })
+  await readingThreshold('phone', { width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.setViewport({ width: 1600, height: 1000 })
+  await open('model=knights-of-darkness')
 
   // Empty space offers a way back to the whole map.
   await page.evaluate(() => { const s = window.__spike, c = s.cam; c.set(c.x + 1e6, c.y + 1e6, c.z) })

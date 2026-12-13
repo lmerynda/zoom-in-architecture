@@ -32,7 +32,7 @@ describe('buildModel', () => {
     expect(el('web.shopping').parent).toBe('web')
     expect(el('customer')).toMatchObject({ parent: null, kind: 'actor', shape: 'person' })
     expect(at(r, 'web/src/main.ts')).toMatchObject({ id: 'web.shopping.main', parent: 'web.shopping', kind: 'code', title: 'main', description: 'Starts the shop front end.' })
-    expect(at(r, 'web/src/main.ts').metadata).toMatchObject({ lines: '7' })
+    expect(at(r, 'web/src/main.ts').metadata).toMatchObject({ lines: '6' })
   })
 
   it('lets an exact path beat a glob, and a longer glob beat a shorter one', () => {

@@ -116,6 +116,8 @@ try {
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
   await sleep(100)
   await focusMap()
+  // A flight still under way (closing Help under load) is not the overview's: let it land first.
+  await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 15000 })
   await page.keyboard.down(' ')
   const cut = await page.evaluate(() => ({ flying: window.__spike.cam.flying, z: window.__spike.cam.z }))
   await page.keyboard.up(' ')
