@@ -10,6 +10,7 @@ import type { Renderer } from '../render'
 import type { Places } from '../places'
 import { same, type View } from './logic'
 import { Help, Menu, Palette, Toast, Tooltip, type Command } from './ui'
+import type { WireState } from '../wire'
 
 export interface Ctx {
   app: Application
@@ -40,6 +41,9 @@ export interface Ctx {
   edgeOpen: () => boolean
   /** With nothing selected, ] and [ step through the map's problems (problems.ts), 0 opens the first; false when it has none. */
   stepProblem: (dir: 1 | -1 | 0) => boolean
+  /** The arrow being followed (wire.ts), for the place; and setting it back from a place (null folds it up). */
+  wireState: () => WireState | null
+  restoreWire: (w: WireState | null) => void
   /** Moves keyboard focus to the panel's heading. */
   focusPanel: () => void
   /** Closes the top layer the page holds over the map (the code reader); false when there is none. */
@@ -77,7 +81,7 @@ export function installControls(c: Ctx) {
 
   const view = (): View => {
     const path = renderer.breadcrumb(), here = path[path.length - 1] ?? 0
-    return { x: cam.x, y: cam.y, z: cam.z, selected: renderer.selected > 0 ? tree.els[renderer.selected].id : null, here: here > 0 ? tree.els[here].id : null }
+    return { x: cam.x, y: cam.y, z: cam.z, selected: renderer.selected > 0 ? tree.els[renderer.selected].id : null, here: here > 0 ? tree.els[here].id : null, wire: c.wireState() }
   }
   /**
    * Moving by hand (wheel, drag, arrow keys) is a trip too: where it started is recorded once the
@@ -116,6 +120,8 @@ export function installControls(c: Ctx) {
   const goView = (v: View) => {
     cam.flyTo(v.x - cam.w / v.z / 2, v.y - cam.h / v.z / 2, cam.w / v.z, cam.h / v.z, c.now(), 1)
     c.select(v.selected ? tree.byId.get(v.selected) ?? -1 : -1)
+    // An arrow followed there comes back with its call open; one followed here and not there folds up.
+    c.restoreWire(v.wire ?? null)
   }
   const back = () => { settle(true); if (!c.places.back()) toast.show('No earlier place') }
   const forward = () => c.places.forward()
@@ -364,7 +370,11 @@ export function installControls(c: Ctx) {
       // and a note's buttons pass them too.
       const problems = (k === ']' || k === '[') && renderer.selected <= 0 && (!control || !!t.closest('.d-problems, .d-problem'))
       const opener = k === '/' || k === '?' || k === 'backspace' || (e.altKey && k.startsWith('arrow'))
-      if (!problems && (control || !opener)) return
+      // The selection's heading (after a search or a pick in the panel) steps its relations too: the
+      // map takes focus, so the Enter that follows goes to the card stepped to.
+      const stepping = (k === ']' || k === '[') && renderer.selected > 0 && !control && t.tagName === 'H2'
+      if (stepping) canvas.focus({ preventScroll: true })
+      else if (!problems && (control || !opener)) return
     }
     held.add(k)
     if (k === '/') { e.preventDefault(); return palette.open() }
@@ -412,9 +422,11 @@ export function installControls(c: Ctx) {
       const lines = p && h <= 0 && !busy && !c.edgeOpen() ? renderer.linesAt(p[0], p[1]) : []
       if (lines.length) {
         const name = (i: number) => tree.els[i].title
-        const pairs = lines.flatMap(l => renderer.carried(l.s, l.t)).slice(0, 8)
+        // Short, so it never covers the junction it describes: the heaviest three pairs, then a count; a click follows the wire.
+        const all = lines.flatMap(l => renderer.carried(l.s, l.t, 200)), pairs = all.slice(0, 3)
         const total = lines.reduce((a, l) => a + l.count, 0)
-        tooltip.showLines(lines.map(l => `${l.s}-${l.t}`).join(), lines.map(l => `${name(l.s)} ↔ ${name(l.t)}`).join(' · ') + (total > 1 ? ` · ${total} relations` : ''), [...pairs.map(x => `${name(x.from)} → ${name(x.to)}${x.count > 1 ? ` ×${x.count}` : ''}`), 'Click: every relation and the lines that make it'], p![0], p![1])
+        const head = lines.length > 2 ? `${lines.length} arrows share this line` : lines.map(l => `${name(l.s)} ↔ ${name(l.t)}`).join(' · ')
+        tooltip.showLines(lines.map(l => `${l.s}-${l.t}`).join(), head + (total > 1 ? ` · ${total} relations` : ''), [...pairs.map(x => `${name(x.from)} → ${name(x.to)}${x.count > 1 ? ` ×${x.count}` : ''}`), ...(all.length > 3 ? [`and ${all.length - 3} more`] : []), lines.length > 1 ? 'Click: pick an arrow to follow' : 'Click: follow the wire into its calls'], p![0], p![1])
       } else tooltip.update(p && small && !busy ? h : -1, p?.[0] ?? 0, p?.[1] ?? 0, now)
     },
     /** Records the place being left, before a move the page makes itself (a problem opened), so Back returns. */

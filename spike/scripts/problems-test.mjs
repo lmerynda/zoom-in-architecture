@@ -381,14 +381,16 @@ try {
   check('search opened during the flight back keeps focus when it lands', searching.open, JSON.stringify(searching))
   await page.keyboard.press('Escape')
 
-  // N3: with a card selected and its heading focused, ] does not start a step Enter cannot finish.
+  // N3: with a card selected and its heading focused, ] steps that card's relations on the map, where Enter finishes it; problems stay put.
   await page.evaluate(() => window.__spike.fit(0))
   await landed()
   await page.evaluate(() => [...document.querySelectorAll('.d-outline button')].find(b => b.querySelector('b')?.textContent === 'Game server')?.click())
   await sleep(300)
   await press(']')
   st = await state()
-  check('from a selected card’s heading ] neither steps problems nor sets a target', st.target === -1 && st.note === null && st.selected > 0, JSON.stringify(st))
+  const onMap = await page.evaluate(() => document.activeElement?.tagName)
+  check('from a selected card’s heading ] steps its relations on the map, not problems', st.target > 0 && st.note === null && st.selected > 0 && /Enter goes there/.test(st.toast ?? '') && onMap === 'CANVAS', JSON.stringify({ ...st, onMap }))
+  await key('Escape')
   await key('Escape')
   // A part with none listed says so, and marks nothing.
   await page.evaluate(() => window.__spike.fit(window.__spike.id('backend.market')))

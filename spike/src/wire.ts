@@ -1,0 +1,540 @@
+import { relationsAcross } from './details'
+import type { RelKind, Tree } from './model'
+
+/**
+ * Following a wire: an arrow is a place you can go into. Picked, it splits into the calls it
+ * carries (one strand each, between its two cards); a strand picked becomes the two pieces of code
+ * that make it, side by side, the wire still drawn between the cited lines. Back folds it up again:
+ * strand, then calls, then the arrow on the map, the camera where it was.
+ */
+
+/** A line some relation cites: a runtime link's evidence, or a use's own line in its file. */
+export interface Cite { path: string; line: number; code?: string }
+
+/** How much a call is known, in plain words: what made it and what backs it. */
+export interface Provenance { key: 'scanned' | 'mapped' | 'trace' | 'cited' | 'observed' | 'unconfirmed' | 'outside'; label: string; title: string }
+
+/** One relation an arrow carries, oriented along the arrow: `dir` 1 runs from its first card to its second. */
+export interface Strand {
+  k: number
+  from: number
+  to: number
+  dir: 1 | -1
+  kind: RelKind
+  via: string
+  /** What it names or says: the map link's title, or the names a use imports. */
+  title: string
+  /** Lines cited in the card the call leaves, and in the card it reaches. */
+  near: Cite[]
+  far: Cite[]
+  /** Names a use in code imports, to find where the far file declares them. */
+  names: string[]
+  provenance: Provenance[]
+}
+
+const pathOf = (at: string) => at.replace(/:\d+(-\d+)?$/, '')
+
+/** The card under `root` (or root itself) showing file `path`; -1 when none. */
+function cardIn(tree: Tree, root: number, path: string): number {
+  for (let i = 1; i < tree.size; i++) if (tree.els[i].metadata?.path === path && (i === root || tree.isAncestor(root, i))) return i
+  return -1
+}
+
+/**
+ * What backs relation k, in the order a reviewer weighs it: who said it (the scanner, the agent's
+ * map, the trace), whether lines are cited, and whether the project's own tests made it.
+ */
+export function provenanceOf(tree: Tree, k: number): Provenance[] {
+  const out: Provenance[] = []
+  const kind = tree.relKind[k]
+  if (tree.relTraceOnly[k]) out.push({ key: 'trace', label: 'Added by the trace', title: 'No link on the map: a tested request touched this store where the code reading found no call' })
+  else if (kind === 'runtime') out.push({ key: 'mapped', label: 'Mapped', title: 'A link the mapping agent added between processes; check its cited lines' })
+  else out.push({ key: 'scanned', label: 'Scanned', title: 'Read from the source itself: an import and its uses' })
+  const cites = (tree.relEvidence[k] ?? []).filter(ev => ev.code != null).length + tree.relLines[k].length
+  if (cites) out.push({ key: 'cited', label: `Cited · ${cites} line${cites === 1 ? '' : 's'}`, title: 'The lines that make it are one click away' })
+  if (tree.relSeen[k]) out.push({ key: 'observed', label: 'Observed in tests', title: 'The project\'s own tests ran it (the trace this map was published with)' })
+  else if (tree.relTraceable[k]) out.push({ key: 'unconfirmed', label: 'Not seen in tests', title: 'The trace watched this code and no test made this call' })
+  else if (kind === 'runtime') out.push({ key: 'outside', label: 'Execution unconfirmed', title: tree.traced ? 'It starts outside what the trace watched, so the run says nothing of it' : 'This map was not traced with the project\'s tests: nothing says whether it runs' })
+  return out
+}
+
+/**
+ * The calls an arrow between cards s and t carries, as strands along it: runtime links first (the
+ * ones a reviewer checks), then uses in code, heaviest file first; each with its cited lines split
+ * by the end they are in. A runtime link cites both ends where its evidence does (the fetch and the
+ * route it reaches); a use cites its own lines, and its far end is where the names it imports live.
+ */
+export function strands(tree: Tree, s: number, t: number, rels: number[]): Strand[] {
+  const inside = (root: number, n: number) => n === root || tree.isAncestor(root, n)
+  const order = { runtime: 0, code: 1, types: 2 }
+  const out = rels.map((k): Strand => {
+    const a = tree.rels[k * 2], b = tree.rels[k * 2 + 1]
+    const dir: 1 | -1 = inside(s, a) ? 1 : -1
+    const [nearCard, farCard] = dir === 1 ? [s, t] : [t, s]
+    const near: Cite[] = [], far: Cite[] = []
+    const fromPath = tree.els[a].metadata?.path
+    if (fromPath) for (const line of tree.relLines[k]) near.push({ path: fromPath, line })
+    const kind = tree.relKind[k], loose: Cite[] = []
+    for (const ev of tree.relEvidence[k] ?? []) {
+      if (ev.code == null) continue
+      const path = pathOf(ev.at), cite = { path, line: ev.line, code: ev.code }
+      if (cardIn(tree, farCard, path) > 0 && cardIn(tree, nearCard, path) < 0) far.push(cite)
+      else if (cardIn(tree, nearCard, path) > 0) near.push(cite)
+      else loose.push(cite)
+    }
+    // A line in a file the map shows nowhere (the dev server's route, a config): a link's evidence
+    // names the call and then what answers it, so it is the far end's while that end cites nothing.
+    for (const c of loose) (kind === 'runtime' && !far.length && near.length ? far : near).push(c)
+    const names = kind === 'runtime' ? [] : tree.relTitles[k].split(/,\s*/).map(n => n.trim()).filter(n => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(n))
+    return { k, from: a, to: b, dir, kind, via: tree.relVia[k], title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, names, provenance: provenanceOf(tree, k) }
+  })
+  // A call cited on both ends (what calls and what answers) is the best evidence: it leads its kind.
+  const both = (x: Strand) => (x.near.length && x.far.length ? 0 : 1)
+  return out.sort((x, y) => order[x.kind] - order[y.kind] || both(x) - both(y) || (y.near.length + y.far.length) - (x.near.length + x.far.length) || tree.els[x.from].title.localeCompare(tree.els[y.from].title))
+}
+
+/**
+ * The line in a file's source that declares `name` (1-based), 0 when it says none: a function,
+ * class, interface, type, enum, struct, const/let/var, def or fn of that name, exported or not.
+ */
+export function declLine(source: string, name: string): number {
+  // A name ends where an identifier character does not follow, in any script (\b is ASCII-only).
+  const n = name.replace(/[$]/g, '\\$'), end = '(?![\\p{L}\\p{N}_$])'
+  const decl = new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:public\\s+|private\\s+|protected\\s+|internal\\s+|static\\s+|abstract\\s+|sealed\\s+|async\\s+|pub(?:\\([^)]*\\))?\\s+)*(?:function\\*?|class|interface|type|enum|struct|record|trait|const|let|var|def|fn|func|object)\\s+${n}${end}`, 'u')
+  const lines = source.replace(/\r/g, '').split('\n')
+  for (let i = 0; i < lines.length; i++) if (decl.test(lines[i])) return i + 1
+  // `export { a as name }` and Go's `func (r *T) Name(`.
+  const loose = new RegExp(`(?:\\bas\\s+${n}${end}|^func\\s+\\([^)]*\\)\\s+${n}\\s*\\()`, 'u')
+  for (let i = 0; i < lines.length; i++) if (loose.test(lines[i])) return i + 1
+  return 0
+}
+
+/** The wire view's state, by ids (stable across a live update), for the browser's history. */
+export interface WireState { s: string; t: string; call: number | null }
+
+export interface WireHost {
+  tree: () => Tree
+  /** The screen rect the overlay may cover, as [left, top, right, bottom] in client px. */
+  frame: () => [number, number, number, number]
+  /** Card i's rect on screen now, as [x, y, w, h], to grow from and fold back into. */
+  rectOf: (i: number) => [number, number, number, number]
+  /** A file's lines as markup (numbers, colours, cited lines), or null when its source is not here. */
+  lines: (path: string) => Promise<{ html: string[]; text: string } | null>
+  read: (path: string, line: number) => void
+  go: (card: number) => void
+  /** The state changed by the reader's own pick: the page records it as a place. */
+  onChange: (from: WireState | null, to: WireState | null) => void
+  /** Folded all the way back: the arrow on the map is the selection again. */
+  onClose: () => void
+}
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
+  const e = document.createElement(tag)
+  if (cls) e.className = cls
+  if (text) e.textContent = text
+  return e
+}
+const SVG = 'http://www.w3.org/2000/svg'
+const svg = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}) => {
+  const e = document.createElementNS(SVG, tag)
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v))
+  return e
+}
+const KIND_WORD: Record<RelKind, string> = { runtime: 'call at runtime', code: 'use in code', types: 'type-only import' }
+/** Lines of code shown around a cited line on each side. */
+const CONTEXT = 6
+
+/**
+ * The overlay over the map that holds a followed wire. It covers the free frame (left of a wide
+ * screen's panel, above a phone's sheet), grows out of the two cards and folds back into them.
+ */
+export class WireView {
+  readonly root = el('section', 'wire')
+  private s = -1
+  private t = -1
+  private list: Strand[] = []
+  private call: number | null = null
+  /** The citation shown on each side of the open call, when a side cites several lines. */
+  private pick = { near: 0, far: 0 }
+  private drawn = 0
+  /** Counts folds: a wire opened again while one folds up (Back to it) keeps the fold from hiding it. */
+  private folds = 0
+  private reduced = matchMedia('(prefers-reduced-motion: reduce)')
+
+  constructor(private host: WireHost) {
+    this.root.hidden = true
+    // A region, not a dialog: the map's keys (Esc a step back, Backspace, search) still work from inside it.
+    this.root.setAttribute('role', 'region')
+    document.body.append(this.root)
+    // Any press or key ends a transition at once: motion never stands between the reader and the next step.
+    for (const type of ['pointerdown', 'keydown'] as const) addEventListener(type, () => this.finish(), true)
+    addEventListener('resize', () => { if (this.isOpen) this.render(false) })
+    // A pane's code scrolled sideways or down moves its cited line: the wire follows it.
+    this.root.addEventListener('scroll', () => { if (this.isOpen) this.redraw(this.drawn) }, true)
+  }
+
+  get isOpen() { return !this.root.hidden }
+  get state(): WireState | null {
+    if (!this.isOpen) return null
+    const tree = this.host.tree()
+    return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: this.call == null ? null : this.list[this.call]?.k ?? null }
+  }
+  /** The two cards of the open wire. */
+  get ends(): [number, number] | null { return this.isOpen ? [this.s, this.t] : null }
+
+  /** Opens the wire between cards s and t, carrying `rels`, split into its calls; `call` opens one at once (a relation index). */
+  open(s: number, t: number, rels: number[], call: number | null = null, record = true) {
+    const before = this.state
+    const tree = this.host.tree()
+    const grow = !this.isOpen
+    this.s = s; this.t = t
+    this.list = strands(tree, s, t, rels)
+    this.call = call == null ? null : Math.max(0, this.list.findIndex(x => x.k === call))
+    if (this.call != null && this.call < 0) this.call = null
+    this.pick = { near: 0, far: 0 }
+    // A wire of one call has nothing to choose between: it opens on its code.
+    if (this.call == null && this.list.length === 1) this.call = 0
+    this.folds++
+    this.root.classList.remove('closing')
+    this.root.hidden = false
+    this.render(grow)
+    if (record) this.host.onChange(before, this.state)
+  }
+
+  /** One step back: a call to the list of calls (when there is a choice), the list to the map. False when closed. */
+  back(record = true): boolean {
+    if (!this.isOpen) return false
+    const before = this.state
+    if (this.call != null && this.list.length > 1) { this.call = null; this.render(false, 'unpair') }
+    else this.close(false)
+    if (record) this.host.onChange(before, this.state)
+    return true
+  }
+
+  /** Folds back into the cards and hides; the page's arrow stays picked. */
+  close(record = true) {
+    if (!this.isOpen) return
+    const before = this.state
+    const fold = ++this.folds
+    const done = () => { if (fold !== this.folds) return; this.root.hidden = true; this.root.replaceChildren(); this.host.onClose() }
+    const ends = [...this.root.querySelectorAll<HTMLElement>('.w-end, .w-pane')]
+    if (this.reduced.matches || !ends.length) done()
+    else {
+      const [a, b] = [this.host.rectOf(this.s), this.host.rectOf(this.t)]
+      const anims = ends.map((e, j) => e.animate([{ transform: 'none', opacity: 1 }, { transform: flip(e.getBoundingClientRect(), j === 0 ? a : b), opacity: 0 }], { duration: 260, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }))
+      this.root.querySelector('.w-mid')?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' })
+      this.root.classList.add('closing')
+      void Promise.all(anims.map(x => x.finished.catch(() => {}))).then(() => { if (fold === this.folds) this.root.classList.remove('closing'); done() })
+    }
+    if (record) this.host.onChange(before, null)
+  }
+
+  /** Sets the view to a recorded state (Back and Forward), without recording. */
+  restore(st: WireState | null) {
+    const tree = this.host.tree()
+    if (!st) { if (this.isOpen) this.close(false); return }
+    const s = tree.byId.get(st.s) ?? -1, t = tree.byId.get(st.t) ?? -1
+    if (s < 0 || t < 0) return
+    const rels = relationsAcross(tree, s, t)
+    this.open(s, t, rels, st.call, false)
+  }
+
+  /** Ends every transition under way, landing on its end state. */
+  private finish() { for (const a of this.root.getAnimations({ subtree: true })) a.finish() }
+
+  private pickCall(j: number) {
+    const before = this.state
+    this.call = j
+    this.pick = { near: 0, far: 0 }
+    this.render(false, 'pair')
+    this.host.onChange(before, this.state)
+  }
+
+  private render(grow: boolean, step: 'pair' | 'unpair' | null = null) {
+    const tree = this.host.tree()
+    const [l, top, r, b] = this.host.frame()
+    Object.assign(this.root.style, { left: `${l}px`, top: `${top}px`, width: `${Math.max(240, r - l)}px`, height: `${Math.max(200, b - top)}px` })
+    const narrow = r - l < 720
+    this.root.classList.toggle('narrow', narrow)
+    const S = tree.els[this.s], T = tree.els[this.t]
+    const open = this.call != null ? this.list[this.call] : null
+    this.root.setAttribute('aria-label', open ? `${open.title}: the code on both ends` : `The calls between ${S.title} and ${T.title}`)
+
+    const head = el('header', 'w-head')
+    const backBtn = el('button', 'w-back', open && this.list.length > 1 ? `← All ${this.list.length} calls` : '← Back to the map')
+    backBtn.onclick = () => this.back()
+    const trail = el('div', 'w-trail')
+    // The journey across the boundary, as a place: where it leaves, how it travels, where it lands.
+    const lead = open ? (open.dir === 1 ? [S, T] : [T, S]) : [S, T]
+    const via = open ? (open.via || KIND_WORD[open.kind]) : summaryVia(this.list)
+    trail.append(endName(lead[0].title, open?.near[this.pick.near]), el('span', 'w-via', `── ${via} ──►`), endName(lead[1].title, open?.far[this.pick.far]))
+    const close = el('button', 'w-close', '✕')
+    close.title = 'Back to the map (Esc until the map)'
+    close.setAttribute('aria-label', 'Close: back to the map')
+    close.onclick = () => this.close()
+    head.append(backBtn, trail, close)
+
+    const body = el('div', `w-body ${open ? 'paired' : 'split'}`)
+    const foot = el('footer', 'w-foot')
+    if (!open) {
+      body.append(this.endBox(S, this.s, 'w-s'), this.strandList(), this.endBox(T, this.t, 'w-t'))
+      foot.textContent = narrow ? 'Tap a call for the code on both ends' : 'Pick a call to see the code on both ends · Esc goes back'
+    } else {
+      const [nearCard, farCard] = open.dir === 1 ? [this.s, this.t] : [this.t, this.s]
+      body.append(this.pane(open, 'near', nearCard), el('div', 'w-mid'), this.pane(open, 'far', farCard))
+      foot.append(...open.provenance.map(p => { const c = el('span', `w-prov p-${p.key}`, p.label); c.title = p.title; return c }))
+      const n = open.near.length + open.far.length
+      foot.append(el('span', 'w-count', `${n} citation${n === 1 ? '' : 's'}${this.list.length > 1 ? ` · call ${this.call! + 1} of ${this.list.length}` : ''}`))
+      if (this.list.length > 1) {
+        const prev = el('button', 'w-step', '‹ Previous call'), next = el('button', 'w-step', 'Next call ›')
+        prev.onclick = () => this.pickCall((this.call! - 1 + this.list.length) % this.list.length)
+        next.onclick = () => this.pickCall((this.call! + 1) % this.list.length)
+        foot.append(prev, next)
+      }
+    }
+    const svgEl = svg('svg', { class: 'w-svg', 'aria-hidden': 'true' })
+    this.root.replaceChildren(head, body, foot, svgEl)
+    const gen = ++this.drawn
+    requestAnimationFrame(() => {
+      if (gen !== this.drawn || !this.isOpen) return
+      this.wires(svgEl, body)
+      if (grow) this.growIn()
+      if (step === 'pair') this.pairIn()
+      if (step === 'unpair') this.splitIn()
+      // Focus follows the step: the first call to choose, or the code just opened.
+      const target = this.root.querySelector<HTMLElement>(open ? '.w-pane .w-read' : '.w-strand')
+      target?.focus({ preventScroll: true })
+    })
+    if (open) void this.fill(open, gen)
+  }
+
+  /** A card at one end of the split: its name and kind, a way to it on the map. */
+  private endBox(e: Tree['els'][number], i: number, cls: string) {
+    const box = el('div', `w-end ${cls}`)
+    const name = el('button', 'w-name', e.title)
+    name.title = `Go to ${e.title} on the map`
+    name.onclick = () => this.host.go(i)
+    box.append(el('span', 'w-kind', [e.kind, e.technology].filter(Boolean).join(' · ')), name)
+    if (e.description) box.append(el('p', 'w-desc', e.description))
+    return box
+  }
+
+  /** The calls, one strand each, heaviest first. */
+  private strandList() {
+    const ol = el('ol', 'w-mid w-strands')
+    this.list.forEach((x, j) => {
+      const li = el('li', `k-${x.kind}`)
+      const b = el('button', 'w-strand')
+      b.dataset.dir = String(x.dir)
+      const tree = this.host.tree()
+      b.append(el('b', '', x.title), el('span', 'w-pair', `${tree.els[x.from].title} → ${tree.els[x.to].title}`))
+      const tags = el('span', 'w-tags')
+      tags.append(el('span', 'w-tag', x.via || KIND_WORD[x.kind]), ...x.provenance.filter(p => p.key !== 'cited').map(p => { const c = el('span', `w-prov p-${p.key}`, p.label); c.title = p.title; return c }))
+      const n = x.near.length + x.far.length
+      if (n) tags.append(el('span', 'w-tag', `${n} line${n === 1 ? '' : 's'}`))
+      b.append(tags)
+      b.onclick = () => this.pickCall(j)
+      b.onkeydown = e => {
+        const items = [...this.root.querySelectorAll<HTMLElement>('.w-strand')], at = items.indexOf(b)
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus() }
+      }
+      li.append(b)
+      ol.append(li)
+    })
+    return ol
+  }
+
+  /** One end of an open call: the card, the file and line, the code around it, and ways on. */
+  private pane(x: Strand, side: 'near' | 'far', card: number) {
+    const tree = this.host.tree()
+    const pane = el('div', `w-pane w-${side}`)
+    const cites = x[side]
+    const head = el('div', 'w-pane-head')
+    const name = el('button', 'w-name', tree.els[card].title)
+    name.title = `Go to ${tree.els[card].title} on the map`
+    name.onclick = () => this.host.go(card)
+    head.append(el('span', 'w-kind', side === 'near' ? 'Calls from' : 'Reaches'), name)
+    const where = el('code', 'w-where')
+    head.append(where)
+    if (cites.length > 1) {
+      const nav = el('span', 'w-cites')
+      const at = this.pick[side]
+      const prev = el('button', '', '‹'), next = el('button', '', '›')
+      prev.setAttribute('aria-label', 'Previous cited line'); next.setAttribute('aria-label', 'Next cited line')
+      prev.onclick = () => { this.pick[side] = (at - 1 + cites.length) % cites.length; this.render(false) }
+      next.onclick = () => { this.pick[side] = (at + 1) % cites.length; this.render(false) }
+      nav.append(prev, el('span', '', `${at + 1} of ${cites.length}`), next)
+      head.append(nav)
+    }
+    const code = el('pre', 'w-code')
+    code.setAttribute('aria-live', 'polite')
+    const actions = el('div', 'w-actions')
+    const read = el('button', 'w-read', 'Read file')
+    const show = el('button', 'w-show', 'Show on map')
+    show.onclick = () => this.host.go(card)
+    actions.append(read, show)
+    pane.append(head, code, actions)
+    const cite = cites[this.pick[side]]
+    if (cite) {
+      where.textContent = `${cite.path}:${cite.line}`
+      code.textContent = cite.code ?? ''
+      read.onclick = () => this.host.read(cite.path, cite.line)
+    } else {
+      const file = tree.els[card].metadata?.path
+      where.textContent = file ?? ''
+      code.classList.add('w-none')
+      code.textContent = x.kind === 'runtime' ? 'No line is cited on this end. The map names the link; the code above is what makes it.' : 'Looking for where it declares what is used…'
+      if (file) read.onclick = () => this.host.read(file, 1)
+      else read.hidden = true
+    }
+    return pane
+  }
+
+  /** Fills each pane with its code around the cited line, read from the uploaded source. */
+  private async fill(x: Strand, gen: number) {
+    const tree = this.host.tree()
+    for (const side of ['near', 'far'] as const) {
+      const pane = this.root.querySelector<HTMLElement>(`.w-${side}`)
+      if (!pane) continue
+      let cite = x[side][this.pick[side]]
+      // A use's far end is where the names it imports are declared, read from the file's own source.
+      let declared = false
+      if (!cite && side === 'far' && x.kind !== 'runtime') {
+        const file = tree.els[x.to].metadata?.path
+        const src = file ? await this.host.lines(file) : null
+        if (gen !== this.drawn) return
+        const line = src ? x.names.map(n => declLine(src.text, n)).find(Boolean) ?? 1 : 0
+        if (file && line) { cite = { path: file, line }; declared = true }
+      }
+      if (!cite) continue
+      const src = await this.host.lines(cite.path)
+      if (gen !== this.drawn) return
+      const pre = pane.querySelector<HTMLElement>('.w-code')!, where = pane.querySelector<HTMLElement>('.w-where')!, read = pane.querySelector<HTMLButtonElement>('.w-read')!
+      where.textContent = `${cite.path}:${cite.line}${declared ? ` · declares ${x.names.join(', ')}` : ''}`
+      read.onclick = () => this.host.read(cite!.path, cite!.line)
+      read.hidden = false
+      // Not uploaded (a file the map shows nowhere): the line the map copied when it was published.
+      if (!src) { pre.classList.remove('w-none'); pre.replaceChildren(Object.assign(el('span', 'w-at'), { innerHTML: '' })); const s = pre.firstElementChild!; s.append(el('i', '', String(cite.line)), cite.code ?? ''); pre.append(el('span', 'w-note', 'Only this line was published with the map: the file itself was not uploaded.')); continue }
+      const from = Math.max(1, cite.line - CONTEXT), to = Math.min(src.html.length, cite.line + CONTEXT)
+      pre.classList.remove('w-none')
+      pre.innerHTML = src.html.slice(from - 1, to).map((h, j) => (from + j === cite!.line ? h.replace(/^<span( class="[^"]*")?/, (_m, c) => `<span class="${c ? `${c.slice(8, -1)} ` : ''}w-at"`) : h)).join('')
+    }
+    if (gen !== this.drawn) return
+    this.redraw(gen)
+  }
+
+  /** Draws the wires again on the settled layout: once the boxes and panes have finished moving, as their rects are measured. */
+  private redraw(gen: number) {
+    requestAnimationFrame(() => {
+      const moving = [...this.root.querySelectorAll('.w-end, .w-pane, .w-strands li')].flatMap(e => e.getAnimations())
+      void Promise.all(moving.map(a => a.finished.catch(() => {}))).then(() => { if (gen === this.drawn && this.isOpen) this.wires(this.root.querySelector('.w-svg')!, this.root.querySelector('.w-body')!) })
+    })
+  }
+
+  /** Draws the strands, or the one wire between the cited lines, over the body. */
+  private wires(svgEl: SVGSVGElement, body: HTMLElement) {
+    const o = this.root.getBoundingClientRect()
+    svgEl.setAttribute('viewBox', `0 0 ${o.width} ${o.height}`)
+    svgEl.replaceChildren()
+    const defs = svg('defs')
+    for (const [id, color] of [['w-arrow-runtime', 'var(--runtime)'], ['w-arrow-code', '#94a3b8'], ['w-arrow-types', '#94a3b8']]) {
+      const m = svg('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' })
+      m.append(svg('path', { d: 'M0,0 L10,5 L0,10 z', fill: color }))
+      defs.append(m)
+    }
+    svgEl.append(defs)
+    const rel = (r: DOMRect) => ({ l: r.left - o.left, t: r.top - o.top, r: r.right - o.left, b: r.bottom - o.top, cx: r.left - o.left + r.width / 2, cy: r.top - o.top + r.height / 2 })
+    const narrow = this.root.classList.contains('narrow')
+    const curve = (x0: number, y0: number, x1: number, y1: number, vertical: boolean) => vertical
+      ? `M${x0},${y0} C${x0},${(y0 + y1) / 2} ${x1},${(y0 + y1) / 2} ${x1},${y1}`
+      : `M${x0},${y0} C${(x0 + x1) / 2},${y0} ${(x0 + x1) / 2},${y1} ${x1},${y1}`
+    const sBox = body.querySelector('.w-s'), tBox = body.querySelector('.w-t')
+    if (sBox && tBox) {
+      const sr = rel(sBox.getBoundingClientRect()), tr = rel(tBox.getBoundingClientRect())
+      for (const b of body.querySelectorAll<HTMLElement>('.w-strand')) {
+        const r = rel(b.getBoundingClientRect()), kind = b.parentElement!.className.replace('k-', '')
+        const forward = b.dataset.dir === '1'
+        const cls = `w-line k-${kind}`
+        // Each strand leaves one card and reaches the other through its label; the arrowhead says which way.
+        if (narrow) {
+          svgEl.append(svg('path', { class: cls, d: curve(sr.cx, sr.b, r.cx, r.t, true), ...(forward ? {} : { 'marker-start': `url(#w-arrow-${kind})` }) }))
+          svgEl.append(svg('path', { class: cls, d: curve(r.cx, r.b, tr.cx, tr.t, true), ...(forward ? { 'marker-end': `url(#w-arrow-${kind})` } : {}) }))
+        } else {
+          svgEl.append(svg('path', { class: cls, d: curve(sr.r, sr.cy, r.l, r.cy, false), ...(forward ? {} : { 'marker-start': `url(#w-arrow-${kind})` }) }))
+          svgEl.append(svg('path', { class: cls, d: curve(r.r, r.cy, tr.l, tr.cy, false), ...(forward ? { 'marker-end': `url(#w-arrow-${kind})` } : {}) }))
+        }
+      }
+      return
+    }
+    const near = body.querySelector('.w-near'), far = body.querySelector('.w-far')
+    if (!near || !far || this.call == null) return
+    const x = this.list[this.call]
+    // From the cited line itself, where there is one; else from the pane's edge.
+    const at = (pane: Element) => pane.querySelector('.w-at') ?? pane.querySelector('.w-code')!
+    // Side by side, the two cited lines sit on one level: the far pane moves by the difference, as far as the body allows.
+    if (!narrow) {
+      const fe = far as HTMLElement
+      fe.style.position = 'relative'
+      fe.style.top = '0px'
+      const dy = rel(at(near).getBoundingClientRect()).cy - rel(at(far).getBoundingClientRect()).cy
+      const bodyR = rel(body.getBoundingClientRect()), fr = rel(fe.getBoundingClientRect())
+      fe.style.top = `${Math.max(bodyR.t + 8 - fr.t, Math.min(bodyR.b - 8 - fr.b, dy))}px`
+    }
+    const a = rel(at(near).getBoundingClientRect()), b = rel(at(far).getBoundingClientRect())
+    const np = rel(near.getBoundingClientRect()), fp = rel(far.getBoundingClientRect())
+    const d = narrow ? curve(Math.min(a.r, np.cx), np.b, Math.min(b.l + 40, fp.cx), fp.t, true) : curve(np.r, a.cy, fp.l, b.cy, false)
+    const line = svg('path', { class: `w-line w-one k-${x.kind}`, d, 'marker-end': `url(#w-arrow-${x.kind})` })
+    svgEl.append(line)
+    const mid = narrow ? { x: (np.cx + fp.cx) / 2, y: (np.b + fp.t) / 2 } : { x: (np.r + fp.l) / 2, y: (a.cy + b.cy) / 2 }
+    const label = svg('text', { class: 'w-label', x: mid.x, y: mid.y - 8, 'text-anchor': 'middle' })
+    label.textContent = x.via || KIND_WORD[x.kind]
+    svgEl.append(label)
+    // One pulse along it, from the call to what it reaches: the direction, said once.
+    if (!this.reduced.matches) {
+      const len = (line as SVGPathElement).getTotalLength?.() ?? 0
+      if (len) line.animate([{ strokeDasharray: `${len}`, strokeDashoffset: `${len}` }, { strokeDasharray: `${len}`, strokeDashoffset: '0' }], { duration: 420, easing: 'cubic-bezier(.2,.7,.2,1)' })
+    }
+  }
+
+  /** The split grows out of the two cards on the map: each end box from its card, the strands out of the line between. */
+  private growIn() {
+    if (this.reduced.matches) return
+    const ends = [...this.root.querySelectorAll<HTMLElement>('.w-end, .w-pane')]
+    const [a, b] = [this.host.rectOf(this.s), this.host.rectOf(this.t)]
+    ends.forEach((e, j) => e.animate([{ transform: flip(e.getBoundingClientRect(), j === 0 ? a : b), opacity: 0.4 }, { transform: 'none', opacity: 1 }], { duration: 420, easing: 'cubic-bezier(.2,.7,.2,1)' }))
+    for (const [j, s] of [...this.root.querySelectorAll<HTMLElement>('.w-strands li')].entries()) s.animate([{ opacity: 0, transform: 'scaleX(0.2)' }, { opacity: 1, transform: 'none' }], { duration: 360, delay: 80 + j * 30, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' })
+    this.root.querySelector('.w-svg')?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 200, fill: 'backwards' })
+    this.root.animate([{ backgroundColor: 'rgba(4,6,12,0)' }, { backgroundColor: getComputedStyle(this.root).backgroundColor }], { duration: 300 })
+  }
+  /** A call opens: its two panes unfold from the end boxes, aligned on their cited lines. */
+  private pairIn() {
+    if (this.reduced.matches) return
+    for (const p of this.root.querySelectorAll<HTMLElement>('.w-pane')) p.animate([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.7,.2,1)' })
+  }
+  private splitIn() {
+    if (this.reduced.matches) return
+    for (const [j, s] of [...this.root.querySelectorAll<HTMLElement>('.w-strands li')].entries()) s.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: j * 20, fill: 'backwards' })
+  }
+}
+
+/** The transform that puts box `r` (as laid out) over screen rect `to`, for growing out of and folding into a card. */
+function flip(r: DOMRect, to: [number, number, number, number]) {
+  const [x, y, w, h] = to
+  if (!(w > 1 && h > 1)) return 'scale(0.8)'
+  const sx = Math.max(0.05, Math.min(4, w / Math.max(1, r.width))), sy = Math.max(0.05, Math.min(4, h / Math.max(1, r.height)))
+  return `translate(${x + w / 2 - (r.left + r.width / 2)}px, ${y + h / 2 - (r.top + r.height / 2)}px) scale(${sx}, ${sy})`
+}
+
+/** An end of the trail: the card, then the file and line when one is cited there. */
+function endName(title: string, cite?: Cite) {
+  const s = el('span', 'w-endname')
+  s.append(el('b', '', title))
+  if (cite) s.append(el('code', '', ` ${cite.path.split('/').pop()}:${cite.line}`))
+  return s
+}
+
+/** How an arrow travels, said once: its one transport ("HTTP ×4"), else its kinds. */
+function summaryVia(list: Strand[]) {
+  const vias = new Set(list.map(x => x.via || KIND_WORD[x.kind]))
+  return vias.size === 1 ? `${[...vias][0]} ×${list.length}` : `${list.length} calls`
+}

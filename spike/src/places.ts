@@ -7,12 +7,12 @@ import { same, type View } from './controls/logic'
  * rides along in the other views so that switching back returns to it (undefined: keep the
  * address's own, null: drop it).
  */
-export interface PlaceWords { at: string | null; in?: string | null; file?: string | null; line?: number | null; lens?: string | null; req?: string | null }
+export interface PlaceWords { at: string | null; in?: string | null; file?: string | null; line?: number | null; lens?: string | null; req?: string | null; wire?: string | null; call?: string | null }
 
 /** The address of a place: the page's model and view, then the place's own words. */
 export function placeUrl(search: string, w: PlaceWords): string {
   const q = new URLSearchParams(search)
-  for (const k of ['at', 'in', 'file', 'line', 'lens']) q.delete(k)
+  for (const k of ['at', 'in', 'file', 'line', 'lens', 'wire', 'call']) q.delete(k)
   if (w.req !== undefined) q.delete('req')
   // The place first, then the selection in it; a selection that is the place itself is said once.
   if (w.in && w.in !== w.at) q.set('in', w.in)
@@ -22,6 +22,9 @@ export function placeUrl(search: string, w: PlaceWords): string {
   if (w.line && w.line >= 1) q.set('line', String(w.line))
   if (w.lens && w.lens !== 'structure') q.set('lens', w.lens)
   if (w.req) q.set('req', w.req)
+  // An arrow being followed: its two cards, and the call open on it.
+  if (w.wire) q.set('wire', w.wire)
+  if (w.wire && w.call) q.set('call', w.call)
   return `?${q.toString().replace(/%2F/g, '/')}`
 }
 
