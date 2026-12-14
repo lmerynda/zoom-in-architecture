@@ -311,32 +311,49 @@ export function revision(repo) {
  * Evidence that moved with the code: for each cited line whose text changed since `before` (what
  * a file said when the map was last right, e.g. at the last commit), the one line in the current
  * file that still reads exactly as the cited line did. Only exact, unique matches move; anything
- * else is left for a person, with the reason. `cited` is the evidence the map held at that same
- * point (null when the map was not kept there): evidence written later already reads against
- * today's code, so it stays, and following twice from the same point moves nothing more.
- * Returns the new map and what it did.
+ * else is left for a person, with the reason. `since` is the map as it was at that same point
+ * (null when the map was not kept there). Each line is followed from where the map cited it then:
+ * the same string, or, in the same place of the same link, the line of the same file that an
+ * earlier follow moved here, so following again after more edits converges on the right lines and
+ * following twice from the same code moves nothing more. Evidence written since, against today's
+ * code, stays. Returns the new map and what it did.
  */
-export function followEvidence(repo, map, before, cited = null) {
+export function followEvidence(repo, map, before, since = null) {
   const moved = [], left = []
   const now = new Map()
   const current = file => now.get(file) ?? (now.set(file, existsSync(join(repo, file)) ? readFileSync(join(repo, file), 'utf8').split('\n') : null), now.get(file))
+  const parse = ev => { const m = String(ev).match(/^(.+?):(\d+)(?:-(\d+))?$/); return m && { file: m[1], from: Number(m[2]), to: Number(m[3] ?? m[2]) } }
+  // The span `at` covers, read from line `from` of `lines`.
+  const text = (lines, at, from) => lines.slice(from - 1, from + at.to - at.from).map(s => s.trim()).join('\n')
+  const cited = since && new Set((since.links ?? []).flatMap(l => (l.evidence ?? []).map(String)))
   const renamed = new Map()
-  const links = (map.links ?? []).map(l => (!l.evidence ? l : { ...l, evidence: l.evidence.map(ev => {
-    const m = String(ev).match(/^(.+?):(\d+)(?:-(\d+))?$/)
-    if (!m || (cited && !cited.has(String(ev)))) return ev
-    const [file, from, to] = [m[1], Number(m[2]), Number(m[3] ?? m[2])]
-    const old = before(file), cur = current(file)
-    if (!old || !cur || !old[from - 1]?.trim()) return ev
-    const was = old.slice(from - 1, to).map(s => s.trim()).join('\n')
-    if (cur.slice(from - 1, to).map(s => s.trim()).join('\n') === was) return ev
-    const hits = []
-    for (let k = 0; k + (to - from) < cur.length; k++) if (cur.slice(k, k + to - from + 1).map(s => s.trim()).join('\n') === was) hits.push(k + 1)
-    if (hits.length !== 1) { left.push(`${ev}: ${hits.length ? `${hits.length} lines read as it did` : 'no line reads as it did'}`); return ev }
-    const next = `${file}:${hits[0]}${to > from ? `-${hits[0] + to - from}` : ''}`
-    moved.push(`${ev} → ${next}`)
-    renamed.set(String(ev), next)
-    return next
-  }) }))
+  const links = (map.links ?? []).map((l, k) => {
+    if (!l.evidence) return l
+    const mine = l.evidence.map(String)
+    // The same link then, at the same place in the map with as many lines: its lines pair with these by position.
+    const t = since?.links?.[k], then = t && t.from === l.from && t.to === l.to && t.evidence?.length === mine.length ? t.evidence.map(String) : null
+    return { ...l, evidence: l.evidence.map((ev, j) => {
+      const at = parse(ev)
+      if (!at) return ev
+      // Where this line was cited at --since: the line in its place then, when an earlier follow can
+      // have moved it here (the same file and span; another line may have moved onto its old number),
+      // else itself, if cited then.
+      const p = then && parse(then[j])
+      const origin = !since ? at : p && p.file === at.file && p.to - p.from === at.to - at.from ? p : cited.has(mine[j]) ? at : null
+      if (!origin) return ev
+      const old = before(at.file), cur = current(at.file)
+      if (!old || !cur || !old[origin.from - 1]?.trim()) return ev
+      const was = text(old, origin, origin.from)
+      if (text(cur, at, at.from) === was) return ev
+      const hits = []
+      for (let i = 0; i + (at.to - at.from) < cur.length; i++) if (text(cur, at, i + 1) === was) hits.push(i + 1)
+      if (hits.length !== 1) { left.push(`${ev}: ${hits.length ? `${hits.length} lines read as it did` : 'no line reads as it did'}`); return ev }
+      const next = `${at.file}:${hits[0]}${at.to > at.from ? `-${hits[0] + at.to - at.from}` : ''}`
+      moved.push(`${ev} → ${next}`)
+      renamed.set(mine[j], next)
+      return next
+    }) }
+  })
   // A line accepted as read keeps its acceptance where it moved.
   const accepted = map.accepted && Object.fromEntries(Object.entries(map.accepted).map(([k, v]) => [renamed.get(k) ?? k, v]))
   return { map: { ...map, links, ...(accepted ? { accepted } : {}) }, moved, left }

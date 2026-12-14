@@ -880,6 +880,31 @@ try {
   }
   await page.setViewport({ width: 1600, height: 1000 })
 
+  // A problem's two cards framed are what the reader asked to see, over a card flown to before:
+  // a narrower window frames both again, and the first size frames them as they were.
+  await open('model=knights-of-darkness')
+  await page.evaluate(() => { const s = window.__spike; s.fly(s.tree.children[0][0]) })
+  await landed()
+  await page.evaluate(() => window.__spike.openProblem(0))
+  await sleep(200)
+  await landed()
+  const framing = () => page.evaluate(() => {
+    const s = window.__spike, p = s.problems.list[s.problemAt], [l, t, r, b] = s.freeFrames()[0]
+    const inside = i => { const [x, y, w, h] = s.renderer.screenRectOf(i); return x >= l - 1 && y >= t - 1 && x + w <= r + 1 && y + h <= b + 1 }
+    return { both: inside(p.a) && inside(p.b), cam: [s.cam.x, s.cam.y, s.cam.z] }
+  })
+  const framedAt = await framing()
+  await page.setViewport({ width: 1000, height: 900 })
+  await sleep(1500)
+  await landed()
+  const narrow = await framing()
+  await page.setViewport({ width: 1600, height: 1000 })
+  await sleep(1500)
+  await landed()
+  const again = await framing()
+  const same = again.cam.every((v, k) => Math.abs(v - framedAt.cam[k]) <= 1e-6 * Math.max(1, Math.abs(framedAt.cam[k])))
+  check('a resize after a problem is framed keeps its two cards framed, and the old size frames them as before', framedAt.both && narrow.both && again.both && same, JSON.stringify({ framedAt, narrow, again }))
+
   check('no page errors', errors.length === 0, errors.join('\n'))
 } catch (e) {
   failed++

@@ -365,13 +365,14 @@ async function main() {
   let morph: { t0: number; dur: number; e: number; from: { rect: Float64Array; content: Float64Array }; to: World; wasOpen: Uint8Array; cam0: [number, number, number]; cam1: [number, number, number]; handsOff: boolean; gap: { of: Intent; d: [number, number, number] } | null } | null = null
   /**
    * What the reader asked to see: a card (by id, since a live update may number the cards anew),
-   * the whole map, or nothing framed: a camera they moved by hand, or one a jump left somewhere
-   * no framing names (Back, a problem, a feature). The camera follows a framing wherever it is
-   * worked out again: a resize, the bar settling, the map laid out again, a live update moving into
-   * place (each step of it, a repeated update included), and a flight to it under way. It ends only
-   * when the reader moves the camera themselves (Camera.onHand) or asks for something else.
+   * the whole map, several cards framed together (a problem's two ends, an arrow, a comparison:
+   * frameCards), or nothing framed: a camera they moved by hand, or one a jump left somewhere no
+   * framing names (Back, a feature). The camera follows a framing wherever it is worked out again:
+   * a resize, the bar settling, the map laid out again, a live update moving into place (each step
+   * of it, a repeated update included), and a flight to it under way. It ends only when the reader
+   * moves the camera themselves (Camera.onHand) or asks for something else.
    */
-  type Intent = { kind: 'card'; id: string } | { kind: 'whole' } | { kind: 'free' }
+  type Intent = { kind: 'card'; id: string } | { kind: 'whole' } | { kind: 'cards'; ids: string[] } | { kind: 'free' }
   let intent: Intent = { kind: 'free' }
   /** The card the reader asked to see, in the current tree: 0 for the whole map, -1 for none. */
   const intended = () => (intent.kind === 'whole' ? 0 : intent.kind === 'card' ? tree.byId.get(intent.id) ?? -1 : -1)
@@ -439,12 +440,21 @@ async function main() {
    * Flies to cards framed together, each drawn as itself (frameCards), once the panel has settled
    * (a phone's sheet opens with an arrow), so the frame keeps clear of it.
    */
-  const flyToCards = (nodes: number[]) => queueMicrotask(() => { const f = frameCards(nodes), vw = cam.w / f.z, vh = cam.h / f.z; cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1) })
+  const flyToCards = (nodes: number[]) => {
+    const asked: Intent = { kind: 'cards', ids: nodes.map(n => tree.els[n].id) }
+    intent = asked
+    queueMicrotask(() => { const f = intent === asked && framed(); if (f) flyFrame(f) })
+  }
+  /** Flies to a framing (centre and zoom), as the page steering the camera. */
+  const flyFrame = (f: { x: number; y: number; z: number }) => {
+    const vw = cam.w / f.z, vh = cam.h / f.z
+    cam.steer(() => cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1))
+  }
   /** Flies to card i (0: the whole map), which becomes what the reader asked to see. */
   const fit = (i = 0) => {
-    const f = frameNow(i), vw = cam.w / f.z, vh = cam.h / f.z
+    const f = frameNow(i)
     if (i === 0) renderer.wholeZ = f.z
-    cam.steer(() => cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1))
+    flyFrame(f)
     intent = i > 0 ? { kind: 'card', id: tree.els[i].id } : { kind: 'whole' }
   }
   /** Frames card i at once, no flight (on load), and it becomes what the reader asked to see. */
@@ -453,11 +463,6 @@ async function main() {
     reframe()
   }
   const setWhole = () => setFrame(0)
-  /**
-   * Works the camera out again from what the reader asked to see, for the map and the screen as
-   * they are now: set there, or a flight under way sent there. False when nothing is framed (the
-   * camera is the reader's) or the card asked for is gone.
-   */
   /**
    * The framing of card i now. During a live update's move, framings are worked out only for the
    * layouts it runs between (halfway, a container's framing would switch from crowded to roomy in
@@ -477,17 +482,31 @@ async function main() {
     const ox = a[0] + (b[0] - a[0]) * e, oy = a[1] + (b[1] - a[1]) * e, s = Math.exp(Math.log(a[2]) + (Math.log(b[2]) - Math.log(a[2])) * e)
     return { x: r[i * 4] + w / 2 + ox * w, y: r[i * 4 + 1] + r[i * 4 + 3] / 2 + oy * w, z: s / w }
   }
+  /**
+   * The framing of what the reader asked to see, for the map and the screen as they are now: null
+   * when nothing is framed (the camera is the reader's) or every card asked for is gone.
+   */
+  const framed = () => {
+    if (intent.kind !== 'cards') { const i = intended(); return i < 0 ? null : frameNow(i) }
+    const nodes = intent.ids.map(id => tree.byId.get(id) ?? -1).filter(n => n > 0)
+    return nodes.length ? frameCards(nodes) : null
+  }
+  /**
+   * Works the camera out again from what the reader asked to see, for the map and the screen as
+   * they are now: set there, or a flight under way sent there. False when nothing is framed (the
+   * camera is the reader's) or what was asked for is gone.
+   */
   const reframe = () => {
+    const f = framed()
+    if (!f) return false
     const i = intended()
-    if (i < 0) return false
-    const f = frameNow(i)
     if (i === 0) renderer.wholeZ = f.z
     cam.steer(() => {
       if (cam.aim(f.x, f.y, f.z)) return
       // During a move, the gap it began with, closing as it goes: no jump when the new version frames the card otherwise.
       const g = morph?.gap?.of === intent ? morph.gap.d : null, k = g ? 1 - morph!.e : 0
       // A container open before the move stays open through it, at its opening scale now (render.ts draws its cards from there).
-      const open = morph && morph.wasOpen[i] && tree.children[i].length ? (OPEN_A + 12) / (CARD_W * openScale(world, i)) : 0
+      const open = i > 0 && morph && morph.wasOpen[i] && tree.children[i].length ? (OPEN_A + 12) / (CARD_W * openScale(world, i)) : 0
       cam.set(f.x + (g ? g[0] * k : 0), f.y + (g ? g[1] * k : 0), Math.max(open, f.z * (g ? Math.exp(g[2] * k) : 1)))
     })
     return true
@@ -498,11 +517,13 @@ async function main() {
    * else flown to if that framing is elsewhere.
    */
   const refit = () => {
-    const i = intended()
-    if (i < 0) return
+    const f = framed()
+    if (!f) return
     if (cam.flying || morph) { reframe(); return }
-    const f = frameNow(i)
-    if (Math.hypot(f.x - cam.x, f.y - cam.y) * cam.z > 1 || Math.abs(f.z / cam.z - 1) > 1e-3) fit(i)
+    if (Math.hypot(f.x - cam.x, f.y - cam.y) * cam.z > 1 || Math.abs(f.z / cam.z - 1) > 1e-3) {
+      if (intended() === 0) renderer.wholeZ = f.z
+      flyFrame(f)
+    }
   }
   const resize = () => {
     const z0 = cam.z
@@ -1503,9 +1524,7 @@ async function main() {
    */
   const restoreRank = (s: RankPlace | null, frame: boolean) => {
     const cards = coupling && renderer.selected > 0 ? inv.restoreRank(details, renderer.selected, s) : null
-    if (!frame || !cards) return
-    intent = { kind: 'free' }
-    flyToCards(cards)
+    if (frame && cards) flyToCards(cards)
   }
   /** ] and [ with nothing selected: the next or previous problem, on from the last one opened; 0 the first. False when the map has none. */
   const stepProblem = (dir: 1 | -1 | 0) => {
@@ -1900,6 +1919,11 @@ async function main() {
       while (a > 0 && !next.byId.has(tree.els[a].id)) a = tree.parent[a]
       intent = a > 0 ? { kind: 'card', id: tree.els[a].id } : a === 0 ? { kind: 'whole' } : { kind: 'free' }
     }
+    // Cards framed together: those this version still has, framed together; none, and the camera is the reader's.
+    if (intent.kind === 'cards') {
+      const ids = intent.ids.filter(id => next.byId.has(id))
+      intent = ids.length ? { kind: 'cards', ids } : { kind: 'free' }
+    }
     if (anchor > 0) {
       const o = world.rect, n = target.rect, a = next.byId.get(tree.els[anchor].id)!
       const z1 = cam.z * (o[anchor * 4 + 2] / n[a * 4 + 2])
@@ -1978,15 +2002,12 @@ async function main() {
     // leaves it be. So is one they took during the last update's move when this one ends at the
     // same layout (the same update again); an update that lays the map out otherwise moves the
     // camera with what it shows from where the reader left it.
-    const theirs = intended() < 0 && (!cam.settled || (sameEnd && morph!.handsOff))
+    const theirs = intent.kind === 'free' && (!cam.settled || (sameEnd && morph!.handsOff))
     morph = { t0: t, dur: 700, e: 0, from: start, to: target, wasOpen, cam0, cam1, handsOff: theirs, gap: null }
     // A camera settled on what the reader asked to see closes any gap to its framing in the new
     // version over the move (a flight to it is sent there instead, on its own clock).
-    const asked = intended()
-    if (asked >= 0 && cam.settled) {
-      const f0 = frameNow(asked)
-      morph.gap = { of: intent, d: [cam.x - f0.x, cam.y - f0.y, Math.log(cam.z / f0.z)] }
-    }
+    const f0 = cam.settled ? framed() : null
+    if (f0) morph.gap = { of: intent, d: [cam.x - f0.x, cam.y - f0.y, Math.log(cam.z / f0.z)] }
     liveVersion++
     // An update that changed nothing (a file written twice) says nothing, so it never hides one that did.
     const changed = diff.added.length + diff.removed.length + diff.changed.length + diff.arrowsAdded + diff.arrowsRemoved + diff.evidenceChanged + diff.viaChanged > 0

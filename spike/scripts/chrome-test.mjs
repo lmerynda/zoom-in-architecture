@@ -18,6 +18,8 @@ const errors = []
 page.on('pageerror', e => errors.push(String(e)))
 page.on('console', m => { if (m.type() === 'error' && !/404/.test(m.text())) errors.push(m.text()) })
 await page.evaluateOnNewDocument(() => { try { localStorage.setItem('zoom.introSeen', '1') } catch { /* */ } })
+// A ResizeObserver loop reaches no page error, only the window's error event: counted here.
+await page.evaluateOnNewDocument(() => { window.__roLoops = 0; addEventListener('error', e => { if (/ResizeObserver loop/.test(e.message)) window.__roLoops++ }) })
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const shot = name => page.screenshot({ path: join(outDir, `${name}.png`) })
 let failed = 0
@@ -180,6 +182,28 @@ try {
   const code = await inFree(await page.evaluate(() => window.__spike.renderer.selected))
   check('at 200% the selected file is in the strip', code.inside, JSON.stringify(code))
   await shot('06-zoom200')
+
+  // The lens legend under the bar and the inspector never overlap: the column steps down for the
+  // legend as tall as it is (its range wraps on a narrow one, and the journey bar pushes it down),
+  // and a phone's sheet raised full stops short of it.
+  for (const [name, viewport, full] of [
+    ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }, false],
+    ['900 × 700', { width: 900, height: 700 }, false],
+    ['1440 × 900', { width: 1440, height: 900 }, false],
+    ['a phone, the sheet full', { width: 390, height: 844, isMobile: true, hasTouch: true }, true],
+  ]) {
+    await open('model=zoom-in-architecture&in=viewer&lens=changed', viewport)
+    await page.evaluate(() => { const s = window.__spike; s.select(s.tree.children[s.id('viewer')][0]) })
+    await sleep(300)
+    await landed()
+    if (full) { await page.click('.d-grip-up'); await sleep(300) }
+    const apart = await page.evaluate(() => {
+      const L = document.querySelector('.lens-legend'), D = document.getElementById('details'), l = L.getBoundingClientRect(), d = D.getBoundingClientRect()
+      return { roLoops: window.__roLoops, lens: window.__spike.renderer.lens?.name, shown: !L.hidden && !D.hidden, full: D.classList.contains('full'), legend: [l.left, l.top, l.right, l.bottom].map(Math.round), details: [d.left, d.top, d.right, d.bottom].map(Math.round), clear: l.bottom + 4 <= d.top || d.bottom <= l.top || l.right <= d.left || d.right <= l.left }
+    })
+    check(`${name}: the Changed legend and the inspector do not overlap`, apart.roLoops === 0 && apart.lens === 'changed' && apart.shown && apart.full === full && apart.clear, JSON.stringify(apart))
+    await shot(`07-legend-${name.replace(/\W+/g, '-')}`)
+  }
 } catch (e) {
   failed++
   console.log('FAIL', e.stack ?? e)
