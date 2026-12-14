@@ -131,8 +131,8 @@ describe('buildGraph', () => {
     // JS/TS: relative, tsconfig alias, workspace package.
     expect(edge('web/src/main.ts', 'web/src/api.ts')).toBeTruthy()
     // A named import through a barrel goes to the file that defines the name; the edge keeps the
-    // lines that name it, its import and its use, as the reason it exists.
-    expect(edge('web/src/main.ts', 'web/src/ui/cart.ts')).toEqual({ from: 'web/src/main.ts', to: 'web/src/ui/cart.ts', names: ['cart'], lines: [3, 6] })
+    // lines that name it, its use and then its import, as the reason it exists.
+    expect(edge('web/src/main.ts', 'web/src/ui/cart.ts')).toEqual({ from: 'web/src/main.ts', to: 'web/src/ui/cart.ts', names: ['cart'], lines: [6, 3] })
     expect(edge('web/src/main.ts', 'web/src/ui/index.ts')).toBeUndefined()
     // The barrel's own edges are re-exports: it passes modules on rather than using them.
     expect(edge('web/src/ui/index.ts', 'web/src/ui/cart.ts')).toMatchObject({ reexport: true })
@@ -218,9 +218,26 @@ describe('buildGraph', () => {
 
 
 describe('useLines', () => {
-  it('finds the lines that name what an edge brings in: each name’s first two, comments skipped', () => {
+  it('finds the lines that name what an edge brings in: each name’s first two, comments skipped, its uses before its import', () => {
     const src = ['// uses Cart', "import { Cart, total } from './cart'", 'const c = new Cart()', 'total(c)', 'total(c)', 'new Cart()'].join('\n')
-    expect(useLines(src, ['Cart', 'total'], 'src/cart.ts')).toEqual([2, 3, 4])
+    expect(useLines(src, ['Cart', 'total'], 'src/cart.ts')).toEqual([3, 4, 2])
+  })
+  it('leads with a use, the import kept last, in every language the scan reads', () => {
+    expect(useLines("import { rival } from '../rank'\n\nconst other = rival(tree, next, rank)", ['rival'], 'src/rank.ts')).toEqual([3, 1])
+    expect(useLines("import {\n  a,\n  b,\n} from './x'\na(b)", ['a', 'b'], 'src/x.ts')).toEqual([5, 2, 3])
+    expect(useLines('from shop.cart import (\n    Cart,\n)\n\ncart = Cart()', ['Cart'], 'shop/cart.py')).toEqual([5, 2])
+    expect(useLines('package web\n\nimport (\n\t"shop/cart"\n)\n\nfunc f() { cart.Total() }', ['cart'], 'shop/cart/cart.go')).toEqual([7, 4])
+    expect(useLines('using Shop.Cart;\n\nclass A { Cart c; }', ['Cart'], 'Shop/Cart.cs')).toEqual([3, 1])
+    expect(useLines('use crate::cart::{Cart,\n    total};\nfn f() { total(Cart::new()) }', ['Cart', 'total'], 'src/cart.rs')).toEqual([3, 1, 2])
+    expect(useLines("const { Cart } = require('./cart')\nnew Cart()", ['Cart'], 'src/cart.js')).toEqual([2, 1])
+  })
+  it('keeps the order of lines when every one is an import (a re-export, a type-only import)', () => {
+    expect(useLines("export { Cart } from './cart'\nexport type { Total } from './cart'", ['Cart', 'Total'], 'src/cart.ts')).toEqual([1, 2])
+    expect(useLines('', ['Cart'], 'src/cart.ts')).toEqual([])
+  })
+  it('takes no ordinary line for an import: names that start with import, a word from', () => {
+    expect(useLines("import { important } from './x'\nimportant()", ['important'], 'src/x.ts')).toEqual([2, 1])
+    expect(useLines("export const from = pick\npick()", ['pick'], 'src/p.ts')).toEqual([1, 2])
   })
   it('falls back to the target file’s name when the edge names nothing, and to comments when they are all there is', () => {
     expect(useLines("import './polyfills'\nrun()", [], 'src/polyfills.ts')).toEqual([1])

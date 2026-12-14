@@ -5,7 +5,8 @@
 // visit's one question, followed on a desktop, a phone and at 200%. On those three sizes a cited
 // line reads whole, and with the Changed lens and an investigation up the open wire keeps its
 // rectangle; the citation shown survives a reload and Back. A line importing many names offers them
-// as a choice of their own, scrolling and filtered, that folds to one chip once one is chosen.
+// as a choice of their own, scrolling and filtered, that folds to one chip once one is chosen; a use
+// opens on a line that uses its name, its import a later citation.
 // usage: node scripts/wire-test.mjs [outDir]   (dev server running)
 import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
@@ -444,8 +445,7 @@ try {
   const imports = seenUses.find(u => !Object.keys(want).some(l => u.caller === `spike/src/investigate.ts:${l}`))
   check('a caller line that uses several of the names is a related file, its names to choose from, with no line-to-line wire', !!imports && imports.related && /Related file/.test(imports.far) && imports.cands.length > 1 && !imports.firm && imports.loose, JSON.stringify(imports))
   // Round again to the import line, the one that uses several names, and pick one of them.
-  await page.click('.wire .w-near .w-cites button:last-child')
-  await settled()
+  for (let j = 0; j < 6 && (await reach()).caller !== imports?.caller; j++) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
   await shot('15-related-file')
   await page.evaluate(n => [...document.querySelectorAll('.wire .w-far .w-cand')].find(b => b.textContent === n)?.click(), imports?.cands[0])
   await settled()
@@ -550,6 +550,21 @@ try {
   await settled()
   const settledName = await pickedNow()
   check('a link naming a name on a line that establishes its own drops the name', !settledName.chip && !/~ChangeItem/.test(settledName.url) && / · declares \w+$/.test(settledName.where ?? ''), JSON.stringify(settledName))
+
+  // A use leads with a line that uses what it imports, the import kept as a later citation: Controls →
+  // Investigations opens on rival's call, not its import, on a desktop, a phone and at 200%.
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.controls~viewer.investigations')
+    await page.waitForFunction(() => document.querySelector('.wire .w-near .w-at'), { timeout: 15000 }).catch(() => {})
+    await settled()
+    const seen = [await nearAt()]
+    const count = await page.evaluate(() => Number(/of (\d+)/.exec(document.querySelector('.wire .w-near .w-cites')?.textContent ?? '')?.[1] ?? 1))
+    if (label === 'desktop') await shot('19-use-leads')
+    for (let j = 1; j < count; j++) { await page.click('.wire .w-near .w-cites button:last-child'); await settled(); seen.push(await nearAt()) }
+    check(`${label}: a use opens on a line that uses its name, its import a later citation`, /\brival\(/.test(seen[0]) && !/\bimport\b/.test(seen[0]) && seen.slice(1).some(l => /^\s*\d+\s*import\b.*\brival\b/.test(l)), JSON.stringify(seen))
+  }
+  await page.setViewport({ width: 1440, height: 900 })
 
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {
