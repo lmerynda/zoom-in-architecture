@@ -596,6 +596,76 @@ try {
   }
   await page.setViewport({ width: 1600, height: 1000 })
 
+  // A plain first visit: the welcome waits while nothing is done, and steps aside for good on the
+  // reader's first purposeful move (a key, Changes, Problems, a search, a deep wheel), on a desktop,
+  // a phone and at 200%. A reload of that tab does not bring it back.
+  const sizes = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844, isMobile: true, hasTouch: true }, '200%': { width: 720, height: 450, deviceScaleFactor: 2 } }
+  const firstVisit = async (vp, move) => {
+    const ctx = await browser.createBrowserContext(), p = await ctx.newPage()
+    p.on('pageerror', e => errors.push(String(e)))
+    await p.setViewport(vp)
+    await p.goto(`${base}?model=zoom-in-architecture&layout=coupling`, { waitUntil: 'load' })
+    await p.waitForFunction(() => window.__spike?.ready && !document.getElementById('welcome').hidden, { timeout: 60000 })
+    await p.waitForFunction(() => !window.__spike.cam.flying, { timeout: 30000 })
+    await sleep(800)
+    const up = () => p.evaluate(() => !document.getElementById('welcome').hidden)
+    const idle = await up()
+    await move(p)
+    await sleep(900)
+    return { p, ctx, idle, after: await up() }
+  }
+  /** A point on the map itself inside card id (the whole map for null), clear of the welcome and the panels. */
+  const mapPoint = (p, id) => p.evaluate(id => {
+    const s = window.__spike, r = id ? s.renderer.screenRectOf(s.id(id)) : [0, 0, innerWidth, innerHeight], canvas = document.querySelector('#stage canvas')
+    for (let fy = 0.5; fy < 1; fy += 0.1) for (const fx of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+      const x = r[0] + r[2] * fx, y = r[1] + r[3] * fy
+      if (document.elementFromPoint(x, y) === canvas) return [x, y]
+    }
+    return null
+  }, id)
+  for (const [label, vp] of Object.entries(sizes)) {
+    const { p, ctx, idle, after } = await firstVisit(vp, async p => {
+      await p.evaluate(() => document.querySelector('#stage canvas').focus())
+      await p.keyboard.press('.')
+    })
+    check(`at ${label} a first visit keeps its welcome while untouched, and . puts it away`, idle && !after, JSON.stringify({ idle, after }))
+    // Why #1? and its comparison open with nothing over them.
+    const why = await p.evaluate(() => { const w = [...document.querySelectorAll('#details summary')].find(e => /Why #/.test(e.textContent)); w?.click(); return !!w })
+    await sleep(600)
+    check(`at ${label} Why #1? opens with no welcome over it`, why && await p.evaluate(() => document.getElementById('welcome').hidden))
+    await p.reload({ waitUntil: 'load' })
+    await p.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await sleep(1500)
+    check(`at ${label} the welcome stays away for the rest of the visit, unmarked as seen`, await p.evaluate(() => document.getElementById('welcome').hidden && localStorage.getItem('zoom.introSeen') === null))
+    await ctx.close()
+  }
+  const moves = [
+    ['phone', 'the Changes button', p => p.evaluate(() => document.getElementById('changes').click())],
+    ['200%', 'the Problems button', p => p.evaluate(() => document.getElementById('problems').click())],
+    ['desktop', 'a search picked', async p => {
+      await p.evaluate(() => document.querySelector('#stage canvas').focus())
+      await p.keyboard.down('Control'); await p.keyboard.press('k'); await p.keyboard.up('Control')
+      await p.keyboard.type('investigations')
+      await sleep(300)
+      await p.keyboard.press('Enter')
+    }],
+    ['desktop', 'a wheel deep into a card', async p => {
+      const at = await mapPoint(p, 'viewer')
+      for (let k = 0; k < 14; k++) { await p.mouse.move(at[0], at[1]); await p.mouse.wheel({ deltaY: -240 }); await sleep(60) }
+    }],
+    ['desktop', 'a shallow wheel and a pan (not a move)', async p => {
+      const [x, y] = await mapPoint(p, null)
+      await p.mouse.move(x, y); await p.mouse.wheel({ deltaY: -100 }); await sleep(100)
+      await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x - 60, y - 30, { steps: 5 }); await p.mouse.up()
+    }],
+  ]
+  for (const [label, what, move] of moves) {
+    const { ctx, idle, after } = await firstVisit(sizes[label], move)
+    const stays = /not a move/.test(what)
+    check(`at ${label} the welcome ${stays ? 'stays through' : 'steps aside on'} ${what}`, idle && after === stays, JSON.stringify({ idle, after }))
+    await ctx.close()
+  }
+
   // Layout: a container of parts fills its body with them, however few they are. Files keep to a
   // 2 × 2 grid's card size, so a one-file app opens with its siblings (publish-test checks that).
   await open('model=knights-of-darkness')

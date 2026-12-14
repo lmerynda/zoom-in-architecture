@@ -67,3 +67,19 @@ export function startPart(tree: Tree, relationsOf: (i: number) => { out: unknown
   }
   return best
 }
+
+/**
+ * Where a visit stands, as far as the welcome is concerned: the card selected, the card the camera
+ * has gone into (a wheel deep enough to enter one), the arrow followed, the problem open and the
+ * problem list, the lens, and whether code is being read.
+ */
+export interface Bearing { at: string | null; in: string | null; wire: string | null; problem: string | null; problems: boolean; lens: string | null; reading: boolean }
+
+/**
+ * Whether the reader has gone somewhere of their own since the welcome came up: a selection (a
+ * click, a key, a search), a card entered, an arrow followed, a problem or the problem list
+ * opened, another lens (Changes), code opened. A pan or a shallow zoom is only looking around.
+ */
+export function wentOn(from: Bearing, to: Bearing): boolean {
+  return (Object.keys(from) as (keyof Bearing)[]).some(k => from[k] !== to[k])
+}

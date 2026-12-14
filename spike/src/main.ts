@@ -23,7 +23,7 @@ import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './
 import { synthetic } from './synthetic'
 import { citeFromWords, citeWords, WireView, type WireState } from './wire'
 import type { ProblemPlace } from './controls/logic'
-import { demoWire, demoWords, startPart, type Demo } from './coach'
+import { demoWire, demoWords, startPart, wentOn, type Bearing, type Demo } from './coach'
 import './endpoints.css'
 import './wire.css'
 
@@ -82,6 +82,8 @@ const values = (r: Ring) => Array.from(r.full ? r.a : r.a.slice(0, r.k))
 const pct = (v: number[], p: number) => { if (!v.length) return 0; const s = [...v].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))] }
 
 const INTRO_SEEN = 'zoom.introSeen'
+/** Set for the rest of the visit (the tab) once the reader went somewhere with the welcome up: it does not come back, on the other view either. */
+const INTRO_RETIRED = 'zoom.introRetired'
 /** The address words that name a destination (places.ts): a place, a selection, code, a lens, a followed arrow, a request, a problem. */
 const DESTINATION = ['at', 'in', 'file', 'line', 'lens', 'wire', 'call', 'req', 'problem', 'whatif']
 /** Set while the page crosses to another view, so the new page focuses what it opens at. */
@@ -103,7 +105,7 @@ interface IntroWays {
  */
 function showIntro(tree: Tree, surface: Surface, ways: IntroWays, again = false) {
   let seen = false
-  try { seen = localStorage.getItem(INTRO_SEEN) === '1' } catch { /* storage blocked: show it this time */ }
+  try { seen = localStorage.getItem(INTRO_SEEN) === '1' || sessionStorage.getItem(INTRO_RETIRED) === '1' } catch { /* storage blocked: show it this time */ }
   const box = $('welcome')
   if (seen || (again && box.hidden)) return
   const features = [...new Set(tree.els.flatMap(e => e.features ?? []))]
@@ -1631,6 +1633,24 @@ async function main() {
     }, again)
     placeIntro()
   }
+  /**
+   * The welcome steps aside for the reader's own investigation: once they go somewhere (coach.ts
+   * wentOn) it is put away for the rest of the visit, unmarked as seen, so a later plain visit still
+   * gets it. Where the visit stood is taken once the first framing has landed.
+   */
+  let introFrom: Bearing | null = null
+  const bearing = (): Bearing => {
+    const v = controls.view()
+    return { at: v.selected, in: v.here ?? null, wire: v.wire ? `${v.wire.s}~${v.wire.t}` : null, problem: v.problem?.key ?? null, problems: problemsOpen, lens: renderer.lens?.name ?? null, reading: reader.isOpen }
+  }
+  const watchIntro = () => {
+    if ($('welcome').hidden) return
+    if (!introFrom) { if (!cam.flying) introFrom = bearing(); return }
+    if (!wentOn(introFrom, bearing())) return
+    try { sessionStorage.setItem(INTRO_RETIRED, '1') } catch { /* storage blocked: put away for this page */ }
+    $('welcome').hidden = true
+    demo = null
+  }
   /** The steps of a followed first link, said as they are taken. */
   const coachStep = (to: WireState | null) => {
     if (!guiding) return
@@ -2051,6 +2071,7 @@ async function main() {
     const whole = renderer.breadcrumb().length === 0 && cam.z <= (frameFor(0).z * 1.15)
     minimapEl.classList.toggle('whole', whole)
     if (!cam.flying && !overview.active) { places.update(controls.view()); viewLinks() }
+    watchIntro()
     zoomBar.show(cam.z, renderer.wholeZ || frameFor(0).z)
     // Back under the thumb on a phone, once there is somewhere to go back to.
     $('thumb-back').hidden = !matchMedia(SHEET).matches || !places.canBack
