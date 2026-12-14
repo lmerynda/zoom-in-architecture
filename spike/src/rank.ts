@@ -4,6 +4,7 @@
 // card ranked next to it, side by side. Rank says how central a card is, never that it is wrong.
 import { rankParts, type RankParts } from './layout'
 import type { Tree } from './model'
+import type { RankPlace } from './controls/logic'
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
   const e = document.createElement(tag)
@@ -32,21 +33,24 @@ export function rankWords(tree: Tree, p: RankParts): { breadth: string; volume: 
 }
 
 export interface WhyActions {
-  /** The rank's siblings are highlighted while the box is open (`on`), the compared card's too. */
-  highlight: (partners: number[], compared: number[] | null) => void
+  /** The box open (its siblings outlined, and the compared card's while comparing), or closed (null). */
+  show: (s: { partners: number[]; compared: number[] | null } | null) => void
   /** Opens the arrow between two cards: every relation it carries, each with its lines. */
   inspect: (a: number, b: number) => void
   select: (i: number) => void
   /** Frames cards together at their level: the card and those its Why or its comparison is about. */
   frame: (cards: number[]) => void
+  /** Brings an answer the panel holds into view. */
+  reveal: (e: HTMLElement) => void
 }
 
 /**
  * "Why #1?": a fold under the card's rank in its panel. Open, it explains the rank and the map
  * outlines the siblings it reaches and frames the card among them; Compare with #2 sets the next
- * card's parts beside it and frames the two together.
+ * card's parts beside it, frames the two together and brings the comparison into view. Built open
+ * (`why`) or comparing (`compare`) when a place sets it back.
  */
-export function whyRank(tree: Tree, i: number, w: Float64Array, key: Float64Array, rank: Int32Array, act: WhyActions, open = false): HTMLElement {
+export function whyRank(tree: Tree, i: number, w: Float64Array, key: Float64Array, rank: Int32Array, act: WhyActions, state: RankPlace | null = null): HTMLElement {
   const p = rankParts(tree, i, w, key, rank)
   const box = el('details', 'd-why-rank')
   const sum = el('summary', '', `Why #${p.rank}?`)
@@ -84,28 +88,38 @@ export function whyRank(tree: Tree, i: number, w: Float64Array, key: Float64Arra
   )
   const other = rival(tree, i, rank)
   const compareBox = el('div', 'd-rank-compare')
+  const partners = p.partners.map(q => q.sibling)
+  /** The compared card's siblings while comparing, else null. */
+  let compared: number[] | null = null
   if (other > 0) {
-    const cmp = el('button', 'd-whatif-toggle', `Compare with #${rank[other]}`)
-    cmp.setAttribute('aria-pressed', 'false')
-    cmp.onclick = () => {
-      const on = cmp.getAttribute('aria-pressed') !== 'true'
+    const q = rankParts(tree, other, w, key, rank)
+    const cmp = el('button', 'd-whatif-toggle')
+    const set = (on: boolean) => {
+      compared = on ? q.partners.map(x => x.sibling) : null
       cmp.setAttribute('aria-pressed', String(on))
       cmp.textContent = on ? `Hide #${rank[other]}` : `Compare with #${rank[other]}`
-      compareBox.replaceChildren(...(on ? [compareTable(tree, p, i, rankParts(tree, other, w, key, rank), other, act)] : []))
-      act.highlight(p.partners.map(q => q.sibling), on ? rankParts(tree, other, w, key, rank).partners.map(q => q.sibling) : null)
+      compareBox.replaceChildren(...(on ? [compareTable(tree, p, i, q, other, act)] : []))
+    }
+    set(state === 'compare')
+    cmp.onclick = () => {
+      const on = !compared
+      // Framed first: the place left is recorded as it was, without the comparison.
       if (on) act.frame([i, other])
+      set(on)
+      act.show({ partners, compared })
+      if (on) act.reveal(compareBox)
     }
     lines.push(cmp, compareBox)
   }
   box.append(...lines)
   // Opened by the reader, not rebuilt open with the panel, the map shows the card among the siblings it reaches.
-  let rebuilt = open
+  let rebuilt = state != null
   box.addEventListener('toggle', () => {
-    act.highlight(box.open ? p.partners.map(q => q.sibling) : [], null)
-    if (box.open && !rebuilt) act.frame([i, ...p.partners.map(q => q.sibling)])
+    if (box.open && !rebuilt) act.frame([i, ...partners])
+    act.show(box.open ? { partners, compared } : null)
     rebuilt = false
   })
-  box.open = open
+  box.open = state != null
   return box
 }
 

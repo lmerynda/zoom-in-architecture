@@ -7,11 +7,12 @@ import type { Camera } from './camera'
 import { changeItems, ghostPairs, sinceText, type ChangeItem } from './changes'
 import { endpointOf, requestRoute, type RouteStop } from './endpoints'
 import { JourneyBar, type Journey, type Stop } from './journey'
-import { importance, rankKey, ranks } from './layout'
+import { importance, rankKey, rankParts, ranks } from './layout'
 import type { ModelJson, Tree } from './model'
 import { COLOR, drawOverlay, emptyOverlay, type OverlayRoute, type OverlayState } from './overlay'
 import { problemLine, whatIf, type Problem, type ProblemReport, type WhatIf } from './problems'
-import { whyRank } from './rank'
+import { rival, whyRank } from './rank'
+import type { RankPlace } from './controls/logic'
 import type { Renderer } from './render'
 
 /** What the page gives the investigations: its state as it is now, and the moves it makes. */
@@ -78,7 +79,7 @@ export class Investigations {
   private comparing = false
   private revealFrom = -1
   private lensWas: string | null = null
-  /** Laid out by coupling, the open Why: whose, its siblings outlined, and the compared card's. */
+  /** Laid out by coupling, the open Why: whose, its siblings outlined, and the compared card's while comparing. */
   private why: { i: number; partners: number[]; compared: number[] | null } | null = null
   private treeSeen: Tree | null = null
   private version = 0
@@ -174,15 +175,14 @@ export class Investigations {
   /** Whether problem k's what-if is being previewed. */
   previewing(k: number): boolean { return this.preview?.k === k }
 
-  /** What the map marks: the what-if borrows the problems' marks for what is left, and gives them back. */
+  /** The what-if being previewed, which the problems' marks are drawn from (problemMarks). */
+  previewed(): { k: number; w: WhatIf } | null { return this.preview }
+
+  /** What the map takes off and marks: muted relations here, the problems' marks redrawn from the preview by the host. */
   private applyMarks() {
     const r = this.host.renderer()
-    if (this.comparing) { r.mute = new Set(this.host.tree().relNew.flatMap((n, k) => (n ? [k] : []))); return }
-    if (!this.preview) { r.mute = null; this.host.remark(); return }
-    const w = this.preview.w, report = this.host.problems()!, p = report.list[this.preview.k]
-    r.mute = new Set(w.removed)
-    // What is left at its level keeps its mark; the open problem's strong mark goes with its uses.
-    r.warn = { all: new Set(w.report.list.filter(q => q.level === p.level).flatMap(q => q.rels)), open: new Set() }
+    r.mute = this.comparing ? new Set(this.host.tree().relNew.flatMap((n, k) => (n ? [k] : []))) : this.preview ? new Set(this.preview.w.removed) : null
+    this.host.remark()
   }
 
   /** The routes a problem draws: each way of its ring, the flagged way in red, the way back grey, side by side. */
@@ -255,14 +255,37 @@ export class Investigations {
     const t = this.host.tree(), at = panel.querySelector('.d-rank')
     if (!at || i <= 0) return
     const w = importance(t), key = rankKey(t), rank = ranks(t, key)
-    const keep = this.why?.i === i
-    if (!keep) this.why = null
+    const kept = this.why?.i === i ? this.rankPlace(i) : null
+    if (!kept) this.why = null
     at.after(whyRank(t, i, w, key, rank, {
-      highlight: (partners, compared) => { this.why = partners.length || compared ? { i, partners, compared } : null },
+      show: s => { this.why = s ? { i, ...s } : null },
       inspect: (a, b) => this.host.inspect(a, b),
       select: j => this.host.select(j),
       frame: cards => this.host.frame(cards),
-    }, keep))
+      reveal: e => e.scrollIntoView({ block: 'nearest', behavior: this.host.reducedMotion() ? 'auto' : 'smooth' }),
+    }, kept))
+  }
+
+  /** Card i's Why, for its place: open, comparing, or closed (null). */
+  rankPlace(i = this.host.renderer().selected): RankPlace | null {
+    return this.why && this.why.i === i ? (this.why.compared ? 'compare' : 'why') : null
+  }
+
+  /**
+   * A place's Why set back on card i, whose panel is shown: the box rebuilt open or comparing, the
+   * comparison in view. The cards it is about, for a link to frame; null when it was so already.
+   */
+  restoreRank(panel: HTMLElement, i: number, s: RankPlace | null): number[] | null {
+    const t = this.host.tree()
+    if (i <= 0 || !panel.querySelector('.d-rank') || this.rankPlace(i) === s) return null
+    const w = importance(t), key = rankKey(t), rank = ranks(t, key), other = rival(t, i, rank)
+    const partners = rankParts(t, i, w, key, rank).partners.map(q => q.sibling)
+    const comparing = s === 'compare' && other > 0
+    this.why = s ? { i, partners, compared: comparing ? rankParts(t, other, w, key, rank).partners.map(q => q.sibling) : null } : null
+    panel.querySelector('.d-why-rank')?.remove()
+    this.rankBox(panel, i)
+    if (comparing) panel.querySelector<HTMLElement>('.d-rank-compare')?.scrollIntoView({ block: 'nearest' })
+    return !s ? null : comparing ? [i, other] : [i, ...partners]
   }
 
   // --- Each frame.

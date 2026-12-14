@@ -472,4 +472,11 @@ describe('placeUrl', () => {
     expect(placeUrl('?model=m', { at: null, whatif: true })).toBe('?model=m')
     expect(placeUrl('?model=m&problem=cycle~app.a~app.b&whatif=1', { at: 'app.a' })).toBe('?model=m&at=app.a')
   })
+
+  it('names a card’s Why or its comparison only with the card, and drops it once closed', () => {
+    expect(placeUrl('?model=m&layout=coupling', { at: 'app.a', rank: 'compare' })).toBe('?model=m&layout=coupling&at=app.a&rank=compare')
+    expect(placeUrl('?model=m&layout=coupling', { at: 'app.a', rank: 'why' })).toBe('?model=m&layout=coupling&at=app.a&rank=why')
+    expect(placeUrl('?model=m&layout=coupling', { at: null, rank: 'compare' })).toBe('?model=m&layout=coupling')
+    expect(placeUrl('?model=m&layout=coupling&at=app.a&rank=compare', { at: 'app.a', rank: null })).toBe('?model=m&layout=coupling&at=app.a')
+  })
 })

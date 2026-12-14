@@ -1,4 +1,4 @@
-import { same, type View } from './controls/logic'
+import { same, type RankPlace, type View } from './controls/logic'
 
 /**
  * What a place is in words, for its address: the card you are in (`in`) and the selected card
@@ -6,14 +6,14 @@ import { same, type View } from './controls/logic'
  * line when reading code; the lens. `req` is the request last looked at in the Requests view: it
  * rides along in the other views so that switching back returns to it (undefined: keep the
  * address's own, null: drop it). `problem`: the problem open in the panel (problems.ts), and
- * `whatif` while its what-if is previewed.
+ * `whatif` while its what-if is previewed. `rank`: the selected card's Why open, or its comparison.
  */
-export interface PlaceWords { at: string | null; in?: string | null; file?: string | null; line?: number | null; lens?: string | null; req?: string | null; wire?: string | null; call?: string | null; cite?: string | null; problem?: string | null; whatif?: boolean }
+export interface PlaceWords { at: string | null; in?: string | null; file?: string | null; line?: number | null; lens?: string | null; req?: string | null; wire?: string | null; call?: string | null; cite?: string | null; problem?: string | null; whatif?: boolean; rank?: RankPlace | null }
 
 /** The address of a place: the page's model and view, then the place's own words. */
 export function placeUrl(search: string, w: PlaceWords): string {
   const q = new URLSearchParams(search)
-  for (const k of ['at', 'in', 'file', 'line', 'lens', 'wire', 'call', 'cite', 'problem', 'whatif']) q.delete(k)
+  for (const k of ['at', 'in', 'file', 'line', 'lens', 'wire', 'call', 'cite', 'problem', 'whatif', 'rank']) q.delete(k)
   if (w.req !== undefined) q.delete('req')
   // The place first, then the selection in it; a selection that is the place itself is said once.
   if (w.in && w.in !== w.at) q.set('in', w.in)
@@ -30,6 +30,8 @@ export function placeUrl(search: string, w: PlaceWords): string {
   // A problem open in the panel, and its what-if when previewed.
   if (w.problem) q.set('problem', w.problem)
   if (w.problem && w.whatif) q.set('whatif', '1')
+  // The selected card's Why, or its comparison with the card ranked next.
+  if (w.at && w.rank) q.set('rank', w.rank)
   // A path's slashes and the tildes between a wire's or a problem's ids read as typed: neither needs escaping in a query.
   return `?${q.toString().replace(/%2F/g, '/').replace(/%7E/g, '~')}`
 }

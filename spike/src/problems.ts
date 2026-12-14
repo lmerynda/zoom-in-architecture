@@ -442,6 +442,19 @@ export function whatIf(tree: Tree, report: ProblemReport, k: number): WhatIf {
   }
 }
 
+/**
+ * What the map marks for problems: the listed ones faint, the open one strong. While the open
+ * problem's what-if is previewed its uses go with its strong mark, and what is left at its level
+ * keeps the faint one. The marks are read from this alone, so a place restored in any order (Back,
+ * a reload, a link) draws what toggling the preview draws.
+ */
+export function problemMarks(report: ProblemReport, listed: number[], open: number, preview: { k: number; w: WhatIf } | null): { all: Set<number>; open: Set<number> } | null {
+  const p = report.list[open]
+  if (p && preview?.k === open) return { all: new Set(preview.w.report.list.filter(q => q.level === p.level).flatMap(q => q.rels)), open: new Set() }
+  const all = listed.flatMap(k => report.list[k].rels), strong = p?.rels ?? []
+  return all.length || strong.length ? { all: new Set(all), open: new Set(strong) } : null
+}
+
 /** The what-if in words: what goes, what stays, and that it is the graph's answer only. */
 export function whatIfText(tree: Tree, p: Problem, w: WhatIf): { verdict: string; level: string; caveat: string } {
   const uses = `${w.removed.length} use${w.removed.length === 1 ? '' : 's'}`

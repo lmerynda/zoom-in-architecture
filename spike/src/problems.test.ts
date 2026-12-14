@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson, type RelKind } from './model'
-import { COUPLING_MIN, findProblem, findProblems, isEntry, judgedRelations, MAX_COUPLINGS, namedLayer, problemFromWords, problemKey, problemLine, problemWords, problemsAt, ringCuts, sccs, whatIf, whatIfText } from './problems'
+import { COUPLING_MIN, findProblem, findProblems, isEntry, judgedRelations, MAX_COUPLINGS, namedLayer, problemFromWords, problemKey, problemLine, problemMarks, problemWords, problemsAt, ringCuts, sccs, whatIf, whatIfText } from './problems'
 
 /** A part (with children) or a file (with a path), titled by the last word of its id unless given. */
 const part = (id: string, title?: string, extra = {}) => ({ id, parent: id.includes('.') ? id.slice(0, id.lastIndexOf('.')) : null, title: title ?? id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
@@ -382,5 +382,39 @@ describe('whatIf: the graph without a problem’s uses', () => {
     expect(w.removed).toHaveLength(COUPLING_MIN)
     expect(w.survives).toBe(false)
     expect(whatIfText(t, r.list[0], w).verdict).toBe(`Without the ${COUPLING_MIN} uses between Billing and Orders, this coupling is gone.`)
+  })
+})
+
+describe('problemMarks: one answer for what the map marks', () => {
+  const els = [part('app'), ...['a', 'b', 'c'].flatMap(k => [part(`app.${k}`, k.toUpperCase()), file(`app.${k}.f`, `F${k}`)])]
+  const t = build(els, [...uses('app.a.f', 'app.b.f', 1), ...uses('app.b.f', 'app.a.f', 5), ...uses('app.a.f', 'app.c.f', 3), ...uses('app.c.f', 'app.b.f', 3)])
+  const r = findProblems(t)
+  const k = r.list.findIndex(p => p.title === 'A → B' && p.ring?.length === 3)
+  const listed = r.list.map((_, j) => j)
+  const sorted = (s: Iterable<number>) => [...new Set(s)].sort((x, y) => x - y)
+
+  it('marks nothing with nothing listed or open', () => {
+    expect(problemMarks(r, [], -1, null)).toBeNull()
+  })
+
+  it('marks the listed problems faint and the open one strong', () => {
+    const m = problemMarks(r, listed, k, null)!
+    expect(sorted(m.open)).toEqual(sorted(r.list[k].rels))
+    expect(sorted(m.all)).toEqual(sorted(r.list.flatMap(p => p.rels)))
+  })
+
+  it('draws the open problem’s preview: its uses lose the strong mark, what is left at its level keeps the faint one', () => {
+    const w = whatIf(t, r, k)
+    const m = problemMarks(r, listed, k, { k, w })!
+    expect(m.open.size).toBe(0)
+    for (const rel of w.removed) expect(m.all.has(rel)).toBe(false)
+    expect(m.all.size).toBeGreaterThan(0)
+    expect(sorted(m.all)).toEqual(sorted(w.report.list.flatMap(p => p.rels)))
+  })
+
+  it('ignores a preview of a problem that is not the open one', () => {
+    const other = r.list.findIndex((_, j) => j !== k)
+    expect(other).toBeGreaterThanOrEqual(0)
+    expect(problemMarks(r, listed, other, { k, w: whatIf(t, r, k) })).toEqual(problemMarks(r, listed, other, null))
   })
 })
