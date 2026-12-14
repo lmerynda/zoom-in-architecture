@@ -53,7 +53,7 @@ and how it is built.
    uninstall it first (`kirocrew app uninstall zoom-architecture` keeps the app's data), then
    install again. `kirocrew app update` does not run on native Windows.
 
-4. Open **Architecture** in the sidebar and set the checkout path and the viewer URL (for example `http://127.0.0.1:5173`) in its Settings.
+4. Open **Architecture** in the sidebar and set the checkout path and the viewer URL (the viewer's default is `http://127.0.0.1:5180`, the port `zoom.mjs publish` uploads to; if another program holds 5180, use a free port such as 5181 and pass it to `publish --to`) in its Settings.
 
 ## Check
 
