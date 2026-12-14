@@ -2,6 +2,7 @@ import type { Application } from 'pixi.js'
 import type { Camera } from '../camera'
 import type { CodeView } from '../code'
 import { importance, rankKey, ranks, type World } from '../layout'
+import { leafRest, restsAtLeaf } from '../leaf'
 import type { Lens, LensName } from '../lens'
 import type { Minimap } from '../minimap'
 import type { Tree } from '../model'
@@ -264,6 +265,10 @@ export function installControls(c: Ctx) {
     const limit = c.zoomLimit(e.offsetX, e.offsetY)
     cam.zoomAt(e.offsetX, e.offsetY, Math.exp(-d * (intoCode && d < 0 ? 0.0038 : 0.0022)), limit, c.zoomFloor())
     const atLimit = d < 0 && cam.z >= limit * 0.97
+    // A leaf with nothing further to show rests where the wheel stopped on it: a pause in the wheel
+    // centres it in the free frame, its siblings round it (leaf.ts).
+    clearTimeout(resting)
+    if (atLimit && restsAtLeaf(tree, n)) resting = setTimeout(() => restOn(n), REST_PAUSE)
     // Past a reading column's end the wheel pushes on toward reading, shown on the caption; a pause lets
     // go. Only a scroll begun at the end pushes: one that zoomed up to it stops there, on the column.
     const offer = c.code.offer()
@@ -280,12 +285,22 @@ export function installControls(c: Ctx) {
     if (atLimit && t - stopSaid > 2500) {
       stopSaid = t
       const file = n > 0 && !tree.children[n].length && tree.els[n].metadata?.path
-      toast.show(file ? `Keep scrolling or press Enter to read ${tree.els[n].title}` : 'Nothing further here: point at a card to go into it', file ? 'Enter' : '')
+      toast.show(file ? `Keep scrolling or press Enter to read ${tree.els[n].title}` : restsAtLeaf(tree, n) ? `${tree.els[n].title} is as far in as this map goes · hold Space to look around` : 'Nothing further here: point at a card to go into it', file ? 'Enter' : restsAtLeaf(tree, n) ? 'Space' : '')
       // Where the panel is a sheet over the map, selecting would cover the code.
       if (file && renderer.selected !== n && innerWidth >= 1100) c.select(n)
     }
   }, { passive: false })
   let stopSaid = 0
+  let resting = 0
+  const REST_PAUSE = 260
+  /** Eases leaf n into its resting framing, unless the reader has moved on since the wheel stopped on it. */
+  const restOn = (n: number) => {
+    if (cam.flying || !cam.settled || renderer.restLeaf !== n) return
+    const v = leafRest(world.rect.subarray(n * 4, n * 4 + 4), c.freeFrames()[0], cam.w, cam.h)
+    if (Math.abs(v.x - cam.x) * cam.z < 2 && Math.abs(v.y - cam.y) * cam.z < 2 && Math.abs(Math.log(v.z / cam.z)) < 0.01) return
+    const vw = cam.w / v.z, vh = cam.h / v.z
+    cam.flyTo(v.x - vw / 2, v.y - vh / 2, vw, vh, c.now(), 1, 420)
+  }
   /** How far the wheel has pushed past a reading column's end, in wheel px; it reads the file at PUSH. */
   let push = 0, pushed = 0, wheeled = 0, begunAtEnd = false
   const PUSH = 500, PUSH_GAP = 700

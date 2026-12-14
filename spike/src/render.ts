@@ -6,6 +6,7 @@ import { drawGlyph, formOf, glyphOf, GLYPHS, type Form, type Glyph } from './ico
 import { heatColor, type Lens } from './lens'
 import { CARD_W, HEADER, openScale, PAD, type World } from './layout'
 import { aggregateEdges, arrowLabel, kindName, type EvidenceJson, type ShownEdge, type Tree } from './model'
+import { leafDossier, leafIsPlace, restsAtLeaf } from './leaf'
 import { revealed } from './overlay'
 
 const FONT = 'ui'
@@ -75,6 +76,8 @@ const LEVEL: Record<Form, number> = { app: 21, browser: 21, mobile: 21, queue: 1
 const PLACE_PX = 26
 const FRAME_PX = 14
 const DESC_PX = 14.5
+/** A wrap width in font px spanning `inner` screen px of text at size px: up to twice a description's, on 8 px steps so it holds still. */
+const restWrap = (inner: number, px: number) => Math.max(DESC_WRAP, Math.floor(Math.min((inner * FONT_PX) / px, DESC_WRAP * 2) / 8) * 8)
 const META_PX = 12.5
 /** Below this a whole title is not read: a card that small keeps a short landmark label at this size instead. */
 const LEGIBLE = 11
@@ -285,6 +288,15 @@ export class Renderer {
   private here: number[] = []
   /** Clicked element: its relations stay highlighted and everything unrelated dims. */
   selected = -1
+  /**
+   * The leaf the reader rests on (leaf.ts): the deepest place they are in, with nothing inside and no
+   * file. It plays the selection's part on the map: its arrows drawn and its neighbours marked, the rest receding.
+   */
+  restLeaf = 0
+  /** This frame's focus, whose arrows are drawn and ends marked: the selection, else the hovered card, else the leaf rested on. */
+  private focus = 0
+  /** The card whose play dims the rest this frame: the selection, else the leaf rested on while it is the focus; 0 for none. */
+  private lead = 0
   /** HUD panels anchored to the bottom edge, as screen rects x, y, w, h. */
   hud: number[][] = []
   pointer: [number, number] | null = null
@@ -422,7 +434,7 @@ export class Renderer {
     // edges as soon as they are drawn too: there, a crowded level is what you came to read.
     // So do the siblings of the focus and of every card holding it: what the details panel lists
     // as used by or using the focus is a drawn card, so it is never dimmed or left without an arrow.
-    const focus = this.selected > 0 ? this.selected : this.hover
+    const focus = this.focus
     let cur = 0
     for (let k = chain.length - 1; k >= 0; k--) {
       const node = chain[k], parent = this.tree.parent[node]
@@ -477,7 +489,8 @@ export class Renderer {
     if (this.wholeZ > 0 && this.cam.z <= this.wholeZ * 1.12) return []
     const chain: number[] = []
     for (let cur = this.pick(this.cam.w / 2, this.cam.h / 2); cur > 0; cur = this.tree.parent[cur]) chain.unshift(cur)
-    const k = chain.findIndex(i => { const [, , w, h] = this.screenRect(i); return w < this.cam.w * 0.55 && h < this.cam.h * 0.55 })
+    // A leaf with nothing further to show is a place sooner: the wheel rests on it at LEAF_FILL of the frame.
+    const k = chain.findIndex(i => { const [, , w, h] = this.screenRect(i), W = this.cam.w, H = this.cam.h; return restsAtLeaf(this.tree, i) ? !leafIsPlace(w, h, W, H) : w < W * 0.55 && h < H * 0.55 })
     return k < 0 ? chain : chain.slice(0, k)
   }
 
@@ -493,7 +506,13 @@ export class Renderer {
     const st: FrameStats = { nodes: 0, texts: 0, edges: 0, chips: 0, fresh: 0, inView: 0, cpuMs: 0 }
     this.hover = this.pointer ? this.hoverAt(this.pointer[0], this.pointer[1]) : -1
     this.here = this.breadcrumb()
-    if (this.selected !== this.selPrev) { this.selPrev = this.selected; this.selT0 = now }
+    const tail = this.here[this.here.length - 1] ?? 0
+    this.restLeaf = restsAtLeaf(this.tree, tail) ? tail : 0
+    // Hovering the rested leaf, or the frames round it, keeps it the focus; hovering another card shows that card's.
+    const r = this.restLeaf, hov = this.hover > 0 && this.hover !== r && !this.tree.isAncestor(this.hover, r) ? this.hover : -1
+    this.focus = this.selected > 0 ? this.selected : hov > 0 ? hov : r || this.hover
+    this.lead = this.selected > 0 ? this.selected : this.focus === r ? r : 0
+    if (this.lead !== this.selPrev) { this.selPrev = this.lead; this.selT0 = now }
     this.quiet = still() ? 1 : smooth(0, QUIET_MS, now - this.selT0)
     const ek = this.edge ? `${this.edge.s}>${this.edge.t}` : ''
     if (ek !== this.edgePrev) { this.edgePrev = ek; if (this.edge) this.pulse(this.edge.s, this.edge.t) }
@@ -501,7 +520,7 @@ export class Renderer {
     for (const g of this.decor) g.clear()
     this.heldG.clear()
     this.stripG.clear()
-    const focus = this.selected > 0 ? this.selected : this.hover
+    const focus = this.focus
     const inFocus = focus > 0 ? (i: number) => i === focus || this.tree.isAncestor(focus, i) : undefined
     const edges = aggregateEdges(this.tree, i => this.rep(i), inFocus)
     const mark = (n: number) => { for (let a = n; a > 0 && this.related[a] !== this.frameNo; a = this.tree.parent[a]) this.related[a] = this.frameNo }
@@ -698,7 +717,7 @@ export class Renderer {
     const sel = i === this.selected
     // With a selection, cards unrelated to it fade back (over QUIET_MS); their children decide for
     // themselves. What a selection holds (an endpoint's steps, a folder's files) is part of it.
-    const dim = this.selected > 0 && this.related[i] !== this.frameNo && !this.tree.isAncestor(this.selected, i) ? 1 - 0.68 * this.quiet : 1
+    const dim = this.dimmed(i) ? 1 - 0.68 * this.quiet : 1
     const ends = this.endpoint[i] === this.frameNo && !sel
     const endColor = this.endKind[i] === 2 ? IN : OUT
     const fl = this.flash.get(i)
@@ -994,6 +1013,8 @@ export class Renderer {
     }
     st.texts++
     let cy = onEdge ? y + tpx * 0.75 + pad * 0.3 : by + tpx * (two ? 2.55 : 1.3)
+    // Round the leaf rested on, the siblings out of its play keep their names and let their words recede.
+    const words = la * (this.restLeaf > 0 && this.lead === this.restLeaf && this.dimmed(i) ? 1 - 0.55 * this.quiet : 1)
 
     // A file says how big it is and in what, not just that it is code.
     const lines = Number(el.metadata?.lines), ext = el.metadata?.path?.match(/\.(\w+)$/)?.[1]
@@ -1021,7 +1042,7 @@ export class Renderer {
       sub.visible = true
       sub.scale.set(s / FONT_PX)
       sub.position.set(bx, cy)
-      sub.alpha = la
+      sub.alpha = words
       // An endpoint no test called says so in light red, as the panel does.
       sub.tint = this.tree.traced && el.metadata?.method && el.metadata.seen === '0' ? 0xfca5a5 : heat >= 0 ? ICE : MUTED
       st.texts++
@@ -1050,6 +1071,9 @@ export class Renderer {
       const dpx = Math.min((FONT_PX * dInner) / DESC_WRAP, DESC_PX)
       if (dpx >= 9.5) {
         const desc = (v.desc ??= this.text(shortText(el.description, 150), texts, DESC_WRAP))
+        // The leaf rested on reads across its card, not down a narrow column of it.
+        const wrap = i === this.restLeaf ? restWrap(dInner, dpx) : DESC_WRAP
+        if (desc.style.wordWrapWidth !== wrap) desc.style.wordWrapWidth = wrap
         // Measured at scale 1: the text keeps last frame's scale until it is set again below.
         const dh = (desc.height / (desc.scale.y || 1)) * (dpx / FONT_PX)
         if (dh <= bottom - cy) {
@@ -1057,23 +1081,27 @@ export class Renderer {
           desc.tint = 0xd3e6ec
           desc.scale.set(dpx / FONT_PX)
           desc.position.set(dx, cy)
-          desc.alpha = la * fade
+          desc.alpha = words * fade
           st.texts++
           cy += dh + dpx
         }
       }
     }
 
-    // Dossier: once a leaf is most of the screen, it lists what it talks to (a file shows its code instead).
-    if (!code && !kids.length && w > 640 && cy < y + h - 80) {
-      const dossier = (v.dossier ??= this.text(this.dossierText(i), texts, DESC_WRAP * 1.2))
-      const s = 13 / FONT_PX
-      if (dossier.text && cy + (dossier.height / (dossier.scale.y || 1)) * s < y + h - pad) {
+    // Dossier: the leaf rested on, or one most of the screen, says where it stands and what it talks
+    // to (a file shows its code instead), at the description's size.
+    if (!code && !kids.length && (i === this.restLeaf || w > 640) && cy < y + h - 80) {
+      const dossier = (v.dossier ??= this.text(this.dossierText(i), texts, DESC_WRAP * 1.25))
+      const dpx = Math.min((FONT_PX * inner) / (DESC_WRAP * 1.25), DESC_PX)
+      const s = dpx / FONT_PX
+      const wrap = i === this.restLeaf ? restWrap(inner, dpx) : DESC_WRAP * 1.25
+      if (dossier.style.wordWrapWidth !== wrap) dossier.style.wordWrapWidth = wrap
+      if (dpx >= 11 && dossier.text && cy + dpx + (dossier.height / (dossier.scale.y || 1)) * s < y + h - pad) {
         dossier.visible = true
-        dossier.tint = MUTED
+        dossier.tint = 0xc2d8e1
         dossier.scale.set(s)
-        dossier.position.set(bx, cy + 10)
-        dossier.alpha = la
+        dossier.position.set(bx, cy + dpx)
+        dossier.alpha = words
         st.texts++
       }
     }
@@ -1276,10 +1304,7 @@ export class Renderer {
 
   private dossierText(i: number): string {
     const { out, inn } = this.relationsOf(i)
-    const els = this.tree.els
-    const cut = (a: string[]) => (a.length > 8 ? [...a.slice(0, 8), `  … ${a.length - 8} more`] : a)
-    const o = out.map(r => `→ ${els[r.other].title} · ${r.title}`), n = inn.map(r => `← ${els[r.other].title} · ${r.title}`)
-    return [...(o.length ? ['USES', ...cut(o), ''] : []), ...(n.length ? ['USED BY', ...cut(n)] : [])].join('\n')
+    return leafDossier(this.tree, i, out, inn)
   }
 
   private drawEdges(edges: ShownEdge[], focus: number, st: FrameStats) {
@@ -1294,7 +1319,7 @@ export class Renderer {
     const heads: number[][][] = paths.map(() => TIER_W.map(() => []))
     /** Runtime calls in focus, by weight tier: drawn as a violet rim under their direction's colour. */
     const rims: number[][][] = TIER_W.map(() => [])
-    const sel = this.selected > 0
+    const sel = this.lead > 0
 
     const drawn: { e: ShownEdge; kind: Kind; pts: number[]; sOn: boolean; tOn: boolean }[] = []
     const muted = this.mutedLines()
@@ -1617,9 +1642,10 @@ export class Renderer {
     return [...m.values()].sort((x, y) => y.count - x.count).slice(0, max)
   }
 
-  /** Whether card i was drawn dimmed last frame (out of the selection's play). */
+  /** Whether card i was drawn dimmed last frame (out of the play of the selection, or of the leaf rested on). */
   dimmed(i: number): boolean {
-    return this.selected > 0 && this.related[i] !== this.frameNo && !this.tree.isAncestor(this.selected, i)
+    const l = this.lead
+    return l > 0 && this.related[i] !== this.frameNo && !this.tree.isAncestor(l, i)
   }
 
   /** Whether an arrow to or from the focus ended at card i last frame. */

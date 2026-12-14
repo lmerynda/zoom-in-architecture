@@ -260,6 +260,52 @@ try {
   }, png, heldTabs)
   await shot('06c-held-tabs-strip')
   check('the frames\' tabs held at the top left stand in a strip no card shows through', heldTabs.tops.length === 2 && heldTabs.tops.every(y => y < 92) && strip.px > 2000 && strip.off < 0.01, JSON.stringify({ heldTabs, strip }))
+
+  // The wheel on a leaf with nothing inside and no file (Search Module, in Ledger Controller) stops
+  // with it framed at rest among its siblings: whole on screen at about two thirds of the frame,
+  // centred after a pause though the wheel turned near its corner, naming the level, not 228k%;
+  // its neighbours marked and the siblings out of its play receding. A real map's leaf (acme's
+  // Product DB) rests the same way.
+  const restOn = async (leaf, corner) => {
+    await page.evaluate(i => window.__spike.fly(window.__spike.tree.parent[i]), leaf)
+    await landed()
+    for (let k = 0; k < 40; k++) {
+      const [x, y] = await page.evaluate((i, corner) => { const r = window.__spike.renderer.screenRectOf(i); return corner ? [r[0] + r[2] * 0.15, r[1] + r[3] * 0.2] : [r[0] + r[2] / 2, r[1] + r[3] / 2] }, leaf, corner)
+      await page.mouse.move(Math.max(5, Math.min(1435, x)), Math.max(70, Math.min(860, y)))
+      await page.mouse.wheel({ deltaY: -200 })
+      await sleep(60)
+    }
+    await sleep(1400)
+    await landed()
+    return page.evaluate(i => {
+      const s = window.__spike, R = s.renderer, t = s.tree, [x, y, w, h] = R.screenRectOf(i), [l, top, r, b] = s.freeFrames()[0], p = t.parent[i]
+      return {
+        z: s.cam.z, fill: +Math.max(w / (r - l), h / (b - top)).toFixed(3), dx: Math.round(x + w / 2 - (l + r) / 2), dy: Math.round(y + h / 2 - (top + b) / 2),
+        whole: x >= l - 1 && y >= top - 1 && x + w <= r + 1 && y + h <= b + 1, readout: document.querySelector('#zoombar .z-pct').textContent,
+        crumb: t.els[R.breadcrumb().at(-1)]?.title, rest: R.restLeaf === i,
+        sibs: t.children[p].filter(c => c !== i).map(c => ({ title: t.els[c].title, dimmed: R.dimmed(c), linked: R.linked(c) })),
+      }
+    }, leaf)
+  }
+  const searchModule = await page.evaluate(() => { const t = window.__spike.tree, at = (i, n) => t.els[i].title === n; for (let i = 1; i < t.size; i++) if (at(i, 'Search Module') && at(t.parent[i], 'Ledger Controller') && at(t.parent[t.parent[i]], 'Search API')) return i; return -1 })
+  const rested = await restOn(searchModule, true)
+  await shot('06e-leaf-rest')
+  // On, where the pointer was left (beside the leaf once it was centred), then on the leaf itself.
+  for (let k = 0; k < 5; k++) { await page.mouse.wheel({ deltaY: -200 }); await sleep(60) }
+  await page.mouse.move(...await page.evaluate(i => { const r = window.__spike.renderer.screenRectOf(i); return [r[0] + r[2] / 2, r[1] + r[3] / 2] }, searchModule))
+  for (let k = 0; k < 5; k++) { await page.mouse.wheel({ deltaY: -200 }); await sleep(60) }
+  await sleep(900)
+  const further = await page.evaluate(() => window.__spike.cam.z)
+  check('the wheel on a leaf with nothing further rests with it whole, centred at two thirds of the frame, and goes no deeper',
+    searchModule > 0 && rested.whole && Math.abs(rested.fill - 0.66) < 0.03 && Math.abs(rested.dx) <= 3 && Math.abs(rested.dy) <= 3 && further <= rested.z * 1.0001, JSON.stringify({ rested, further }))
+  check('the leaf rested on is the place: named in the breadcrumb and by the zoom readout as a Module, not a magnification',
+    rested.rest && rested.crumb === 'Search Module' && rested.readout === 'Module', JSON.stringify(rested))
+  check('round the leaf rested on, its neighbours are marked and the siblings out of its play recede',
+    rested.sibs.some(s => s.linked && !s.dimmed) && rested.sibs.filter(s => !s.linked).every(s => s.dimmed) && rested.sibs.some(s => s.dimmed), JSON.stringify(rested.sibs))
+  await open('model=acme')
+  const acmeRest = await restOn(await page.evaluate(() => window.__spike.id('acme.catalog.productDb')), false)
+  await shot('06f-acme-leaf-rest')
+  check('a real map\'s leaf rests the same way, its readout naming it', acmeRest.whole && Math.abs(acmeRest.fill - 0.66) < 0.03 && acmeRest.crumb === 'Product DB' && acmeRest.readout === 'Database', JSON.stringify(acmeRest))
   await page.setViewport({ width: 1600, height: 1000 })
   await open('model=knights-of-darkness')
   await page.evaluate(() => window.__spike.fit(window.__spike.id('backend')))

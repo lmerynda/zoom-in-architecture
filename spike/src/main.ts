@@ -15,6 +15,7 @@ import { Overview } from './overview'
 import { renderModelTabs } from './models'
 import { describeDiff, diffModels, reuseLayouts, stableOrder, startRects } from './live'
 import { Tree, type ModelJson } from './model'
+import { leafRest, restsAtLeaf } from './leaf'
 import { placeUrl, Places, type PlaceWords } from './places'
 import { findProblem, findProblems, problemFromWords, problemKey, problemMarks, problemNote, problemsAt, problemsSection, problemWords, type ProblemKey, type ProblemReport } from './problems'
 import { Investigations } from './investigate'
@@ -740,21 +741,24 @@ async function main() {
   let controls: ReturnType<typeof installControls>
   /**
    * How far the wheel may zoom in at a screen point: a file until its code reads at full size across
-   * the view (or, with no code to show, to a screen and a half); empty space in a card until that card is a
-   * screen and a half wide, so a wheel on a gutter never dives into nothing. Pointing at a card
-   * inside goes on.
+   * the view (or, with no code to show, to a screen and a half); a leaf with no file until it rests framed
+   * among its siblings (leaf.ts); empty space in a card until that card is a screen and a half wide, so a
+   * wheel on a gutter never dives into nothing. Pointing at a card inside goes on.
    */
   const zoomLimit = (sx: number, sy: number) => {
     const i = renderer.pick(sx, sy)
+    const rest = (k: number) => leafRest(world.rect.subarray(k * 4, k * 4 + 4), freeFrames()[0], cam.w, cam.h).z
+    if (restsAtLeaf(tree, i)) return rest(i)
     if (i > 0 && !tree.children[i].length) {
       const room = code.room(i)
       if (room) return cam.z * room
     }
-    // Empty space in a container: on until its smallest card is most of a screen wide, so the
-    // wheel never strands you in a gap, yet always reaches readable names.
+    // Empty space in a container: on until its smallest card is most of a screen wide (a leaf that
+    // ends the map, until it would rest), so the wheel never strands you in a gap, yet always reaches
+    // readable names.
     const c = Math.max(0, i), kids = tree.children[c]
-    const smallest = kids.length ? Math.min(...kids.map(k => world.rect[k * 4 + 2])) : world.rect[c * 4 + 2]
-    return Math.max((cam.w * 1.5) / world.rect[c * 4 + 2], (cam.w * 0.6) / smallest)
+    const reach = kids.length ? Math.max(...kids.map(k => (restsAtLeaf(tree, k) ? rest(k) : (cam.w * 0.6) / world.rect[k * 4 + 2]))) : (cam.w * 0.6) / world.rect[c * 4 + 2]
+    return Math.max((cam.w * 1.5) / world.rect[c * 4 + 2], reach)
   }
   /** How far the wheel may zoom out: a little past the whole landscape. */
   const zoomFloor = () => 0.5 * Math.min((cam.w * 0.92) / world.rect[2], (cam.h * 0.92) / world.rect[3])
@@ -2065,7 +2069,7 @@ async function main() {
     const whole = renderer.breadcrumb().length === 0 && cam.z <= (frameFor(0).z * 1.15)
     minimapEl.classList.toggle('whole', whole)
     if (!cam.flying && !overview.active) { places.update(controls.view()); viewLinks() }
-    zoomBar.show(cam.z, renderer.wholeZ || frameFor(0).z)
+    zoomBar.show(cam.z, renderer.wholeZ || frameFor(0).z, (k => (k ? tree.els[k] : null))(renderer.breadcrumb().at(-1)))
     // Back under the thumb on a phone, once there is somewhere to go back to.
     $('thumb-back').hidden = !matchMedia(SHEET).matches || !places.canBack
     measureHud()

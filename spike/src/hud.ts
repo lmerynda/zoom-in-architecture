@@ -1,4 +1,5 @@
 import { heatColor, type Lens, type LensName } from './lens'
+import { scaleReadout } from './leaf'
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
@@ -170,7 +171,7 @@ export class BarFit {
 
 /**
  * Fit, zoom out, how close, zoom in: for a pointer with no wheel or pinch. The percentage is of
- * the whole map's own framing, so 100% is the landscape.
+ * the whole map's own framing, so 100% is the landscape; deep in, the readout names the level.
  */
 export class ZoomBar {
   private root = document.getElementById('zoombar')!
@@ -181,9 +182,11 @@ export class ZoomBar {
     out.onclick = () => act.zoom(1 / 1.6)
     inn.onclick = () => act.zoom(1.6)
   }
-  show(z: number, whole: number) {
-    const p = (100 * z) / whole
-    this.pct.textContent = `${p >= 10000 ? `${(p / 1000).toFixed(p >= 100000 ? 0 : 1)}k` : Math.round(p)}%`
+  /** How close, as scaleReadout words it: deep in, the kind of place `here` is. */
+  show(z: number, whole: number, here: Parameters<typeof scaleReadout>[2] = null) {
+    const r = scaleReadout(z, whole, here)
+    if (this.pct.textContent !== r.text) this.pct.textContent = r.text
+    if (this.pct.title !== r.title) this.pct.title = r.title
   }
 }
 
