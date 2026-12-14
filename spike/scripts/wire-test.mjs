@@ -569,17 +569,18 @@ try {
   // Folding a wire lands on a map that shows the relation: both its cards, each drawn as itself
   // and mostly in the free frame, and the route between them, on a phone, at 200% and on a desktop.
   // Opened from a link inside Viewer, and from the toolbar's Changes, the change, and its link followed.
-  const relationShown = () => page.evaluate(() => {
+  const relationShown = (a = 'viewer.controls', b = 'viewer.investigations') => page.evaluate((a, b) => {
     const s = window.__spike, rd = s.renderer, f = s.freeFrames()[0]
     const share = r => { const iw = Math.max(0, Math.min(r[0] + r[2], f[2]) - Math.max(r[0], f[0])), ih = Math.max(0, Math.min(r[1] + r[3], f[3]) - Math.max(r[1], f[1])); return r[2] > 0 && r[3] > 0 ? (iw * ih) / (r[2] * r[3]) : 0 }
-    const ends = ['viewer.controls', 'viewer.investigations'].map(id => { const i = s.id(id); return { id, itself: rd.rep(i) === i, share: +share(rd.screenRectOf(i)).toFixed(2) } })
-    const route = rd.router.route(s.id('viewer.controls'), s.id('viewer.investigations')) ?? []
+    const ends = [a, b].map(id => { const i = s.id(id); return { id, itself: rd.rep(i) === i, share: +share(rd.screenRectOf(i)).toFixed(2) } })
+    const route = rd.router.route(s.id(a), s.id(b)) ?? []
     let routeIn = route.length > 0
     for (let j = 0; j < route.length; j += 2) { const [x, y] = s.cam.toScreen(route[j], route[j + 1]); if (x < f[0] - 2 || x > f[2] + 2 || y < f[1] - 2 || y > f[3] + 2) routeIn = false }
     const w = document.querySelector('.wire')
-    return { ends, routeIn, open: !!w && !w.hidden, arrow: document.querySelector('#details h2')?.textContent ?? '' }
-  })
-  const shown = r => !r.open && r.routeIn && r.ends.every(e => e.itself && e.share >= 0.9) && /Controls/.test(r.arrow) && /Investigations/.test(r.arrow)
+    const title = id => s.tree.els[s.id(id)]?.title ?? id
+    return { ends, routeIn, open: !!w && !w.hidden, arrow: document.querySelector('#details h2')?.textContent ?? '', titles: [title(a), title(b)] }
+  }, a, b)
+  const shown = r => !r.open && r.routeIn && r.ends.every(e => e.itself && e.share >= 0.9) && r.titles.every(t => r.arrow.includes(t))
   for (const [label, vp] of [['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['desktop', { width: 1440, height: 900 }]]) {
     await page.setViewport(vp)
     await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.controls~viewer.investigations&call=viewer.controls.install~viewer.investigations.rank~code&cite=2~1')
@@ -595,16 +596,19 @@ try {
     await page.evaluate(() => { if (document.getElementById('more-menu')?.contains(document.getElementById('changes'))) document.getElementById('more-btn').click() })
     await page.click('#changes')
     await sleep(500)
-    const picked = await page.evaluate(() => { const b = [...document.querySelectorAll('#details .d-changes button')].find(x => /Controls/.test(x.textContent) && /Investigations/.test(x.textContent)); b?.click(); return !!b })
+    // What changed is measured against the server's last upload, so take the first change listed whose ends are cards of this map.
+    const picked = await page.evaluate(() => { const s = window.__spike, byTitle = t => s.tree.els.find(e => e.title === t.trim())?.id
+      for (const b of document.querySelectorAll('#details .d-changes button')) { const m = /^(.+?) → (.+?)$/.exec(b.textContent.trim()); const ends = m && [byTitle(m[1]), byTitle(m[2])]; if (ends?.every(Boolean)) { b.click(); return ends } }
+      return null })
     await sleep(400); await landed()
     await page.evaluate(() => document.querySelector('#details .d-follow')?.click())
     await page.waitForFunction(() => { const w = document.querySelector('.wire'); return w && !w.hidden }, { timeout: 10000 })
     await sleep(500)
     await page.click('.wire .w-close')
     await sleep(700); await landed()
-    const changed = await relationShown()
+    const changed = picked ? await relationShown(...picked) : null
     await shot(`closed-change-${label.replace('%', '')}`)
-    check(`at ${label} Changes, the change, its link followed and folded lands on both cards and the route`, picked && shown(changed), JSON.stringify({ picked, ...changed }))
+    check(`at ${label} Changes, the change, its link followed and folded lands on both cards and the route`, !!picked && shown(changed), JSON.stringify({ picked, ...changed }))
   }
   await page.setViewport({ width: 1440, height: 900 })
 
