@@ -4,7 +4,9 @@
 // Also: after a search, ] and Enter step from the selection's heading to what it uses; and a first
 // visit's one question, followed on a desktop, a phone and at 200%. On those three sizes a cited
 // line reads whole, and with the Changed lens and an investigation up the open wire keeps its
-// rectangle; the citation shown survives a reload and Back.
+// rectangle; the citation shown survives a reload and Back. A line importing many names offers them
+// as a choice of their own, scrolling and filtered, that folds to one chip once one is chosen; a use
+// opens on a line that uses its name, its import a later citation.
 // usage: node scripts/wire-test.mjs [outDir]   (dev server running)
 import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
@@ -420,7 +422,7 @@ try {
 
   // A use's far end is the declaration of the name its selected caller line uses; where no one name is
   // established, a related file with the names to choose from, and no line-to-line wire.
-  const settled = () => page.waitForFunction(() => { const f = document.querySelector('.wire .w-far .w-code'); return document.querySelector('.wire .w-near .w-at') && f && !/^Finding/.test(f.textContent) }, { timeout: 15000 }).then(() => sleep(400)).catch(() => {})
+  const settled = () => page.waitForFunction(() => { const f = document.querySelector('.wire .w-far .w-code, .wire .w-far .w-chooser'); return document.querySelector('.wire .w-near .w-at') && f && !/^Finding/.test(f.textContent) }, { timeout: 15000 }).then(() => sleep(400)).catch(() => {})
   const reach = () => page.evaluate(() => ({ caller: document.querySelector('.wire .w-near .w-where')?.textContent, far: document.querySelector('.wire .w-far .w-where')?.textContent, related: document.querySelector('.wire .w-far')?.classList.contains('w-related'), cands: [...document.querySelectorAll('.wire .w-far .w-cand')].map(b => b.textContent), firm: !!document.querySelector('.wire .w-one'), loose: !!document.querySelector('.wire .w-loose') }))
   // Where a file declares a name, read from the served source on its own.
   const declared = async (path, name) => (await (await fetch(new URL(`source/zoom-in-architecture?path=${encodeURIComponent(path)}`, base))).text()).replace(/\r/g, '').split('\n').findIndex(l => new RegExp(`^\\s*(export\\s+)?(async\\s+)?(function|const|let|interface|type|class)\\s+${name}\\b`).test(l)) + 1
@@ -443,8 +445,7 @@ try {
   const imports = seenUses.find(u => !Object.keys(want).some(l => u.caller === `spike/src/investigate.ts:${l}`))
   check('a caller line that uses several of the names is a related file, its names to choose from, with no line-to-line wire', !!imports && imports.related && /Related file/.test(imports.far) && imports.cands.length > 1 && !imports.firm && imports.loose, JSON.stringify(imports))
   // Round again to the import line, the one that uses several names, and pick one of them.
-  await page.click('.wire .w-near .w-cites button:last-child')
-  await settled()
+  for (let j = 0; j < 6 && (await reach()).caller !== imports?.caller; j++) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
   await shot('15-related-file')
   await page.evaluate(n => [...document.querySelectorAll('.wire .w-far .w-cand')].find(b => b.textContent === n)?.click(), imports?.cands[0])
   await settled()
@@ -460,6 +461,110 @@ try {
   const entryLine = await lineOf('spike/src/places.ts', /extends View\b/)
   const at31 = viewUse.find(u => u.caller === `spike/src/places.ts:${entryLine}`), viewAt = await declared('spike/src/controls/logic.ts', 'View')
   check(`places.ts:${entryLine} uses View: its far end is controls/logic.ts:${viewAt}, not same`, !!at31 && viewAt > 0 && at31.far === `spike/src/controls/logic.ts:${viewAt} · declares View` && at31.firm, JSON.stringify(viewUse))
+
+  // A line that imports many names: its far end's names are a choice of their own, in the room the
+  // code would take, every name reachable by scrolling or a filter; chosen, they fold to one chip
+  // and the declaration's line shows whole. On a desktop, a phone and at 200%.
+  const nearAt = () => page.evaluate(() => document.querySelector('.wire .w-near .w-at')?.textContent ?? '')
+  const toImportLine = async () => { for (let j = 0; j < 8 && !/^\s*\d+\s*import\b/.test(await nearAt()); j++) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() } }
+  const choice = () => page.evaluate(() => {
+    const far = document.querySelector('.wire .w-far'), list = far?.querySelector('.w-choose-list'), cands = [...(far?.querySelectorAll('.w-cand') ?? [])]
+    if (list) list.scrollTop = list.scrollHeight
+    const lr = list?.getBoundingClientRect(), last = cands.at(-1)?.getBoundingClientRect()
+    return { names: cands.map(b => b.textContent), list: lr && Math.round(lr.height), lastShows: !!(lr && last && last.top >= lr.top - 1 && last.bottom <= lr.bottom + 1 && last.bottom <= innerHeight && last.right <= innerWidth), filter: !!far?.querySelector('.w-filter'), chip: far?.querySelector('.w-chip')?.textContent ?? null }
+  })
+  const declShows = () => page.evaluate(() => {
+    const far = document.querySelector('.wire .w-far'), pre = far?.querySelector('.w-code'), at = pre?.querySelector('.w-at')
+    const p = pre?.getBoundingClientRect(), a = at?.getBoundingClientRect()
+    return { where: far?.querySelector('.w-where')?.textContent, code: p && Math.round(p.height), shows: !!(p && a && a.top >= p.top - 1 && a.bottom <= p.bottom + 1 && a.top >= 0 && a.bottom <= innerHeight), chip: far?.querySelector('.w-chip')?.textContent ?? null, cands: far?.querySelectorAll('.w-cand').length ?? 0 }
+  })
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&in=viewer.shell&wire=viewer.shell.details~viewer.shell.endpoints&call=viewer.shell.details~viewer.shell.endpoints~code')
+    await settled()
+    await toImportLine()
+    const many = await choice()
+    check(`${label}: an import of ${many.names.length} names offers them all, the last one scrolled to in the choice's own room`, many.names.length >= 12 && many.filter && many.lastShows && many.list >= 40, JSON.stringify(many))
+    await shot(`16-many-names-${label.replace('%', '')}`)
+    await page.type('.wire .w-far .w-filter', 'mark')
+    await sleep(200)
+    const filtered = await choice()
+    check(`${label}: the filter leaves the names that hold what is typed, those starting with it first`, JSON.stringify(filtered.names) === JSON.stringify(['Mark', 'Marks']), JSON.stringify(filtered.names))
+    await page.evaluate(() => { const f = document.querySelector('.wire .w-far .w-filter'); f.value = ''; f.dispatchEvent(new Event('input')) })
+    await page.evaluate(() => [...document.querySelectorAll('.wire .w-far .w-cand')].find(b => b.textContent === 'clientParts')?.click())
+    await settled()
+    const chosen = await declShows()
+    check(`${label}: chosen, the names fold to one chip and the declaration's line shows in its code`, chosen.chip === 'clientParts' && chosen.cands === 0 && /declares clientParts · your pick$/.test(chosen.where ?? '') && chosen.shows, JSON.stringify(chosen))
+    await shot(`17-many-chosen-${label.replace('%', '')}`)
+    await page.click('.wire .w-far .w-chip')
+    await sleep(300)
+    const again = await page.evaluate(() => [...document.querySelectorAll('.wire .w-far .w-cand[aria-pressed="true"]')].map(b => b.textContent))
+    await page.evaluate(() => [...document.querySelectorAll('.wire .w-far .w-cand')].find(b => b.textContent === 'Marks')?.click())
+    await settled()
+    const replaced = await declShows()
+    check(`${label}: the chip opens the names again, the pick pressed, and another replaces it`, JSON.stringify(again) === '["clientParts"]' && replaced.chip === 'Marks' && /declares Marks · your pick$/.test(replaced.where ?? '') && replaced.shows, JSON.stringify({ again, replaced }))
+  }
+  await page.setViewport({ width: 1440, height: 900 })
+
+  // A chosen name is part of the place: the address carries it, a reload and Back and Forward show it
+  // again as the reader's pick, and a link naming one the line does not leave open drops it.
+  const invModel = 'model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.investigations~viewer.model&call=viewer.investigations.investigate~viewer.model.changes~code'
+  const pickedNow = async () => ({ ...(await declShows()), url: decodeURIComponent(await page.evaluate(() => location.search)) })
+  const reloadSettled = async () => {
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await page.waitForFunction(() => document.querySelector('.wire .w-near .w-at'), { timeout: 15000 }).catch(() => {})
+    await settled()
+  }
+  await open(invModel)
+  await settled()
+  await toImportLine()
+  await page.evaluate(() => [...document.querySelectorAll('.wire .w-far .w-cand')].find(b => b.textContent === 'ChangeItem')?.click())
+  await settled()
+  const chose = await pickedNow()
+  const importCite = /[?&]cite=(\d+)~1~ChangeItem(&|$)/.exec(chose.url)?.[1]
+  check('a chosen name is in the address with the citation it was chosen on', !!importCite && /declares ChangeItem · your pick$/.test(chose.where ?? ''), JSON.stringify(chose))
+  await page.reload({ waitUntil: 'load' })
+  await reloadSettled()
+  const reloadedPick = await pickedNow()
+  check('a reload shows the chosen declaration again, still said to be your pick', /declares ChangeItem · your pick$/.test(reloadedPick.where ?? '') && reloadedPick.chip === 'ChangeItem' && reloadedPick.shows, JSON.stringify(reloadedPick))
+  await shot('18-pick-reloaded')
+  await page.keyboard.press('Escape')
+  await sleep(900)
+  await page.goBack()
+  await page.waitForFunction(() => document.querySelector('.wire .w-far .w-chip'), { timeout: 15000 }).catch(() => {})
+  await settled()
+  const backPick = await pickedNow()
+  await page.goForward()
+  await sleep(900)
+  const forwardLeft = await page.evaluate(() => !document.querySelector('.wire:not([hidden]) .w-far .w-chip'))
+  await page.goBack()
+  await page.waitForFunction(() => document.querySelector('.wire .w-far .w-chip'), { timeout: 15000 }).catch(() => {})
+  await settled()
+  const backAgain = await pickedNow()
+  check('Back to the call shows the chosen name, Forward leaves it, Back again shows it', backPick.chip === 'ChangeItem' && /declares ChangeItem · your pick$/.test(backPick.where ?? '') && forwardLeft && backAgain.chip === 'ChangeItem', JSON.stringify({ backPick, forwardLeft, backAgain }))
+  await open(`${invModel}&cite=${importCite}~1~NoSuchName`)
+  await settled()
+  const stale = await pickedNow()
+  check('a link naming a name the call does not import opens on the open choice, and the address drops it', !stale.chip && /Related file/.test(stale.where ?? '') && !/NoSuchName/.test(stale.url) && (importCite === '1' ? !/cite=/.test(stale.url) : new RegExp(`cite=${importCite}~1(&|$)`).test(stale.url)), JSON.stringify(stale))
+  await open(`${invModel}&cite=${importCite === '1' ? 2 : 1}~1~ChangeItem`)
+  await settled()
+  const settledName = await pickedNow()
+  check('a link naming a name on a line that establishes its own drops the name', !settledName.chip && !/~ChangeItem/.test(settledName.url) && / · declares \w+$/.test(settledName.where ?? ''), JSON.stringify(settledName))
+
+  // A use leads with a line that uses what it imports, the import kept as a later citation: Controls →
+  // Investigations opens on rival's call, not its import, on a desktop, a phone and at 200%.
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.controls~viewer.investigations')
+    await page.waitForFunction(() => document.querySelector('.wire .w-near .w-at'), { timeout: 15000 }).catch(() => {})
+    await settled()
+    const seen = [await nearAt()]
+    const count = await page.evaluate(() => Number(/of (\d+)/.exec(document.querySelector('.wire .w-near .w-cites')?.textContent ?? '')?.[1] ?? 1))
+    if (label === 'desktop') await shot('19-use-leads')
+    for (let j = 1; j < count; j++) { await page.click('.wire .w-near .w-cites button:last-child'); await settled(); seen.push(await nearAt()) }
+    check(`${label}: a use opens on a line that uses its name, its import a later citation`, /\brival\(/.test(seen[0]) && !/\bimport\b/.test(seen[0]) && seen.slice(1).some(l => /^\s*\d+\s*import\b.*\brival\b/.test(l)), JSON.stringify(seen))
+  }
+  await page.setViewport({ width: 1440, height: 900 })
 
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {

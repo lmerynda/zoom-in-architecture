@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
-import { citeFromWords, citeWords, declLine, endOf, provenanceOf, provenanceWords, resolveUse, strands } from './wire'
+import { chosenOf, citeFromWords, citeWords, declLine, endOf, matchNames, nameList, provenanceOf, provenanceWords, resolveUse, strands } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -166,23 +166,80 @@ describe('declLine', () => {
 })
 
 describe('the citation in the address', () => {
-  it('says nothing for the first of each side, and counts from 1 as the panes do', () => {
-    expect(citeWords({ near: 0, far: 0 })).toBeNull()
-    expect(citeWords({ near: 4, far: 0 })).toBe('5~1')
-    expect(citeWords({ near: 0, far: 11 })).toBe('1~12')
+  const P = (near: number, far: number, name: string | null = null) => ({ near, far, name })
+  it('says nothing for the first of each side and no name, and counts from 1 as the panes do', () => {
+    expect(citeWords(P(0, 0))).toBeNull()
+    expect(citeWords(P(4, 0))).toBe('5~1')
+    expect(citeWords(P(0, 11))).toBe('1~12')
   })
-  it('reads back what it wrote, multi-digit included', () => {
-    for (const p of [{ near: 4, far: 0 }, { near: 0, far: 11 }, { near: 120, far: 9 }]) expect(citeFromWords(citeWords(p))).toEqual(p)
+  it('adds the chosen name, on the first citations too', () => {
+    expect(citeWords(P(0, 0, 'ChangeItem'))).toBe('1~1~ChangeItem')
+    expect(citeWords(P(6, 0, 'clientParts'))).toBe('7~1~clientParts')
   })
-  it('reads anything else as the first of each', () => {
-    for (const w of [null, '', '0~0', '-3~2', 'x~y', '5', 'é~2', '9999999~1']) {
+  it('reads back what it wrote, multi-digit, $ and non-ASCII names included', () => {
+    for (const p of [P(4, 0), P(0, 11), P(120, 9), P(0, 0, 'ChangeItem'), P(12, 3, '$state'), P(1, 0, 'größe'), P(0, 0, '名前')]) expect(citeFromWords(citeWords(p))).toEqual(p)
+  })
+  it('reads anything else as the first of each, and no name', () => {
+    for (const w of [null, '', '0~0', '-3~2', 'x~y', '5', 'é~2', '9999999~1', '1~1~', '1~1~a b', '1~1~a.b', '1~1~<x>']) {
       const p = citeFromWords(w)
       expect(p.near >= 0 && p.far >= 0).toBe(true)
+      expect(p.name).toBeNull()
     }
-    expect(citeFromWords(null)).toEqual({ near: 0, far: 0 })
-    expect(citeFromWords('0~0')).toEqual({ near: 0, far: 0 })
-    expect(citeFromWords('-3~2')).toEqual({ near: 0, far: 1 })
-    expect(citeFromWords('é~2')).toEqual({ near: 0, far: 1 })
-    expect(citeFromWords('5')).toEqual({ near: 4, far: 0 })
+    expect(citeFromWords(null)).toEqual(P(0, 0))
+    expect(citeFromWords('0~0')).toEqual(P(0, 0))
+    expect(citeFromWords('-3~2')).toEqual(P(0, 1))
+    expect(citeFromWords('é~2')).toEqual(P(0, 1))
+    expect(citeFromWords('5')).toEqual(P(4, 0))
+    expect(citeFromWords('x~y~Mark')).toEqual(P(0, 0, 'Mark'))
+    expect(citeFromWords(`1~1~${'a'.repeat(121)}`).name).toBeNull()
+  })
+})
+
+describe('a chosen name, against what the caller line leaves open', () => {
+  const open = resolveUse("import { ChangeItem, changeItems, sinceText, ghostPairs } from '../changes'", ['ChangeItem', 'changeItems', 'sinceText', 'ghostPairs'])
+  it('keeps a choice that is one of the names left open', () => {
+    expect(chosenOf(open, 'ChangeItem')).toBe('ChangeItem')
+    expect(chosenOf(resolveUse(null, ['a', 'b']), 'b')).toBe('b')
+    expect(chosenOf(resolveUse('nothing here', ['a', 'b']), 'a')).toBe('a')
+  })
+  it('drops a choice the line no longer offers, one of another case, or none at all', () => {
+    expect(chosenOf(open, 'Gone')).toBeNull()
+    expect(chosenOf(open, 'changeitem')).toBeNull()
+    expect(chosenOf(open, null)).toBeNull()
+    expect(chosenOf(open, '')).toBeNull()
+  })
+  it('drops a choice where the line establishes its name itself', () => {
+    expect(chosenOf(resolveUse('const xs: ChangeItem[] = []', ['ChangeItem', 'changeItems']), 'changeItems')).toBeNull()
+    expect(chosenOf(resolveUse('anything', ['only']), 'only')).toBeNull()
+  })
+  it('keeps only one of the several a line uses', () => {
+    const several = resolveUse('a(b)', ['a', 'b', 'c'])
+    expect(chosenOf(several, 'b')).toBe('b')
+    expect(chosenOf(several, 'c')).toBeNull()
+  })
+})
+
+describe('a far end’s names to choose from', () => {
+  const names = ['clientParts', 'endpointOf', 'featureFacts', 'groupApi', 'Api', 'ApiFilter', 'Mark', 'Marks', 'wordRe']
+  it('leaves every name, in order, for an empty or blank filter', () => {
+    expect(matchNames(names, '')).toEqual(names)
+    expect(matchNames(names, '   ')).toEqual(names)
+    expect(matchNames([], 'x')).toEqual([])
+  })
+  it('leaves the names that hold what is typed, case aside, those starting with it first', () => {
+    expect(matchNames(names, 'api')).toEqual(['Api', 'ApiFilter', 'groupApi'])
+    expect(matchNames(names, 'MARK')).toEqual(['Mark', 'Marks'])
+    expect(matchNames(names, ' of ')).toEqual(['endpointOf'])
+    expect(matchNames(names, 'zzz')).toEqual([])
+  })
+  it('matches names in any script and with $', () => {
+    expect(matchNames(['größe', 'Größer', '$state', 'state'], 'grö')).toEqual(['größe', 'Größer'])
+    expect(matchNames(['$state', 'state'], '$')).toEqual(['$state'])
+  })
+  it('says a few names each, and how many of many', () => {
+    expect(nameList([])).toBe('')
+    expect(nameList(['a', 'b', 'c', 'd'])).toBe('a, b, c, d')
+    expect(nameList(names)).toBe('9 of the names it imports')
+    expect(nameList(Array.from({ length: 18 }, (_, j) => `n${j}`))).toBe('18 of the names it imports')
   })
 })

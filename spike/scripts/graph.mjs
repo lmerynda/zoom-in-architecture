@@ -410,8 +410,39 @@ function nameAt(lines, i, at) {
 const USE_LINES = 6
 
 /**
- * Where a file uses what an edge brings in: the lines that name it (its import, then its first
- * uses), up to USE_LINES, so the map can show why the edge exists. An edge that names nothing (a
+ * Statements that bring names in, in the languages the scan reads, each matched whole however many
+ * lines it runs on: `import { a,\n b } from 'x'`, `from x import (\n a)`, Go's `import (…)`, Rust's
+ * `use a::{…};`, `using`, Java's `import`, `require`, `#include`.
+ */
+const IMPORTS = [
+  /^[ \t]*(?:import|export)\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?|[\w$]+)\s*from\s*['"][^'"\n]*['"]/gm,
+  /^[ \t]*import\s*['"]/gm,
+  /^[ \t]*import\s*\([^)]*\)/gm,
+  /^[ \t]*(?:const|let|var)\s+[^=\n]+=\s*require\(/gm,
+  /^[ \t]*from\s+[\w.]+\s+import\s*(?:\([^)]*\)|[^\n]*)/gm,
+  /^[ \t]*import\s+[\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*[ \t]*$/gm,
+  /^[ \t]*import\s+(?:static\s+)?[\w.]+(?:\.\*)?\s*;/gm,
+  /^[ \t]*import\s+[\w.]*\s*"[^"\n]*"/gm,
+  /^[ \t]*using\s+(?:static\s+)?[\w.]+(?:\s*=\s*[\w.<>]+)?\s*;/gm,
+  /^[ \t]*(?:pub(?:\([^)]*\))?\s+)?use\s+[^;]*;/gm,
+  /^[ \t]*#\s*include\b[^\n]*/gm,
+  /^[ \t]*require(?:_relative)?\s*\(?\s*['"][^\n]*/gm,
+]
+
+/** The lines (1-based) of a source that are part of a statement bringing names in. */
+export function importLines(src) {
+  const starts = [0]
+  for (let i = 0; i < src.length; i++) if (src[i] === '\n') starts.push(i + 1)
+  const lineAt = at => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= at) lo = m; else hi = m - 1 } return lo + 1 }
+  const out = new Set()
+  for (const re of IMPORTS) for (const m of src.matchAll(re)) for (let l = lineAt(m.index), end = lineAt(m.index + Math.max(0, m[0].length - 1)); l <= end; l++) out.add(l)
+  return out
+}
+
+/**
+ * Where a file uses what an edge brings in: the lines that name it (its import and its first
+ * uses), up to USE_LINES, so the map can show why the edge exists; the uses first, as they say what
+ * the edge does, then the import, which only says it exists. An edge that names nothing (a
  * side-effect import, a same-package type) falls back to lines naming the target file.
  */
 export function useLines(src, names, to) {
@@ -435,7 +466,9 @@ export function useLines(src, names, to) {
     return out
   }
   const out = pass(true)
-  return [...new Set(out.length ? out : pass(false))].sort((a, b) => a - b).slice(0, USE_LINES)
+  const lines = [...new Set(out.length ? out : pass(false))].sort((a, b) => a - b).slice(0, USE_LINES)
+  const imports = importLines(src.replace(/\r/g, ''))
+  return [...lines.filter(l => !imports.has(l)), ...lines.filter(l => imports.has(l))]
 }
 
 /**

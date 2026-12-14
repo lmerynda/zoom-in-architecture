@@ -47,7 +47,7 @@
     { "from": "developer", "to": "viewer", "title": "browses maps" },
     { "from": "agent", "to": "mapper.cli", "title": "runs graph, check, publish" },
     { "from": "spike/scripts/graph.mjs", "to": "repo", "title": "reads files and git history", "via": "File",
-      "evidence": ["spike/scripts/graph.mjs:47", "spike/scripts/graph.mjs:663"] },
+      "evidence": ["spike/scripts/graph.mjs:47", "spike/scripts/graph.mjs:696"] },
     { "from": "spike/scripts/map.mjs", "to": "repo", "title": "reads the commit a bundle is built from", "via": "Process",
       "evidence": ["spike/scripts/map.mjs:306"] },
     { "from": "spike/scripts/trace.mjs", "to": "repo", "title": "runs the project's own end-to-end tests, lists its Java sources", "via": "Process",
