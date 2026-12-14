@@ -449,12 +449,18 @@ export class CodeView {
     // The caption names the file pointed at (or at the view's middle) before the one taking most of the view.
     const [px, py] = focus ?? [W / 2, H / 2]
     const rank = (x0: number, y0: number, x1: number, y1: number) => (x1 - x0) * (y1 - y0) + (px >= x0 && px <= x1 && py >= y0 && py <= y1 ? 1e12 : 0)
+    // A file still loading that would outrank every loaded one (the one pointed at): the caption waits for it rather than naming a neighbour.
+    let awaited = 0
     for (const slot of slots) {
       const path = this.tree.els[slot.i]?.metadata?.path
       if (!path) continue
       if (!this.sources.has(path)) this.load(path, slot.i)
       const src = this.sources.get(path)
-      if (!src || src === 'loading' || !src.ready) continue
+      if (!src || src === 'loading' || !src.ready) {
+        const x0 = Math.max(slot.x, 0), y0 = Math.max(slot.y, 0), x1 = Math.min(slot.x + slot.w, W), y1 = Math.min(slot.y + slot.h, H)
+        if (x1 > x0 && y1 > y0) awaited = Math.max(awaited, rank(x0, y0, x1, y1))
+        continue
+      }
       const n = src.lines.length, across = readChars(src.cols) * CHAR
       // Room to zoom until one column reads at full size and the code spans most of the view.
       this.rooms.set(slot.i, Math.max(across * READ_PX, W * 0.9) / slot.w)
@@ -532,6 +538,7 @@ export class CodeView {
     // A column folded away forgets where it stood; the reader's place waits only one frame.
     for (const i of this.pins.keys()) if (!reading.has(i)) this.pins.delete(i)
     this.pending = null
+    if (best && awaited > best.area) best = null
     this.caption(best && { ...best.offer, text: best.text, pos: best.pos })
   }
 

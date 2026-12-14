@@ -50,6 +50,32 @@ const codeNow = () => page.evaluate(() => {
 const sameCam = (a, b) => a.every((v, k) => Math.abs(v - b[k]) <= 1e-9 * Math.max(1, Math.abs(v)))
 
 /**
+ * A wheel on a fresh page names the file it turns over, even before the pointer has moved, and
+ * while that file's source is still on its way the caption names no neighbour in its place.
+ */
+async function captionWaitsForPointedFile() {
+  await page.setViewport({ width: 1440, height: 900 })
+  await page.setRequestInterception(true)
+  const hold = r => { const u = r.url(); if (u.includes('/source/') && u.endsWith(encodeURIComponent('spike/src/code.ts'))) setTimeout(() => r.continue(), 2500); else r.continue() }
+  page.on('request', hold)
+  await open('model=zoom-in-architecture&in=viewer.code')
+  await landed()
+  const i = await page.evaluate(() => window.__spike.tree.els.findIndex(e => e.metadata?.path === 'spike/src/code.ts'))
+  const named = new Set()
+  for (let k = 0; k < 40; k++) {
+    const [x, y] = await page.evaluate(i => { const r = window.__spike.renderer.screenRectOf(i); return [r[0] + r[2] / 2, r[1] + r[3] * 0.75] }, i)
+    await spin(x, y, 1)
+    await page.waitForFunction(() => window.__spike.cam.settled, { timeout: 5000 })
+    const o = await page.evaluate(() => window.__spike.code.offer()?.i ?? null)
+    if (o !== null) named.add(o)
+    if (o === i) break
+  }
+  page.off('request', hold)
+  await page.setRequestInterception(false)
+  check('a wheel on a fresh page names the file it turns over, and no neighbour while that file loads', named.size === 1 && named.has(i), JSON.stringify({ want: i, named: [...named] }))
+}
+
+/**
  * From a file card to reading its code, on this repository's own map: line counts agree, Enter
  * reads the file the caption names, the wheel grows text only to the reading size, scrolling on
  * past the end reads the file in place, Esc returns to the same camera and line, and a cited line's
@@ -345,6 +371,7 @@ try {
   })
   check('a file too small to read names its path, size and how to read it', !!cap.cap && cap.cap.includes(cap.path) && cap.cap.includes(`${cap.lines} lines`) && /Read file/.test(cap.cap) && /Enter/.test(cap.cap), JSON.stringify(cap))
 
+  await captionWaitsForPointedFile()
   await readingThreshold('1440', { width: 1440, height: 900 })
   await readingThreshold('200%', { width: 720, height: 450, deviceScaleFactor: 2 })
   await readingThreshold('phone', { width: 390, height: 844, isMobile: true, hasTouch: true })

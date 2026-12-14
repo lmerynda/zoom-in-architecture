@@ -245,6 +245,8 @@ export function installControls(c: Ctx) {
   const canvas = c.app.canvas
   canvas.addEventListener('wheel', e => {
     e.preventDefault()
+    // The wheel turns at a point: what it zooms toward is what the caption names, even before the pointer has moved.
+    renderer.pointer = [e.offsetX, e.offsetY]
     // A sideways scroll zooms nothing: no move, so no trip for Back to return from. Under the reader the map is still.
     if (!e.deltaY || canvas.closest('[inert]')) return
     menu.close()
