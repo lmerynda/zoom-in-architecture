@@ -39,7 +39,9 @@ Both live in `data/config.json` inside the installed app, which survives app upd
 ## Install
 
 1. In the checkout, `cd spike && npm install`.
-2. Allow third-party app code in Kiro Crew: Settings → Security → Trusted apps (or `kirocrew config set agent.apps_allow_third_party true`). The backend is executable code, so without this the install reports `app_execution_denied`.
+2. Trust the app's code: its name in both `agent.apps_trusted` and `agent.apps_trusted_local`
+   (see `INSTALL.md`, step 2). The backend is executable code; without both, the install
+   reports `app_execution_denied` or "execution trust predates repository binding".
 3. Build the page bundle, then install and enable the app:
 
    ```bash
