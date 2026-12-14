@@ -1,5 +1,5 @@
 import { Application } from 'pixi.js'
-import { Camera } from './camera'
+import { Camera, frameAll, shareIn, type Frame } from './camera'
 import { changeCount, renderChanges, sinceText } from './changes'
 import { CodeView, READ_LH, lineHtml, splitLines, type Cite, type Offer } from './code'
 import { langOf, tokenize } from './syntax'
@@ -875,9 +875,39 @@ async function main() {
     go: j => { wire.close(false); controls.goSelect(j) },
     onChange: (from, to) => { const v = controls.view(); places.record({ ...v, wire: from }, { ...v, wire: to }); coachStep(to) },
     onCite: () => places.update(controls.view()),
-    // Folded up: the arrow stays in the panel, where Esc puts it down.
-    onClose: () => { if (document.activeElement === document.body || !document.activeElement) focusHeading() },
+    // Folded up: the arrow stays in the panel, where Esc puts it down, and on the map in view.
+    onClose: (s, t) => { if (document.activeElement === document.body || !document.activeElement) focusHeading(); showRelation(s, t) },
   })
+  /**
+   * A folded wire lands on a map that can show the relation it was about: both cards, each drawn
+   * as itself, and the route between them in the free frame. The map does not move when it already
+   * shows them, each at least half in view (folding up lands where the wire opened); when it does not (a link opened inside a
+   * part, a phone, 200%) the camera takes in both and the route, going out as far as that needs.
+   * Not when the fold made way for something else: a card gone to, another arrow, a flight.
+   */
+  const showRelation = (s: number, t: number) => {
+    const e = renderer.edge
+    if (wire.isOpen || cam.flying || renderer.selected > 0 || !e || s <= 0 || t <= 0) return
+    if (!(e.s === s || e.s === renderer.rep(s)) || !(e.t === t || e.t === renderer.rep(t))) return
+    // Below the place's tab, held at the top while inside it: a card under it is not named.
+    const below = ([l, top, r, b]: Frame): Frame => [l, Math.max(top, renderer.clipTop), r, b]
+    // Judged in the frame as it is now (the minimap waits while the whole map shows); framed clear of it, as it shows once the view lands.
+    if ([s, t].every(i => renderer.rep(i) === i && shareIn(renderer.screenRectOf(i), below(freeFrames()[0])) >= 0.5)) return
+    const frames = freeFrames(false).map(below)
+    const r = world.rect, box = (i: number) => [r[i * 4], r[i * 4 + 1], r[i * 4 + 0] + r[i * 4 + 2], r[i * 4 + 1] + r[i * 4 + 3]]
+    const route = renderer.router.route(s, t) ?? []
+    const most = Math.min(frameFor(s).z, frameFor(t).z)
+    // No further out than where they are still drawn as themselves (render.ts rep()): their own
+    // container open at all (it fills the view, so it is a place you are in), the ones round it
+    // half open. Past that they are drawn as those containers, and the relation is gone.
+    let least = 0
+    for (const n of [s, t]) for (let c = tree.parent[n]; c > 0; c = tree.parent[c]) least = Math.max(least, (c === tree.parent[n] ? OPEN_A + 8 : (OPEN_A + OPEN_B) / 2 + 6) / (CARD_W * openScale(world, c)))
+    const f = frames.map(fr => frameAll([box(s), box(t)], route, fr, cam.w, cam.h, Math.max(most, least), least)).reduce((a, b) => (b.z > a.z ? b : a))
+    // The arrow is named by the cards themselves, as an opened change's: whatever stood for them before.
+    renderer.edge = { s, t }
+    const vw = cam.w / f.z, vh = cam.h / f.z
+    cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1)
+  }
   const followWire = (s: number, t: number, rels: number[]) => {
     // A phone's sheet folds to its bar, so the wire has the screen.
     if (details.getBoundingClientRect().top > cam.h / 2) setSheet(false)
