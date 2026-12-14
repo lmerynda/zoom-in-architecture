@@ -16,7 +16,7 @@ import { renderModelTabs } from './models'
 import { describeDiff, diffModels, reuseLayouts, stableOrder, startRects } from './live'
 import { Tree, type ModelJson } from './model'
 import { placeUrl, Places, type PlaceWords } from './places'
-import { findProblem, findProblems, problemFromWords, problemKey, problemNote, problemsAt, problemsSection, problemWords, type ProblemKey, type ProblemReport } from './problems'
+import { findProblem, findProblems, problemFromWords, problemKey, problemMarks, problemNote, problemsAt, problemsSection, problemWords, type ProblemKey, type ProblemReport } from './problems'
 import { Investigations } from './investigate'
 import { Reader } from './reader'
 import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './render'
@@ -1511,12 +1511,12 @@ async function main() {
   const markProblems = () => {
     const shown = problemShown()
     const inPanel = details.querySelector('.d-problems') != null
-    const key = `${problemsOpen}|${problemsPlace}|${inPanel}|${shown ? problemAt : -1}|${liveVersion}`
+    const preview = inv.previewed()
+    const key = `${problemsOpen}|${problemsPlace}|${inPanel}|${shown ? problemAt : -1}|${liveVersion}|${preview?.k ?? -1}`
     if (key === marked) return
     marked = key
-    const all = problems && problemsOpen && problemsPlace >= 0 && (inPanel || shown) ? problemsAt(tree, problems, problemsPlace).flatMap(k => problems!.list[k].rels) : []
-    const open = problems && shown ? problems.list[problemAt].rels : []
-    renderer.warn = all.length || open.length ? { all: new Set(all), open: new Set(open) } : null
+    const listed = problems && problemsOpen && problemsPlace >= 0 && (inPanel || shown) ? problemsAt(tree, problems, problemsPlace) : []
+    renderer.warn = problems ? problemMarks(problems, listed, shown ? problemAt : -1, preview) : null
     arrowLegend()
   }
 

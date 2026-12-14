@@ -145,8 +145,45 @@ async function problemInAddress() {
   check('Forward returns to the next problem, its preview not carried over', forward.at === next.at && forward.pressed === 'false' && forward.mute === null, JSON.stringify(forward))
 }
 
+/**
+ * A preview opened from a link, left by Follow this link and come back to with Back draws what
+ * toggling it draws: the cut use ghosted and muted, no strong problem mark, the inspector previewing.
+ */
+async function previewDrawnAfterBack() {
+  await page.setViewport({ width: 1440, height: 900 })
+  await page.goto(`${base}?model=zoom-in-architecture&in=viewer&problem=cycle~viewer.controls~viewer.shell&whatif=1`, { waitUntil: 'load' })
+  await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+  await landed()
+  const drawn = () => page.evaluate(() => {
+    const s = window.__spike, r = s.renderer
+    return {
+      whatif: new URLSearchParams(location.search).get('whatif'), pressed: document.querySelector('.d-whatif-toggle')?.getAttribute('aria-pressed') ?? null,
+      warn: r.warn ? { all: [...r.warn.all].sort().join(), open: r.warn.open.size } : null, mute: r.mute ? [...r.mute].sort().join() : null,
+      strong: [...r.warnedLines().values()].filter(v => v === 2).length, ghosts: s.inv.drawn.routes.filter(x => x.ghost).length,
+    }
+  })
+  const direct = await drawn()
+  await page.evaluate(() => [...document.querySelectorAll('#details button')].find(b => b.textContent.startsWith('Follow this link')).click())
+  await sleep(600)
+  await landed()
+  await page.evaluate(() => history.back())
+  await sleep(1500)
+  await landed()
+  const back = await drawn()
+  await shot('preview-back')
+  await page.click('.d-whatif-toggle')
+  await sleep(200)
+  await page.click('.d-whatif-toggle')
+  await sleep(400)
+  const toggled = await drawn()
+  check('a linked preview draws no strong problem mark', direct.pressed === 'true' && direct.strong === 0 && direct.warn?.open === 0 && !!direct.mute && direct.ghosts > 0, JSON.stringify(direct))
+  check('Back after Follow this link draws the preview as toggling it does', back.whatif === '1' && back.strong === 0 && JSON.stringify(back) === JSON.stringify(toggled), JSON.stringify({ back, toggled }))
+  await page.setViewport({ width: 1600, height: 1000 })
+}
+
 try {
   await problemInAddress()
+  await previewDrawnAfterBack()
   // Knights of Darkness: a game server whose parts use each other.
   // Not asked for, no panel takes room; the bar's problems button opens the outline on the list.
   await page.goto(`${base}?model=knights-of-darkness`, { waitUntil: 'load' })

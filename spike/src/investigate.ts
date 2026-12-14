@@ -174,15 +174,14 @@ export class Investigations {
   /** Whether problem k's what-if is being previewed. */
   previewing(k: number): boolean { return this.preview?.k === k }
 
-  /** What the map marks: the what-if borrows the problems' marks for what is left, and gives them back. */
+  /** The what-if being previewed, which the problems' marks are drawn from (problemMarks). */
+  previewed(): { k: number; w: WhatIf } | null { return this.preview }
+
+  /** What the map takes off and marks: muted relations here, the problems' marks redrawn from the preview by the host. */
   private applyMarks() {
     const r = this.host.renderer()
-    if (this.comparing) { r.mute = new Set(this.host.tree().relNew.flatMap((n, k) => (n ? [k] : []))); return }
-    if (!this.preview) { r.mute = null; this.host.remark(); return }
-    const w = this.preview.w, report = this.host.problems()!, p = report.list[this.preview.k]
-    r.mute = new Set(w.removed)
-    // What is left at its level keeps its mark; the open problem's strong mark goes with its uses.
-    r.warn = { all: new Set(w.report.list.filter(q => q.level === p.level).flatMap(q => q.rels)), open: new Set() }
+    r.mute = this.comparing ? new Set(this.host.tree().relNew.flatMap((n, k) => (n ? [k] : []))) : this.preview ? new Set(this.preview.w.removed) : null
+    this.host.remark()
   }
 
   /** The routes a problem draws: each way of its ring, the flagged way in red, the way back grey, side by side. */
