@@ -161,6 +161,8 @@
       body:has(#details:not([hidden])) #zoombar { display: none; }
       #minimap { display: none; }
       #details.full { max-height: calc(100dvh - var(--bar, 52px) - 8px); }
+      /* Raised full, the sheet stops short of the lens legend under the bar. */
+      body:has(.lens-legend:not([hidden])) #details.full { max-height: calc(100dvh - var(--bar, 52px) - var(--legend-h, 0px) - 24px); }
       #details.collapsed { max-height: 56px; overflow: hidden; }
       #details.collapsed > :not(.d-grip) { visibility: hidden; }
       #details:has(.d-grip-act) .d-actions .primary { display: none; }
@@ -579,7 +581,7 @@
     .lens-current { min-width: 9ch; text-align: left; }
     @media (min-width: 1100px), (min-width: 600px) and (orientation: landscape) {
       .lens-legend { width: var(--pw); box-sizing: border-box; }
-      body:has(.lens-legend:not([hidden])) #details { top: calc(var(--bar, 52px) + 100px); }
+      body:has(.lens-legend:not([hidden])) #details { top: calc(var(--bar, 52px) + var(--legend-h, 0px) + 16px); }
     }
     .lens-legend .lens-label { color: var(--text); font-weight: 600; }
     .lens-legend[hidden] { display: none; }

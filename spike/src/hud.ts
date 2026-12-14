@@ -48,6 +48,9 @@ export class LensBar {
     this.root.append(el('span', 'bar-label', 'Colour by'), this.button, this.menu)
     // The legend stands under the bar on its own, so it stays when the lens button moves behind More.
     document.body.append(this.legend)
+    // Its height, for the panels that step down under it (index.html): a long range wraps, the more on a narrow column.
+    // Set the frame after: the panels it moves are observed too, and in the same delivery that is a ResizeObserver loop.
+    new ResizeObserver(() => requestAnimationFrame(() => document.documentElement.style.setProperty('--legend-h', `${this.legend.offsetHeight}px`))).observe(this.legend)
     const top = document.getElementById('top')!
     top.insertBefore(this.root, document.getElementById('outline'))
   }

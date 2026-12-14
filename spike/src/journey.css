@@ -4,6 +4,9 @@
 @media (min-width: 1100px) { #journey { right: calc(var(--pw) + 36px); } }
 /* Under the journey, the lens legend keeps clear of it on a narrow screen. */
 @media (max-width: 1099px) { body.journeying .lens-legend { top: calc(var(--bar, 52px) + var(--journey, 0px) + 12px); } }
+/* And the inspector under the legend steps down with it: a column held sideways (200% zoom), a sheet raised full. */
+@media (min-width: 600px) and (max-width: 1099px) and (orientation: landscape) { body.journeying:has(.lens-legend:not([hidden])) #details { top: calc(var(--bar, 52px) + var(--journey, 0px) + var(--legend-h, 0px) + 20px); } }
+@media (max-width: 599px), (max-width: 1099px) and (orientation: portrait) { body.journeying:has(.lens-legend:not([hidden])) #details.full { max-height: calc(100dvh - var(--bar, 52px) - var(--journey, 0px) - var(--legend-h, 0px) - 28px); } }
 
 #journey .j-head { display: flex; flex-direction: column; flex: none; max-width: 30%; min-width: 0; }
 #journey .j-kind { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
