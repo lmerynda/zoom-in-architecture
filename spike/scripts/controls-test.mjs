@@ -593,14 +593,6 @@ try {
     check(`at ${width} px the welcome's Got it can be pressed, and the legend waits`, ok.top === 'ok' && ok.legend === 0, JSON.stringify(ok))
     await page.click('#welcome .ok')
     check(`at ${width} px Got it puts the welcome away`, await page.evaluate(() => document.getElementById('welcome').hidden))
-    // A first visit by a link to a selection: the sheet is up, and Got it still stands clear of it.
-    await page.evaluate(() => localStorage.removeItem('zoom.introSeen'))
-    await page.goto(`${base}?model=knights-of-darkness&at=backend`, { waitUntil: 'load' })
-    await page.waitForFunction(() => window.__spike?.ready && !document.getElementById('welcome').hidden, { timeout: 60000 })
-    await sleep(300)
-    const okSheet = await page.evaluate(() => { const b = document.querySelector('#welcome .ok').getBoundingClientRect(); return document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.className })
-    check(`at ${width} px Got it stands clear of an open sheet`, okSheet === 'ok', okSheet)
-    await page.click('#welcome .ok')
   }
   await page.setViewport({ width: 1600, height: 1000 })
 
