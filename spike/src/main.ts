@@ -22,7 +22,7 @@ import { Reader } from './reader'
 import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './render'
 import { synthetic } from './synthetic'
 import { citeFromWords, citeWords, WireView, type WireState } from './wire'
-import type { ProblemPlace } from './controls/logic'
+import type { ProblemPlace, RankPlace } from './controls/logic'
 import { demoWire, demoWords, startPart, type Demo } from './coach'
 import './endpoints.css'
 import './wire.css'
@@ -83,7 +83,7 @@ const pct = (v: number[], p: number) => { if (!v.length) return 0; const s = [..
 
 const INTRO_SEEN = 'zoom.introSeen'
 /** The address words that name a destination (places.ts): a place, a selection, code, a lens, a followed arrow, a request, a problem. */
-const DESTINATION = ['at', 'in', 'file', 'line', 'lens', 'wire', 'call', 'req', 'problem', 'whatif']
+const DESTINATION = ['at', 'in', 'file', 'line', 'lens', 'wire', 'call', 'req', 'problem', 'whatif', 'rank']
 /** Set while the page crosses to another view, so the new page focuses what it opens at. */
 const CROSSED = 'zoom.crossed'
 /** What the first visit can offer: a connection to follow (coach.ts), else a part to go into; the API; and putting it away. */
@@ -1461,6 +1461,16 @@ async function main() {
     showOpen(k)
     if (frame) flyToCards([p.a, p.b])
   }
+  /**
+   * The selected card's Why or comparison set back (By coupling): from history, as the entry's camera
+   * has it; from a link, framing the cards it is about rather than the card alone.
+   */
+  const restoreRank = (s: RankPlace | null, frame: boolean) => {
+    const cards = coupling && renderer.selected > 0 ? inv.restoreRank(details, renderer.selected, s) : null
+    if (!frame || !cards) return
+    intent = { kind: 'free' }
+    flyToCards(cards)
+  }
   /** ] and [ with nothing selected: the next or previous problem, on from the last one opened; 0 the first. False when the map has none. */
   const stepProblem = (dir: 1 | -1 | 0) => {
     const n = problems?.list.length ?? 0
@@ -1596,7 +1606,7 @@ async function main() {
     const r = reading && (v.selected === reading.id || v.here === reading.id) ? reading : null
     const path = r ? tree.els[tree.byId.get(r.id) ?? 0]?.metadata?.path : null
     // The request carried from the Requests view stays in the other views' address; Requests names its own.
-    return { at: v.selected, in: v.here, file: path, line: r?.line, lens: renderer.lens?.name ?? null, req: view === 'requests' ? null : undefined, ...wireWords(v.wire ?? null), problem: v.problem?.key ?? null, whatif: v.problem?.whatIf }
+    return { at: v.selected, in: v.here, file: path, line: r?.line, lens: renderer.lens?.name ?? null, req: view === 'requests' ? null : undefined, ...wireWords(v.wire ?? null), problem: v.problem?.key ?? null, whatif: v.problem?.whatIf, rank: v.rank }
   }, () => cam.w)
   const overview = new Overview(cam, { tree: () => tree, here: () => renderer.breadcrumb().at(-1) ?? 0, frame: i => frameNow(i), now, blocked: () => reader.isOpen || wire.isOpen })
   controls = installControls({
@@ -1605,6 +1615,7 @@ async function main() {
     // then an investigation preview or journey.
     closeTop: () => { if (reader.isOpen) { reader.close(); return true } return wire.back() || inv.escape() },
     wireState: () => wire.state, restoreWire, problemState, restoreProblem: p => restoreProblem(p, false), leaveJourney: () => inv.leave(),
+    rankState: () => (coupling ? inv.rankPlace() : null), restoreRank: r => restoreRank(r, false),
     api: () => surface.api, requests: view === 'requests', endpoint: id => openEndpoint(id), list: f => showApi(f), showFeature,
   })
   resize()
@@ -1723,6 +1734,9 @@ async function main() {
     // An open problem, with its what-if when the link says so.
     const named = q.get('problem')
     if (named) restoreProblem({ key: named, whatIf: q.get('whatif') === '1' }, !w)
+    // The selected card's Why, or its comparison, framing the cards it is about.
+    const rank = q.get('rank')
+    if (target > 0 && (rank === 'why' || rank === 'compare')) restoreRank(rank, !w && !named)
     places.update(controls.view())
     // Arrived from another view by a pick in the panel or search: focus is on what was picked.
     let crossed = false

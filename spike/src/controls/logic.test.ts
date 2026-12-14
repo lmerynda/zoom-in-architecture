@@ -21,6 +21,9 @@ describe('same', () => {
     expect(same({ x: 0, y: 0, z: 1, selected: null }, { x: 10, y: 0, z: 1.05, selected: null }, 1000)).toBe(true)
     expect(same({ x: 0, y: 0, z: 1, selected: null }, { x: 5000, y: 0, z: 1, selected: null }, 1000)).toBe(false)
     expect(same({ x: 0, y: 0, z: 1, selected: 'a' }, { x: 0, y: 0, z: 1, selected: null }, 1000)).toBe(false)
+    // Opening a card's Why or its comparison where you stand is another place, for Back to return from.
+    expect(same({ x: 0, y: 0, z: 1, selected: 'a', rank: 'compare' }, { x: 0, y: 0, z: 1, selected: 'a', rank: 'why' }, 1000)).toBe(false)
+    expect(same({ x: 0, y: 0, z: 1, selected: 'a', rank: null }, { x: 0, y: 0, z: 1, selected: 'a' }, 1000)).toBe(true)
   })
 })
 

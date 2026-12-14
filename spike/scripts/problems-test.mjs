@@ -826,6 +826,58 @@ try {
   check('. frames the #1 beside the card it is compared with, not its inside', !ranked.inside && ranked.pair, JSON.stringify(ranked))
   check('Why frames the card with the siblings it reaches', !whyFramed.inside && whyFramed.partners.length === 0, JSON.stringify(whyFramed))
   check('Compare frames the two cards compared together', !compared.inside && compared.pair, JSON.stringify(compared))
+
+  // Compare's answer comes into view where it is pressed, and the comparison is in the address:
+  // a reload and Back set it back, both cards framed, on a desktop, a phone and at 200%.
+  for (const [name, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&layout=coupling')
+    await landed()
+    const answer = () => page.evaluate(() => {
+      const s = window.__spike, R = s.renderer, t = s.tree, sel = R.selected, rank = R.ranking.rank, frames = s.freeFrames()
+      const seen = i => { const [x, y, w, h] = R.screenRectOf(i); return frames.some(([l, top, r, b]) => x >= l - 1 && y >= top - 1 && x + w <= r + 1 && y + h <= b + 1) }
+      const rival = sel > 0 ? t.children[t.parent[sel]].find(k => rank[k] === (rank[sel] === 1 ? 2 : rank[sel] - 1)) : -1
+      const tab = document.querySelector('.d-rank-table')?.getBoundingClientRect(), d = document.getElementById('details').getBoundingClientRect()
+      const mid = tab ? tab.top + tab.height / 2 : NaN
+      return {
+        rank: new URLSearchParams(location.search).get('rank'), at: new URLSearchParams(location.search).get('at'),
+        pressed: document.querySelector('.d-rank-compare')?.previousElementSibling?.getAttribute('aria-pressed') ?? null,
+        centre: Math.round(mid), inView: mid >= Math.max(0, d.top) && mid <= Math.min(innerHeight, d.bottom),
+        both: sel > 0 && rival > 0 && seen(sel) && seen(rival), inside: R.breadcrumb().includes(sel),
+      }
+    })
+    await key('.')
+    await page.click('.d-why-rank summary')
+    await sleep(200)
+    await landed()
+    await page.evaluate(() => [...document.querySelectorAll('.d-why-rank button')].find(b => b.textContent.startsWith('Compare with')).click())
+    await sleep(900)
+    await landed()
+    const pressed = await answer()
+    await shot(`coupling-compare-${name}`)
+    check(`${name}: Compare brings its table into view and names the comparison in the address`, pressed.inView && pressed.pressed === 'true' && pressed.both, JSON.stringify(pressed))
+    // The address follows the view on the next tick of the page's timer.
+    await sleep(1000)
+    check(`${name}: the address names the comparison`, (await answer()).rank === 'compare', JSON.stringify(await answer()))
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await landed()
+    await sleep(400)
+    const reloaded = await answer()
+    await shot(`coupling-compare-${name}-reloaded`)
+    check(`${name}: a reload sets the comparison back, both cards framed and its table in view`, reloaded.rank === 'compare' && reloaded.pressed === 'true' && reloaded.inView && reloaded.both && !reloaded.inside, JSON.stringify(reloaded))
+    // Away to the card compared with, then Back to the comparison.
+    await page.evaluate(() => document.querySelector('.d-rank-table th button').click())
+    await sleep(300)
+    await landed()
+    await sleep(1000)
+    const away = await answer()
+    await page.evaluate(() => history.back())
+    await sleep(300)
+    await landed()
+    const back = await answer()
+    check(`${name}: Back from the card compared with sets the comparison back`, away.at !== reloaded.at && away.rank === null && back.at === reloaded.at && back.pressed === 'true' && back.inView && back.both, JSON.stringify({ away, back }))
+  }
   await page.setViewport({ width: 1600, height: 1000 })
 
   check('no page errors', errors.length === 0, errors.join('\n'))
