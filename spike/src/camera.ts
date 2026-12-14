@@ -281,3 +281,32 @@ export function flight(x0: number, y0: number, w0: number, x1: number, y1: numbe
     },
   }
 }
+
+/** A screen frame: left, top, right, bottom in screen px. */
+export type Frame = [number, number, number, number]
+
+/** The share of a screen rect [x, y, w, h] that stands inside frame f: 0 when wholly outside or empty. */
+export function shareIn(rect: [number, number, number, number], f: Frame): number {
+  const [x, y, w, h] = rect
+  if (w <= 0 || h <= 0) return 0
+  const iw = Math.max(0, Math.min(x + w, f[2]) - Math.max(x, f[0])), ih = Math.max(0, Math.min(y + h, f[3]) - Math.max(y, f[1]))
+  return (iw * ih) / (w * h)
+}
+
+/**
+ * The camera that shows a composition whole: every box (world [x0, y0, x1, y1]) and every point of
+ * `points` (a route, flat x, y pairs) inside frame f of a w × h screen, `margin` px clear of its
+ * edges, centred in it, and no closer than `most`. A composition too large for the frame goes out
+ * as far as that takes, but not past `least` (where its cards stop being drawn as themselves and
+ * the relation leaves the map): there it overflows the frame evenly round its centre, never
+ * favouring one part of it. Returns the world point at the screen's centre and the zoom (camera x, y, z).
+ */
+export function frameAll(boxes: number[][], points: number[], f: Frame, w: number, h: number, most: number, least = 0, margin = 16): { x: number; y: number; z: number } {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (const b of boxes) { x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]) }
+  for (let j = 0; j + 1 < points.length; j += 2) { x0 = Math.min(x0, points[j]); y0 = Math.min(y0, points[j + 1]); x1 = Math.max(x1, points[j]); y1 = Math.max(y1, points[j + 1]) }
+  const fw = Math.max(1, f[2] - f[0] - 2 * margin), fh = Math.max(1, f[3] - f[1] - 2 * margin)
+  const z = Math.max(least, Math.min(most, fw / Math.max(1e-9, x1 - x0), fh / Math.max(1e-9, y1 - y0)))
+  // The composition's centre at the frame's centre, which is off the screen's where panels take a side.
+  return { x: (x0 + x1) / 2 - ((f[0] + f[2]) / 2 - w / 2) / z, y: (y0 + y1) / 2 - ((f[1] + f[3]) / 2 - h / 2) / z, z }
+}

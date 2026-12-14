@@ -221,6 +221,8 @@ export class Renderer {
   /** The last two containers you are in, framed around the workspace; and where arrows leave the screen. */
   private framed: number[] = []
   private clip = { ...SAFE }
+  /** Where the map starts below the bar, and below the place's held tab when its top has gone under it. */
+  get clipTop() { return this.clip.top }
   /** Where text held on screen may start: below the bar, or below the frame's titles. */
   private holdTop = SAFE.top
   /** The band the framed containers' tabs take at the screen's top left this frame: another tab held there steps below it. */

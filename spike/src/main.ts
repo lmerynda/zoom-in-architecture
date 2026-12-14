@@ -1,5 +1,5 @@
 import { Application } from 'pixi.js'
-import { Camera } from './camera'
+import { Camera, frameAll, shareIn, type Frame } from './camera'
 import { changeCount, renderChanges, sinceText } from './changes'
 import { CodeView, READ_LH, lineHtml, splitLines, type Cite, type Offer } from './code'
 import { langOf, tokenize } from './syntax'
@@ -24,7 +24,7 @@ import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './
 import { synthetic } from './synthetic'
 import { citeFromWords, citeWords, WireView, type WireState } from './wire'
 import type { ProblemPlace, RankPlace } from './controls/logic'
-import { demoWire, demoWords, startPart, type Demo } from './coach'
+import { demoWire, demoWords, startPart, wentOn, type Bearing, type Demo } from './coach'
 import './endpoints.css'
 import './wire.css'
 
@@ -83,6 +83,8 @@ const values = (r: Ring) => Array.from(r.full ? r.a : r.a.slice(0, r.k))
 const pct = (v: number[], p: number) => { if (!v.length) return 0; const s = [...v].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))] }
 
 const INTRO_SEEN = 'zoom.introSeen'
+/** Set for the rest of the visit (the tab) once the reader went somewhere with the welcome up: it does not come back, on the other view either. */
+const INTRO_RETIRED = 'zoom.introRetired'
 /** The address words that name a destination (places.ts): a place, a selection, code, a lens, a followed arrow, a request, a problem. */
 const DESTINATION = ['at', 'in', 'file', 'line', 'lens', 'wire', 'call', 'req', 'problem', 'whatif', 'rank']
 /** Set while the page crosses to another view, so the new page focuses what it opens at. */
@@ -104,7 +106,7 @@ interface IntroWays {
  */
 function showIntro(tree: Tree, surface: Surface, ways: IntroWays, again = false) {
   let seen = false
-  try { seen = localStorage.getItem(INTRO_SEEN) === '1' } catch { /* storage blocked: show it this time */ }
+  try { seen = localStorage.getItem(INTRO_SEEN) === '1' || sessionStorage.getItem(INTRO_RETIRED) === '1' } catch { /* storage blocked: show it this time */ }
   const box = $('welcome')
   if (seen || (again && box.hidden)) return
   const features = [...new Set(tree.els.flatMap(e => e.features ?? []))]
@@ -877,9 +879,39 @@ async function main() {
     go: j => { wire.close(false); controls.goSelect(j) },
     onChange: (from, to) => { const v = controls.view(); places.record({ ...v, wire: from }, { ...v, wire: to }); coachStep(to) },
     onCite: () => places.update(controls.view()),
-    // Folded up: the arrow stays in the panel, where Esc puts it down.
-    onClose: () => { if (document.activeElement === document.body || !document.activeElement) focusHeading() },
+    // Folded up: the arrow stays in the panel, where Esc puts it down, and on the map in view.
+    onClose: (s, t) => { if (document.activeElement === document.body || !document.activeElement) focusHeading(); showRelation(s, t) },
   })
+  /**
+   * A folded wire lands on a map that can show the relation it was about: both cards, each drawn
+   * as itself, and the route between them in the free frame. The map does not move when it already
+   * shows them, each at least half in view (folding up lands where the wire opened); when it does not (a link opened inside a
+   * part, a phone, 200%) the camera takes in both and the route, going out as far as that needs.
+   * Not when the fold made way for something else: a card gone to, another arrow, a flight.
+   */
+  const showRelation = (s: number, t: number) => {
+    const e = renderer.edge
+    if (wire.isOpen || cam.flying || renderer.selected > 0 || !e || s <= 0 || t <= 0) return
+    if (!(e.s === s || e.s === renderer.rep(s)) || !(e.t === t || e.t === renderer.rep(t))) return
+    // Below the place's tab, held at the top while inside it: a card under it is not named.
+    const below = ([l, top, r, b]: Frame): Frame => [l, Math.max(top, renderer.clipTop), r, b]
+    // Judged in the frame as it is now (the minimap waits while the whole map shows); framed clear of it, as it shows once the view lands.
+    if ([s, t].every(i => renderer.rep(i) === i && shareIn(renderer.screenRectOf(i), below(freeFrames()[0])) >= 0.5)) return
+    const frames = freeFrames(false).map(below)
+    const r = world.rect, box = (i: number) => [r[i * 4], r[i * 4 + 1], r[i * 4 + 0] + r[i * 4 + 2], r[i * 4 + 1] + r[i * 4 + 3]]
+    const route = renderer.router.route(s, t) ?? []
+    const most = Math.min(frameFor(s).z, frameFor(t).z)
+    // No further out than where they are still drawn as themselves (render.ts rep()): their own
+    // container open at all (it fills the view, so it is a place you are in), the ones round it
+    // half open. Past that they are drawn as those containers, and the relation is gone.
+    let least = 0
+    for (const n of [s, t]) for (let c = tree.parent[n]; c > 0; c = tree.parent[c]) least = Math.max(least, (c === tree.parent[n] ? OPEN_A + 8 : (OPEN_A + OPEN_B) / 2 + 6) / (CARD_W * openScale(world, c)))
+    const f = frames.map(fr => frameAll([box(s), box(t)], route, fr, cam.w, cam.h, Math.max(most, least), least)).reduce((a, b) => (b.z > a.z ? b : a))
+    // The arrow is named by the cards themselves, as an opened change's: whatever stood for them before.
+    renderer.edge = { s, t }
+    const vw = cam.w / f.z, vh = cam.h / f.z
+    cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1)
+  }
   const followWire = (s: number, t: number, rels: number[]) => {
     // A phone's sheet folds to its bar, so the wire has the screen.
     if (details.getBoundingClientRect().top > cam.h / 2) setSheet(false)
@@ -1646,6 +1678,24 @@ async function main() {
     }, again)
     placeIntro()
   }
+  /**
+   * The welcome steps aside for the reader's own investigation: once they go somewhere (coach.ts
+   * wentOn) it is put away for the rest of the visit, unmarked as seen, so a later plain visit still
+   * gets it. Where the visit stood is taken once the first framing has landed.
+   */
+  let introFrom: Bearing | null = null
+  const bearing = (): Bearing => {
+    const v = controls.view()
+    return { at: v.selected, in: v.here ?? null, wire: v.wire ? `${v.wire.s}~${v.wire.t}` : null, problem: v.problem?.key ?? null, problems: problemsOpen, lens: renderer.lens?.name ?? null, reading: reader.isOpen }
+  }
+  const watchIntro = () => {
+    if ($('welcome').hidden) return
+    if (!introFrom) { if (!cam.flying) introFrom = bearing(); return }
+    if (!wentOn(introFrom, bearing())) return
+    try { sessionStorage.setItem(INTRO_RETIRED, '1') } catch { /* storage blocked: put away for this page */ }
+    $('welcome').hidden = true
+    demo = null
+  }
   /** The steps of a followed first link, said as they are taken. */
   const coachStep = (to: WireState | null) => {
     if (!guiding) return
@@ -2069,6 +2119,7 @@ async function main() {
     const whole = renderer.breadcrumb().length === 0 && cam.z <= (frameFor(0).z * 1.15)
     minimapEl.classList.toggle('whole', whole)
     if (!cam.flying && !overview.active) { places.update(controls.view()); viewLinks() }
+    watchIntro()
     zoomBar.show(cam.z, renderer.wholeZ || frameFor(0).z, (k => (k ? tree.els[k] : null))(renderer.breadcrumb().at(-1)))
     // Back under the thumb on a phone, once there is somewhere to go back to.
     $('thumb-back').hidden = !matchMedia(SHEET).matches || !places.canBack

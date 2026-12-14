@@ -228,8 +228,8 @@ export interface WireHost {
   onChange: (from: WireState | null, to: WireState | null) => void
   /** Another citation of the open call shown: the page's current place says so, without adding one. */
   onCite: () => void
-  /** Folded all the way back: the arrow on the map is the selection again. */
-  onClose: () => void
+  /** Folded all the way back: the arrow on the map, between cards s and t, is the selection again. */
+  onClose: (s: number, t: number) => void
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
@@ -370,7 +370,7 @@ export class WireView {
     if (!this.isOpen) return
     const before = this.state
     const fold = ++this.folds
-    const done = () => { if (fold !== this.folds) return; this.root.hidden = true; this.root.replaceChildren(); this.host.onClose() }
+    const done = () => { if (fold !== this.folds) return; this.root.hidden = true; this.root.replaceChildren(); this.host.onClose(this.s, this.t) }
     const ends = [...this.root.querySelectorAll<HTMLElement>('.w-end, .w-pane')]
     if (this.reduced.matches || !ends.length) done()
     else {
