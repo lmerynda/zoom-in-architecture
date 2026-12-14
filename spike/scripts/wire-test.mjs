@@ -4,7 +4,8 @@
 // Also: after a search, ] and Enter step from the selection's heading to what it uses; and a first
 // visit's one question, followed on a desktop, a phone and at 200%. On those three sizes a cited
 // line reads whole, and with the Changed lens and an investigation up the open wire keeps its
-// rectangle; the citation shown survives a reload and Back.
+// rectangle; the citation shown survives a reload and Back. A line importing many names offers them
+// as a choice of their own, scrolling and filtered, that folds to one chip once one is chosen.
 // usage: node scripts/wire-test.mjs [outDir]   (dev server running)
 import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
@@ -420,7 +421,7 @@ try {
 
   // A use's far end is the declaration of the name its selected caller line uses; where no one name is
   // established, a related file with the names to choose from, and no line-to-line wire.
-  const settled = () => page.waitForFunction(() => { const f = document.querySelector('.wire .w-far .w-code'); return document.querySelector('.wire .w-near .w-at') && f && !/^Finding/.test(f.textContent) }, { timeout: 15000 }).then(() => sleep(400)).catch(() => {})
+  const settled = () => page.waitForFunction(() => { const f = document.querySelector('.wire .w-far .w-code, .wire .w-far .w-chooser'); return document.querySelector('.wire .w-near .w-at') && f && !/^Finding/.test(f.textContent) }, { timeout: 15000 }).then(() => sleep(400)).catch(() => {})
   const reach = () => page.evaluate(() => ({ caller: document.querySelector('.wire .w-near .w-where')?.textContent, far: document.querySelector('.wire .w-far .w-where')?.textContent, related: document.querySelector('.wire .w-far')?.classList.contains('w-related'), cands: [...document.querySelectorAll('.wire .w-far .w-cand')].map(b => b.textContent), firm: !!document.querySelector('.wire .w-one'), loose: !!document.querySelector('.wire .w-loose') }))
   // Where a file declares a name, read from the served source on its own.
   const declared = async (path, name) => (await (await fetch(new URL(`source/zoom-in-architecture?path=${encodeURIComponent(path)}`, base))).text()).replace(/\r/g, '').split('\n').findIndex(l => new RegExp(`^\\s*(export\\s+)?(async\\s+)?(function|const|let|interface|type|class)\\s+${name}\\b`).test(l)) + 1
@@ -460,6 +461,50 @@ try {
   const entryLine = await lineOf('spike/src/places.ts', /extends View\b/)
   const at31 = viewUse.find(u => u.caller === `spike/src/places.ts:${entryLine}`), viewAt = await declared('spike/src/controls/logic.ts', 'View')
   check(`places.ts:${entryLine} uses View: its far end is controls/logic.ts:${viewAt}, not same`, !!at31 && viewAt > 0 && at31.far === `spike/src/controls/logic.ts:${viewAt} · declares View` && at31.firm, JSON.stringify(viewUse))
+
+  // A line that imports many names: its far end's names are a choice of their own, in the room the
+  // code would take, every name reachable by scrolling or a filter; chosen, they fold to one chip
+  // and the declaration's line shows whole. On a desktop, a phone and at 200%.
+  const nearAt = () => page.evaluate(() => document.querySelector('.wire .w-near .w-at')?.textContent ?? '')
+  const toImportLine = async () => { for (let j = 0; j < 8 && !/^\s*\d+\s*import\b/.test(await nearAt()); j++) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() } }
+  const choice = () => page.evaluate(() => {
+    const far = document.querySelector('.wire .w-far'), list = far?.querySelector('.w-choose-list'), cands = [...(far?.querySelectorAll('.w-cand') ?? [])]
+    if (list) list.scrollTop = list.scrollHeight
+    const lr = list?.getBoundingClientRect(), last = cands.at(-1)?.getBoundingClientRect()
+    return { names: cands.map(b => b.textContent), list: lr && Math.round(lr.height), lastShows: !!(lr && last && last.top >= lr.top - 1 && last.bottom <= lr.bottom + 1 && last.bottom <= innerHeight && last.right <= innerWidth), filter: !!far?.querySelector('.w-filter'), chip: far?.querySelector('.w-chip')?.textContent ?? null }
+  })
+  const declShows = () => page.evaluate(() => {
+    const far = document.querySelector('.wire .w-far'), pre = far?.querySelector('.w-code'), at = pre?.querySelector('.w-at')
+    const p = pre?.getBoundingClientRect(), a = at?.getBoundingClientRect()
+    return { where: far?.querySelector('.w-where')?.textContent, code: p && Math.round(p.height), shows: !!(p && a && a.top >= p.top - 1 && a.bottom <= p.bottom + 1 && a.top >= 0 && a.bottom <= innerHeight), chip: far?.querySelector('.w-chip')?.textContent ?? null, cands: far?.querySelectorAll('.w-cand').length ?? 0 }
+  })
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&in=viewer.shell&wire=viewer.shell.details~viewer.shell.endpoints&call=viewer.shell.details~viewer.shell.endpoints~code')
+    await settled()
+    await toImportLine()
+    const many = await choice()
+    check(`${label}: an import of ${many.names.length} names offers them all, the last one scrolled to in the choice's own room`, many.names.length >= 12 && many.filter && many.lastShows && many.list >= 40, JSON.stringify(many))
+    await shot(`16-many-names-${label.replace('%', '')}`)
+    await page.type('.wire .w-far .w-filter', 'mark')
+    await sleep(200)
+    const filtered = await choice()
+    check(`${label}: the filter leaves the names that hold what is typed, those starting with it first`, JSON.stringify(filtered.names) === JSON.stringify(['Mark', 'Marks']), JSON.stringify(filtered.names))
+    await page.evaluate(() => { const f = document.querySelector('.wire .w-far .w-filter'); f.value = ''; f.dispatchEvent(new Event('input')) })
+    await page.evaluate(() => [...document.querySelectorAll('.wire .w-far .w-cand')].find(b => b.textContent === 'clientParts')?.click())
+    await settled()
+    const chosen = await declShows()
+    check(`${label}: chosen, the names fold to one chip and the declaration's line shows in its code`, chosen.chip === 'clientParts' && chosen.cands === 0 && /declares clientParts · your pick$/.test(chosen.where ?? '') && chosen.shows, JSON.stringify(chosen))
+    await shot(`17-many-chosen-${label.replace('%', '')}`)
+    await page.click('.wire .w-far .w-chip')
+    await sleep(300)
+    const again = await page.evaluate(() => [...document.querySelectorAll('.wire .w-far .w-cand[aria-pressed="true"]')].map(b => b.textContent))
+    await page.evaluate(() => [...document.querySelectorAll('.wire .w-far .w-cand')].find(b => b.textContent === 'Marks')?.click())
+    await settled()
+    const replaced = await declShows()
+    check(`${label}: the chip opens the names again, the pick pressed, and another replaces it`, JSON.stringify(again) === '["clientParts"]' && replaced.chip === 'Marks' && /declares Marks · your pick$/.test(replaced.where ?? '') && replaced.shows, JSON.stringify({ again, replaced }))
+  }
+  await page.setViewport({ width: 1440, height: 900 })
 
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {

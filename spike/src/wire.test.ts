@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
-import { citeFromWords, citeWords, declLine, endOf, provenanceOf, provenanceWords, resolveUse, strands } from './wire'
+import { citeFromWords, citeWords, declLine, endOf, matchNames, nameList, provenanceOf, provenanceWords, resolveUse, strands } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -184,5 +184,30 @@ describe('the citation in the address', () => {
     expect(citeFromWords('-3~2')).toEqual({ near: 0, far: 1 })
     expect(citeFromWords('é~2')).toEqual({ near: 0, far: 1 })
     expect(citeFromWords('5')).toEqual({ near: 4, far: 0 })
+  })
+})
+
+describe('a far end’s names to choose from', () => {
+  const names = ['clientParts', 'endpointOf', 'featureFacts', 'groupApi', 'Api', 'ApiFilter', 'Mark', 'Marks', 'wordRe']
+  it('leaves every name, in order, for an empty or blank filter', () => {
+    expect(matchNames(names, '')).toEqual(names)
+    expect(matchNames(names, '   ')).toEqual(names)
+    expect(matchNames([], 'x')).toEqual([])
+  })
+  it('leaves the names that hold what is typed, case aside, those starting with it first', () => {
+    expect(matchNames(names, 'api')).toEqual(['Api', 'ApiFilter', 'groupApi'])
+    expect(matchNames(names, 'MARK')).toEqual(['Mark', 'Marks'])
+    expect(matchNames(names, ' of ')).toEqual(['endpointOf'])
+    expect(matchNames(names, 'zzz')).toEqual([])
+  })
+  it('matches names in any script and with $', () => {
+    expect(matchNames(['größe', 'Größer', '$state', 'state'], 'grö')).toEqual(['größe', 'Größer'])
+    expect(matchNames(['$state', 'state'], '$')).toEqual(['$state'])
+  })
+  it('says a few names each, and how many of many', () => {
+    expect(nameList([])).toBe('')
+    expect(nameList(['a', 'b', 'c', 'd'])).toBe('a, b, c, d')
+    expect(nameList(names)).toBe('9 of the names it imports')
+    expect(nameList(Array.from({ length: 18 }, (_, j) => `n${j}`))).toBe('18 of the names it imports')
   })
 })

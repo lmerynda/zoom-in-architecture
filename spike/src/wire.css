@@ -83,7 +83,16 @@ body:has(.wire:not([hidden]):not(.closing)) :is(#arrows, .lens-legend) { display
 .wire .w-code.w-none { white-space: normal; padding: 14px; color: var(--dim); font: 13px/1.5 system-ui, sans-serif; }
 /* A far end the caller's line does not establish: a related file, and the names it may reach. */
 .wire .w-pane.w-related { border-style: dashed; }
-.wire .w-cands { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+/* Its names to choose from stand where the code would, scrolling on their own; a filter where they run long. */
+.wire .w-chooser { display: grid; grid-template-rows: auto auto minmax(0, 1fr); align-content: start; gap: 8px; padding: 10px 12px; min-height: 0; overflow: hidden; }
+.wire .w-choose-why { margin: 0; color: var(--dim); font: 13px/1.45 system-ui, sans-serif; }
+.wire .w-filter { min-width: 0; min-height: 32px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--menu); color: var(--text); font: 13px ui-monospace, Consolas, monospace; }
+.wire .w-filter:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.wire .w-choose-list { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; min-height: 0; overflow: auto; padding: 2px; }
+.wire .w-choose-list .w-note { color: var(--dim); font-size: 12px; }
+/* Chosen, the choice is one chip beside the card's name: it opens the names again. */
+.wire .w-chip { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--focus); color: var(--focus); font: 12px ui-monospace, Consolas, monospace; padding: 2px 8px; border-radius: 999px; cursor: pointer; min-height: 26px; }
+.wire .w-chip::after { content: ' ⇄'; color: var(--dim); }
 .wire .w-cand { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); font: 12px ui-monospace, Consolas, monospace; padding: 2px 8px; border-radius: 6px; cursor: pointer; min-height: 28px; }
 .wire .w-cand[aria-pressed="true"] { border-color: var(--focus); color: var(--focus); }
 /* A hand-written link: the model's own sentence, as the evidence. */
@@ -126,6 +135,9 @@ body:has(#thumb-back:not([hidden])) .wire .w-foot { padding-left: 60px; }
 .wire.short .w-actions .w-read { grid-column: 2; grid-row: 1; align-self: center; margin-right: 8px; min-height: 28px; padding: 2px 10px; }
 .wire.short .w-actions .w-show { display: none; }
 .wire.short .w-code { grid-column: 1 / -1; grid-row: 2; padding: 4px 0; }
+.wire.short .w-chooser { grid-column: 1 / -1; grid-row: 2; padding: 4px 10px 6px; gap: 4px; }
+.wire.short .w-choose-why { font-size: 12px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.wire.short .w-filter { min-height: 26px; padding: 2px 8px; }
 .wire.short .w-foot { padding: 4px 8px; gap: 6px; }
 .wire.short .w-step { min-height: 24px; padding: 1px 8px; }
 @media (pointer: coarse) { .wire button { min-height: 44px; } .wire .w-cites button { min-width: 44px; } }
