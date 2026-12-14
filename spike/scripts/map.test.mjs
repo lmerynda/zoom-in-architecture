@@ -321,11 +321,58 @@ describe('followEvidence', () => {
   it('follows what the map cited at --since past shifted code, once', () => {
     // Since --since a line was added on top: the call once on line 1 is on line 2, and line 1
     // now holds another call. The map cited line 1 then, so it moves, however line 1 reads now.
-    const since = new Set(['web/src/api.ts:1'])
+    const since = cite('web/src/api.ts:1')
     const r = followEvidence(repo, cite('web/src/api.ts:1'), () => cur.slice(1), since)
     expect(r.moved).toEqual(['web/src/api.ts:1 → web/src/api.ts:2'])
     // Following again from the same point moves nothing more.
     expect(followEvidence(repo, r.map, () => cur.slice(1), since).moved).toEqual([])
+  })
+
+  it('follows again after more edits, from where each line was cited at --since', () => {
+    // At --since a.ts read x, A, y, B, and the map cited A (line 2) and B (line 4), B accepted.
+    const dir = mkdtempSync(join(tmpdir(), 'zoom-follow-'))
+    const then = ['x', 'A', 'y', 'B'], since = { links: [{ from: 'a', to: 'b', evidence: ['a.ts:2', 'a.ts:4'] }], accepted: { 'a.ts:4': 'read' } }
+    const edit = lines => writeFileSync(join(dir, 'a.ts'), lines.join('\n'))
+    edit(['new', ...then])
+    const first = followEvidence(dir, since, () => then, since)
+    expect(first.map.links[0].evidence).toEqual(['a.ts:3', 'a.ts:5'])
+    // Another line on top, the map not committed meanwhile: each line follows on from where the map cited it then.
+    edit(['new', 'newer', ...then])
+    const second = followEvidence(dir, first.map, () => then, since)
+    expect(second.moved).toEqual(['a.ts:3 → a.ts:4', 'a.ts:5 → a.ts:6'])
+    expect(second.map.accepted).toEqual({ 'a.ts:6': 'read' })
+    // Nothing edited since: following again moves nothing.
+    expect(followEvidence(dir, second.map, () => then, since).moved).toEqual([])
+    // Each line onto the other's last number: each still follows its own text.
+    edit(['y', 'B', 'x', 'A'])
+    expect(followEvidence(dir, second.map, () => then, since).map.links[0].evidence).toEqual(['a.ts:4', 'a.ts:2'])
+    // A line added to the link since was written against today's code: it stays, and no line pairs by place.
+    edit(['new', ...then])
+    expect(followEvidence(dir, { links: [{ from: 'a', to: 'b', evidence: ['a.ts:3', 'a.ts:5', 'a.ts:1'] }] }, () => then, since).moved).toEqual([])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('converges when `zoom.mjs follow` runs after each of two edits to a committed repo', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zoom-follow-git-'))
+    const git = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
+    const src = Array.from({ length: 12 }, (_, k) => `const line${k + 1} = ${k + 1}`)
+    const write = lines => writeFileSync(join(dir, 'a.ts'), lines.join('\n') + '\n')
+    const mapFile = join(dir, 'map.json')
+    write(src)
+    writeFileSync(mapFile, JSON.stringify({ links: [{ from: 'a', to: 'b', evidence: ['a.ts:3', 'a.ts:7', 'a.ts:9-10'] }] }, null, 1))
+    git('init', '-q')
+    git('add', '.')
+    git('commit', '-qm', 'map')
+    const follow = () => execFileSync(process.execPath, ['scripts/zoom.mjs', 'follow', dir, mapFile], { cwd: join(import.meta.dirname, '..'), encoding: 'utf8' })
+    const cited = () => JSON.parse(readFileSync(mapFile, 'utf8')).links[0].evidence
+    write(['// one', ...src])
+    expect(follow()).toMatch(/^3 evidence lines moved/)
+    expect(cited()).toEqual(['a.ts:4', 'a.ts:8', 'a.ts:10-11'])
+    write(['// one', '// two', ...src.slice(0, 5), '// three', ...src.slice(5)])
+    expect(follow()).toMatch(/^3 evidence lines moved/)
+    expect(cited()).toEqual(['a.ts:5', 'a.ts:10', 'a.ts:12-13'])
+    expect(follow()).toMatch(/^0 evidence lines moved/)
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it('leaves a line that did not change, and one it cannot place for certain', () => {
@@ -336,9 +383,9 @@ describe('followEvidence', () => {
     expect(many.moved).toEqual([])
     expect(many.left[0]).toMatch(/^src\/main\/java\/shop\/AccountService\.java:2: \d+ lines read as it did$/)
     // Evidence the map did not hold at --since was written against today's code: it stays.
-    const stale = followEvidence(repo, cite('web/src/api.ts:2'), () => ['// old header', ...cur], new Set(['web/src/api.ts:3']))
+    const stale = followEvidence(repo, cite('web/src/api.ts:2'), () => ['// old header', ...cur], { links: [{ from: 'x', to: 'y', evidence: ['web/src/api.ts:3'] }] })
     expect(stale.moved).toEqual([])
-    const none =followEvidence(repo, cite('web/src/api.ts:1'), () => ['something that is gone'])
+    const none = followEvidence(repo, cite('web/src/api.ts:1'), () => ['something that is gone'])
     expect(none.left).toEqual(['web/src/api.ts:1: no line reads as it did'])
   })
 })

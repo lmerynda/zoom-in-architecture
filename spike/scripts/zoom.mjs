@@ -245,12 +245,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       // What each cited file said at --since (the last commit by default), from git.
       const rev = args.since ?? 'HEAD'
       const before = file => { try { return execFileSync('git', ['-C', a, 'show', `${rev}:./${file}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 26 }).split('\n') } catch { return null } }
-      // The evidence the map held at --since, when the repo kept it there: only that is followed.
+      // The map as the repo kept it at --since: each line is followed from where it was cited then.
       const kept = relative(resolve(a), resolve(b)).replace(/\\/g, '/')
       const was = kept.startsWith('..') ? null : before(kept)
-      let cited = null
-      try { cited = was && new Set((JSON.parse(was.join('\n')).links ?? []).flatMap(l => (l.evidence ?? []).map(String))) } catch { /* not a map there */ }
-      const r = followEvidence(a, readMap(b), before, cited)
+      let since = null
+      try { since = was && JSON.parse(was.join('\n')) } catch { /* not a map there */ }
+      const r = followEvidence(a, readMap(b), before, since)
       // Only the moved strings change, so the map keeps its own layout; through placeholders, so a
       // line moving onto another moved line's old number is not moved twice.
       if (r.moved.length) {
