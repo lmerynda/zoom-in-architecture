@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { Camera, flight } from './camera'
 import { CARD_H, CARD_W, cardH, cardW, centreOut, contentBox, GUTTER, importance, lanePlace, layoutJobs, openScale, TYPE_H, placeWorld, rankKey, ranks, siblingPartners, spans, STRETCH, toLocal, toWorldX, toWorldY, type LocalLayout } from './layout'
 import { aggregateEdges, arrowLabel, plainDoc, ranInTests, Tree, type ModelJson } from './model'
-import { citedLines, codeBox, codeLayout, holdMinimap, lineHtml, linePoint, parseMarks, splitLines, viewWindow } from './code'
+import { citedLines, citesOf, codeBox, codeLayout, columnTop, holdMinimap, lineHtml, linePoint, newspaperLine, parseMarks, splitLines, viewWindow } from './code'
 import { langOf, tokenize, type LineState } from './syntax'
-import { glyphOf } from './icons'
-import { breaks, clipToScreen, dashes, fitText, junctions, repeatsNearby, seenText as cardSeen, shortText, titlePx, weightTier } from './render'
+import { formOf, glyphOf } from './icons'
+import { along, breaks, clipToScreen, dashes, fitText, junctions, landmark, repeatsNearby, seenText as cardSeen, shortText, storeCap, titlePx, weightTier } from './render'
 import { synthetic } from './synthetic'
 
 const el = (id: string, parent: string | null) => ({
@@ -682,6 +682,65 @@ describe('glyphOf', () => {
   })
 })
 
+describe('formOf', () => {
+  const f = (kind: string, shape = 'rectangle', container = false, metadata?: Record<string, string>) => { const el = { kind, shape, metadata }; return formOf(el, glyphOf(el), container) }
+
+  it('gives every kind the models use a silhouette that tells it apart', () => {
+    // Self-map, acme, bigbank, boutique and synthetic kinds.
+    expect([f('actor', 'person'), f('staff', 'person'), f('database', 'storage'), f('db-table', 'storage'), f('queue', 'queue'), f('webapp', 'browser'), f('spa', 'browser'), f('mobileApp', 'mobile'), f('mobile', 'mobile')])
+      .toEqual(['person', 'person', 'store', 'store', 'queue', 'browser', 'browser', 'mobile', 'mobile'])
+    expect([f('app', 'rectangle', true), f('service', 'rectangle', true), f('enterprise', 'rectangle', true), f('domain', 'rectangle', true), f('softwaresystem'), f('container', 'rectangle', true), f('system', 'rectangle', true)])
+      .toEqual(['app', 'app', 'app', 'app', 'app', 'app', 'app'])
+    expect([f('external'), f('existingsystem'), f('external-system')]).toEqual(['external', 'external', 'external'])
+    expect([f('component'), f('component', 'rectangle', true), f('module'), f('library')]).toEqual(['component', 'component', 'component', 'component'])
+  })
+
+  it('draws a file as paper, a type as its own sheet, and an unknown kind by whether it holds anything', () => {
+    expect(f('code', 'rectangle', false, { path: 'src/a.ts' })).toBe('file')
+    expect(f('code', 'rectangle', false, { path: 'src/a.ts', role: 'type' })).toBe('type')
+    // A folder that happens to carry a path holds files: it is a region, not a sheet.
+    expect(f('code', 'rectangle', true, { path: 'src' })).toBe('component')
+    expect([f('unknown-kind', 'rectangle', true), f('unknown-kind')]).toEqual(['app', 'component'])
+  })
+})
+
+describe('landmark', () => {
+  it('keeps the first word, or a long CamelCase word\'s first hump', () => {
+    expect(landmark('Mapping agent')).toBe('Mapping')
+    expect(landmark('KingdomReadRepository')).toBe('Kingdom')
+    expect(landmark('  App   shell ')).toBe('App')
+    // A hump too short to name anything keeps the word whole.
+    expect(landmark('IOStream')).toBe('IOStream')
+    expect(landmark('Ünïcode Straße')).toBe('Ünïcode')
+    expect(landmark('')).toBe('')
+    expect(landmark('x')).toBe('x')
+  })
+})
+
+describe('along', () => {
+  it('finds the point a share of the way along a polyline, by length', () => {
+    const p = [0, 0, 10, 0, 10, 30]
+    expect(along(p, 0)).toEqual([0, 0])
+    expect(along(p, 0.25)).toEqual([10, 0])
+    expect(along(p, 0.5)).toEqual([10, 10])
+    expect(along(p, 1)).toEqual([10, 30])
+    // Out of range is held at the ends.
+    expect(along(p, -1)).toEqual([0, 0])
+    expect(along(p, 2)).toEqual([10, 30])
+    expect(along([5, 5, 5, 5], 0.5)).toEqual([5, 5])
+    expect(along([], 0.5)).toBeNull()
+  })
+})
+
+describe('storeCap', () => {
+  it('keeps a store\'s ellipses in proportion and between 3 and 20 px', () => {
+    expect(storeCap(240, 150)).toBe(18)
+    expect(storeCap(2400, 1500)).toBe(20)
+    expect(storeCap(20, 10)).toBe(3)
+    expect(storeCap(0, 0)).toBe(3)
+  })
+})
+
 describe('code view', () => {
   it('keeps every box showing its minimap when boxes trade files', () => {
     // Just enough DOM: an element knows its parent, and appending moves a child.
@@ -708,8 +767,49 @@ describe('code view', () => {
       relations: [{ source: 'a', target: 'b', title: '', evidence: [{ at: 'src/a.ts:3', line: 3, code: '' }, { at: 'src/a.ts:7-8', line: 7, code: '' }, { at: 'gone.ts:1', line: 1, code: null }] }],
     })
     const c = citedLines(t)
-    expect([...c.get('src/a.ts')!]).toEqual([3, 7, 8])
+    expect([...c.get('src/a.ts')!]).toEqual([[3, [0]], [7, [0]], [8, [0]]])
     expect(c.has('gone.ts')).toBe(true)
+  })
+
+  it('gives each cited line one glyph per arrow, pointing the way it runs from the file', () => {
+    const t = new Tree({
+      name: 'm', elements: [el('a', null), { ...el('a.f', 'a'), title: 'Fetcher' }, el('b', null), el('c', null)],
+      relations: [
+        { source: 'a.f', target: 'b', title: 'GET /x', evidence: [{ at: 'f.ts:4', line: 4, code: '' }, { at: 'f.ts:9', line: 9, code: '' }] },
+        { source: 'a.f', target: 'b', title: 'POST /x', evidence: [{ at: 'f.ts:4', line: 4, code: '' }] },
+        { source: 'c', target: 'a', title: '', evidence: [{ at: 'f.ts:9', line: 9, code: '' }] },
+      ],
+    })
+    const f = t.byId.get('a.f')!, lines = citedLines(t).get('f.ts')
+    expect([...lines!]).toEqual([[4, [0, 1]], [9, [0, 2]]])
+    const g = citesOf(t, f, lines)
+    // Two relations between the same cards are one arrow; a file inside the arrow's end is cited coming in.
+    expect(g.get(4)!.map(c => [c.out, c.label])).toEqual([[true, 'Open the arrow Fetcher → b: GET /x']])
+    expect(g.get(9)!.map(c => [t.els[c.s].id, t.els[c.t].id, c.out])).toEqual([['a.f', 'b', true], ['c', 'a', false]])
+    expect(citesOf(t, f, undefined).size).toBe(0)
+  })
+
+  it('pins a reading column: the pinned line at its place, never a gap past either end', () => {
+    const slot = { y: 100, h: 400 }
+    // Line 50 (0-based) held at the card's middle, 20 px lines, 200 lines in all.
+    expect(columnTop(slot, 200, 20, { line: 50, frac: 0.5 })).toBe(100 + 200 - 50 * 20)
+    // Near the start the first line stays at the top; near the end the last stays at the foot.
+    expect(columnTop(slot, 200, 20, { line: 2, frac: 0.5 })).toBe(100)
+    expect(columnTop(slot, 200, 20, { line: 199, frac: 0.1 })).toBe(100 + 400 - 200 * 20)
+    // A file shorter than the slot starts at its top, wherever it was pinned; an empty one too.
+    expect(columnTop(slot, 10, 20, { line: 9, frac: 0.9 })).toBe(100)
+    expect(columnTop(slot, 0, 20, { line: 0, frac: 0 })).toBe(100)
+  })
+
+  it('finds the line under a point of a miniature laid out in columns', () => {
+    const slot = { x: 0, y: 0, w: 1000, h: 200 }
+    const { columns } = codeLayout(400, 60, slot.w, slot.h)
+    expect(columns).toBeGreaterThan(1)
+    expect(newspaperLine(slot, 400, 60, 0, 0)).toBe(0)
+    // The last column's foot is the last line; past the edges it is clamped to the file.
+    expect(newspaperLine(slot, 400, 60, slot.w * 2, slot.h * 2)).toBeLessThanOrEqual(400)
+    expect(newspaperLine(slot, 400, 60, slot.w - 1, slot.h - 1)).toBeGreaterThan(400 - 400 / columns)
+    expect(newspaperLine(slot, 400, 60, -50, -50)).toBe(0)
   })
 
   it('numbers lines, marks cited ones and escapes markup', () => {

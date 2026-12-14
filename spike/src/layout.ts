@@ -163,6 +163,35 @@ export function rankKey(tree: Tree): Float64Array {
   return key
 }
 
+/** Why a node ranks where it does among its siblings: rankKey's two terms, and whom it reaches. */
+export interface RankParts {
+  rank: number
+  /** Its siblings, itself included. */
+  peers: number
+  /** Breadth: the siblings it shares a relation with, as a list (busiest first) and as rankKey's share. */
+  partners: { sibling: number; count: number }[]
+  breadth: number
+  /** Volume: the relations crossing its boundary (what the Coupling lens counts), and rankKey's log-weighted half. */
+  relations: number
+  volume: number
+  /** The busiest sibling's relations, the yardstick volume is weighed against. */
+  busiest: number
+  score: number
+}
+
+export function rankParts(tree: Tree, i: number, w = importance(tree), key = rankKey(tree), rank = ranks(tree, key)): RankParts {
+  const kids = tree.children[tree.parent[i]] ?? []
+  const counts = new Map<number, number>()
+  for (const e of tree.siblingEdges().get(tree.parent[i]) ?? []) {
+    if (e.s === i) counts.set(e.t, (counts.get(e.t) ?? 0) + e.count)
+    else if (e.t === i) counts.set(e.s, (counts.get(e.s) ?? 0) + e.count)
+  }
+  const partners = [...counts].map(([sibling, count]) => ({ sibling, count })).sort((a, b) => b.count - a.count || kids.indexOf(a.sibling) - kids.indexOf(b.sibling))
+  const busiest = Math.max(0, ...kids.map(k => w[k])), top = Math.log1p(busiest)
+  const breadth = partners.length / Math.max(1, kids.length - 1), volume = top > 0 ? (0.5 * Math.log1p(w[i])) / top : 0
+  return { rank: rank[i], peers: kids.length, partners, breadth, relations: w[i], volume, busiest, score: key[i] }
+}
+
 /** Each node's rank among its siblings by importance, 1 for the most connected; ties keep map order. */
 export function ranks(tree: Tree, w: Float64Array): Int32Array {
   const r = new Int32Array(tree.size)

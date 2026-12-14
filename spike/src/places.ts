@@ -5,14 +5,15 @@ import { same, type View } from './controls/logic'
  * (`at`), both when both are set, so a link reopens the view and not only the selection; a file and
  * line when reading code; the lens. `req` is the request last looked at in the Requests view: it
  * rides along in the other views so that switching back returns to it (undefined: keep the
- * address's own, null: drop it).
+ * address's own, null: drop it). `problem`: the problem open in the panel (problems.ts), and
+ * `whatif` while its what-if is previewed.
  */
-export interface PlaceWords { at: string | null; in?: string | null; file?: string | null; line?: number | null; lens?: string | null; req?: string | null }
+export interface PlaceWords { at: string | null; in?: string | null; file?: string | null; line?: number | null; lens?: string | null; req?: string | null; wire?: string | null; call?: string | null; cite?: string | null; problem?: string | null; whatif?: boolean }
 
 /** The address of a place: the page's model and view, then the place's own words. */
 export function placeUrl(search: string, w: PlaceWords): string {
   const q = new URLSearchParams(search)
-  for (const k of ['at', 'in', 'file', 'line', 'lens']) q.delete(k)
+  for (const k of ['at', 'in', 'file', 'line', 'lens', 'wire', 'call', 'cite', 'problem', 'whatif']) q.delete(k)
   if (w.req !== undefined) q.delete('req')
   // The place first, then the selection in it; a selection that is the place itself is said once.
   if (w.in && w.in !== w.at) q.set('in', w.in)
@@ -22,7 +23,15 @@ export function placeUrl(search: string, w: PlaceWords): string {
   if (w.line && w.line >= 1) q.set('line', String(w.line))
   if (w.lens && w.lens !== 'structure') q.set('lens', w.lens)
   if (w.req) q.set('req', w.req)
-  return `?${q.toString().replace(/%2F/g, '/')}`
+  // An arrow being followed: its two cards, the call open on it, and which of its cited lines show.
+  if (w.wire) q.set('wire', w.wire)
+  if (w.wire && w.call) q.set('call', w.call)
+  if (w.wire && w.call && w.cite) q.set('cite', w.cite)
+  // A problem open in the panel, and its what-if when previewed.
+  if (w.problem) q.set('problem', w.problem)
+  if (w.problem && w.whatif) q.set('whatif', '1')
+  // A path's slashes and the tildes between a wire's or a problem's ids read as typed: neither needs escaping in a query.
+  return `?${q.toString().replace(/%2F/g, '/').replace(/%7E/g, '~')}`
 }
 
 interface Entry extends View { k: number }
@@ -69,6 +78,9 @@ export class Places {
   moved(v: View) { if (this.fresh && !same(this.fresh, v, this.viewportW())) this.fresh = null }
 
   /** Back one place; false when this is the first place of the visit. */
+  /** Whether Back has a place of this visit to go to. */
+  get canBack() { return this.k > 0 }
+
   back(): boolean {
     if (this.k <= 0) return false
     history.back()

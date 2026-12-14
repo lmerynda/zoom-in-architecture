@@ -44,9 +44,11 @@ export class LensBar {
     const ramp = el('div', 'lens-ramp')
     ramp.style.background = `linear-gradient(90deg, ${[0, 0.2, 0.4, 0.6, 0.8, 1].map(v => hex(heatColor(v))).join(', ')})`
     this.legend.append(el('span', 'lens-label'), el('span', 'lens-lo'), ramp, el('span', 'lens-hi'), el('span', 'lens-range'))
-    this.root.append(el('span', 'bar-label', 'Colour by'), this.button, this.menu, this.legend)
+    this.root.append(el('span', 'bar-label', 'Colour by'), this.button, this.menu)
+    // The legend stands under the bar on its own, so it stays when the lens button moves behind More.
+    document.body.append(this.legend)
     const top = document.getElementById('top')!
-    top.insertBefore(this.root, document.getElementById('help'))
+    top.insertBefore(this.root, document.getElementById('outline'))
   }
 
   /** The lenses this map has: a new upload can bring one (Changed) or take it away. */
@@ -78,6 +80,110 @@ export class LensBar {
       // Changed is lit or not: a card where something changed since the upload before, or inside it.
       parts[4].textContent = changed ? 'lit where something changed, or inside it' : `each card against the others at its level; across the map ${Math.round(lo).toLocaleString()}–${Math.round(hi).toLocaleString()} ${active.unit}`
     }
+  }
+}
+
+/**
+ * The top bar stays one row at any width or zoom: what does not fit moves, least needed first,
+ * behind More, a disclosure at the bar's end that lists it in the bar's own order. Fitted again
+ * whenever the window or anything in the bar changes.
+ */
+export class BarFit {
+  private more = document.getElementById('more')!
+  private button = document.getElementById('more-btn') as HTMLButtonElement
+  private panel = document.getElementById('more-menu')!
+  /** Each control that may move, with a marker where it stands in the bar, in the order they move. */
+  private items: { el: HTMLElement; home: Comment; at: number }[]
+  private fitting = false
+  private queued = 0
+  private watch: MutationObserver
+
+  constructor(private top: HTMLElement, order: HTMLElement[]) {
+    const all = [...top.children]
+    this.items = order.map(el => { const home = document.createComment(el.id || el.className); el.before(home); return { el, home, at: all.indexOf(el) } })
+    this.panel.hidden = true
+    this.button.setAttribute('aria-expanded', 'false')
+    new MutationObserver(() => this.button.setAttribute('aria-expanded', String(!this.panel.hidden))).observe(this.panel, { attributes: true, attributeFilter: ['hidden'] })
+    this.button.onclick = e => { e.stopPropagation(); this.toggle(this.panel.hidden !== false) }
+    // A choice made inside closes it; the buttons that open a menu of their own keep it open.
+    this.panel.addEventListener('click', e => {
+      const b = (e.target as Element).closest('button, a')
+      if (b && !b.matches('.lens-current, .layout-current, .model-current')) this.toggle(false, false)
+    })
+    addEventListener('click', e => { if (!this.more.contains(e.target as Node)) this.panel.hidden = true })
+    this.more.addEventListener('focusout', e => { if (!this.more.contains(e.relatedTarget as Node | null)) this.panel.hidden = true })
+    // Esc closes it, focus back on More, unless a menu inside it is open: that one closes first.
+    addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || this.panel.hidden) return
+      if (this.panel.querySelector('.lens-menu:not([hidden]), .layout-menu:not([hidden]), .model-menu:not([hidden])')) return
+      this.toggle(false)
+      e.stopImmediatePropagation()
+    }, true)
+    // A menu opening or closing changes nothing the bar holds.
+    const menus = '.lens-menu, .layout-menu, .model-menu, #more-menu'
+    this.watch = new MutationObserver(recs => { if (recs.some(r => !(r.type === 'attributes' && (r.target as Element).matches(menus)))) this.later() })
+    this.watch.observe(top, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] })
+    addEventListener('resize', () => this.later())
+  }
+
+  private toggle(open: boolean, focus = true) {
+    this.panel.hidden = !open
+    if (open) (this.panel.querySelector<HTMLElement>('button:not([hidden]), a') ?? this.button).focus()
+    else if (focus && this.more.contains(document.activeElement)) this.button.focus()
+  }
+
+  /** Fits the bar at the next frame: many changes at once fit once. */
+  later() {
+    if (this.fitting || this.queued) return
+    this.queued = requestAnimationFrame(() => { this.queued = 0; this.fit() })
+  }
+
+  fit() {
+    this.fitting = true
+    const focus = document.activeElement
+    for (const it of this.items) it.home.after(it.el)
+    this.more.hidden = true
+    // The breadcrumb clips inside itself: its place's name cut short is the bar overflowing too.
+    const crumbs = document.getElementById('crumbs')
+    const over = () => this.top.scrollWidth > this.top.clientWidth + 1 || (!!crumbs?.getClientRects().length && crumbs.scrollWidth > crumbs.clientWidth + 1)
+    const moved: typeof this.items = []
+    if (over()) {
+      this.more.hidden = false
+      for (const it of this.items) {
+        if (!over()) break
+        if (it.el.hidden) continue
+        this.panel.append(it.el)
+        moved.push(it)
+      }
+    }
+    moved.sort((a, b) => a.at - b.at)
+    this.panel.append(...moved.map(m => m.el))
+    this.more.hidden = !moved.length
+    if (!moved.length) this.panel.hidden = true
+    // Problems or changes behind More: a dot on it says there is something to see.
+    this.button.classList.toggle('alert', moved.some(m => (m.el.id === 'problems' || m.el.id === 'changes') && !m.el.hidden))
+    if (focus instanceof HTMLElement && focus !== document.activeElement && focus.isConnected && focus.getClientRects().length) focus.focus({ preventScroll: true })
+    this.watch.takeRecords()
+    this.fitting = false
+  }
+}
+
+/**
+ * Fit, zoom out, how close, zoom in: for a pointer with no wheel or pinch. The percentage is of
+ * the whole map's own framing, so 100% is the landscape.
+ */
+export class ZoomBar {
+  private root = document.getElementById('zoombar')!
+  private pct = this.root.querySelector('.z-pct') as HTMLElement
+  constructor(act: { fit: () => void; zoom: (factor: number) => void }) {
+    const [fit, out, inn] = ['.z-fit', '.z-out', '.z-in'].map(s => this.root.querySelector(s) as HTMLButtonElement)
+    fit.onclick = act.fit
+    out.onclick = () => act.zoom(1 / 1.6)
+    inn.onclick = () => act.zoom(1.6)
+  }
+  show(z: number, whole: number) {
+    const p = (100 * z) / whole
+    this.pct.textContent = `${p >= 10000 ? `${(p / 1000).toFixed(p >= 100000 ? 0 : 1)}k` : Math.round(p)}%`
   }
 }
 

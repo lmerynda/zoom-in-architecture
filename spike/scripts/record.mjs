@@ -1,7 +1,7 @@
 // Records scripted fly-throughs as video: the app runs on a manual clock, every frame is
 // screenshotted (HUD included) and encoded in a second tab by src/recorder.ts.
 // usage: node scripts/record.mjs [scene ...]   (dev server running) → shots/video/<scene>.mp4|webm
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SELF, selfImport } from './self-import.mjs'
@@ -11,7 +11,7 @@ const outDir = 'shots/video'
 const W = Number(process.env.W ?? 1600), H = Number(process.env.H ?? 1000), FPS = 30
 mkdirSync(outDir, { recursive: true })
 
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   args: [`--window-size=${W},${H}`, '--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=d3d11'],

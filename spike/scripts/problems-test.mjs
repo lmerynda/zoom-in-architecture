@@ -1,14 +1,14 @@
 // Black-box checks of the Problems view: the outline's list, a problem's arrow and why it is listed,
 // the warning mark on the map, ] and [ through problems, and where there are none.
 // usage: node scripts/problems-test.mjs [outDir]   (dev server running; SPIKE_URL names it)
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const outDir = process.argv[2] ?? 'shots/problems'
 const base = process.env.SPIKE_URL ?? 'http://localhost:5180/'
 mkdirSync(outDir, { recursive: true })
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   args: ['--window-size=1600,1000', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
@@ -27,6 +27,9 @@ const open = async q => {
   await page.goto(`${base}?${q}`, { waitUntil: 'load' })
   await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
   await sleep(400)
+  // The outline, where the problems are listed, opens from the bar and stays until closed.
+  await page.evaluate(() => document.getElementById('outline').click())
+  await sleep(200)
 }
 const landed = async () => { await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 30000 }); await sleep(400) }
 const focusMap = () => page.evaluate(() => document.querySelector('#stage canvas').focus())
@@ -52,14 +55,14 @@ const state = () => page.evaluate(() => {
     // Drawn lines carrying the open problem's mark, and whether one runs above a phone's sheet.
     strongDrawn: (() => { const w = r.warnedLines(), n = s.tree.size; return r.lines.filter(l => w.get(Math.min(l.s, l.t) * n + Math.max(l.s, l.t)) === 2).length })(),
     strongAboveSheet: (() => {
-      const w = r.warnedLines(), n = s.tree.size, sheet = d.getBoundingClientRect(), bottom = sheet.top > innerHeight / 2 ? sheet.top : innerHeight
-      const right = sheet.top > innerHeight / 2 ? innerWidth : Math.min(innerWidth, sheet.left), top = document.getElementById('top').getBoundingClientRect().bottom
+      const w = r.warnedLines(), n = s.tree.size, sheet = d.getBoundingClientRect(), bottom = sheet.top >= innerHeight / 2 ? sheet.top : innerHeight
+      const right = sheet.top >= innerHeight / 2 ? innerWidth : Math.min(innerWidth, sheet.left), top = document.getElementById('top').getBoundingClientRect().bottom
       const inside = (x, y) => x >= 0 && x <= right && y >= top && y <= bottom
       return r.lines.some(l => w.get(Math.min(l.s, l.t) * n + Math.max(l.s, l.t)) === 2 && l.pts.some((_, j) => j % 2 === 0 && j + 3 < l.pts.length && Array.from({ length: 21 }, (_, q) => q / 20).some(u => inside(l.pts[j] + (l.pts[j + 2] - l.pts[j]) * u, l.pts[j + 1] + (l.pts[j + 3] - l.pts[j + 1]) * u))))
     })(),
     strongVisible: (() => {
-      const w = r.warnedLines(), n = s.tree.size, sheet = d.getBoundingClientRect(), bottom = sheet.top > innerHeight / 2 ? sheet.top : innerHeight
-      const right = sheet.top > innerHeight / 2 ? innerWidth : Math.min(innerWidth, sheet.left), top = document.getElementById('top').getBoundingClientRect().bottom
+      const w = r.warnedLines(), n = s.tree.size, sheet = d.getBoundingClientRect(), bottom = sheet.top >= innerHeight / 2 ? sheet.top : innerHeight
+      const right = sheet.top >= innerHeight / 2 ? innerWidth : Math.min(innerWidth, sheet.left), top = document.getElementById('top').getBoundingClientRect().bottom
       const inside = (x, y) => x >= 0 && x <= right && y >= top && y <= bottom
       let len = 0, full = 0
       for (const l of r.lines) {
@@ -78,7 +81,7 @@ const state = () => page.evaluate(() => {
     sourceHeading: (() => {
       if (s.problemAt < 0) return null
       const p = s.problems.list[s.problemAt], [x, y] = r.screenRectOf(p.a), sheet = d.getBoundingClientRect()
-      const bottom = sheet.top > innerHeight / 2 ? sheet.top : innerHeight, right = sheet.top > innerHeight / 2 ? innerWidth : sheet.left
+      const bottom = sheet.top >= innerHeight / 2 ? sheet.top : innerHeight, right = sheet.top >= innerHeight / 2 ? innerWidth : sheet.left
       return x >= -2 && x <= right - 40 && y >= document.getElementById('top').getBoundingClientRect().bottom - 2 && y <= bottom - 20
     })(),
     drawnWarned: (() => { const w = r.warnedLines(), n = s.tree.size; return r.lines.filter(l => w.has(Math.min(l.s, l.t) * n + Math.max(l.s, l.t))).length })(),
@@ -91,8 +94,70 @@ const state = () => page.evaluate(() => {
   }
 })
 
+/**
+ * An open problem and its what-if preview are in the address: a reload opens both again, and Back
+ * from the next problem returns to this one with its preview, on the self-map's App shell ↔
+ * Controls cycle.
+ */
+async function problemInAddress() {
+  await open('model=zoom-in-architecture')
+  const k = await page.evaluate(() => {
+    const s = window.__spike, id = i => s.tree.els[i].id
+    return s.problems.list.findIndex(p => p.kind === 'cycle' && [id(p.a), id(p.b)].sort().join() === 'viewer.controls,viewer.shell')
+  })
+  check('the self-map lists the App shell ↔ Controls cycle', k >= 0, String(k))
+  await page.evaluate(k => window.__spike.openProblem(k), k)
+  await landed()
+  await page.click('.d-whatif-toggle')
+  // The address follows the view on the next tick of the page's timer.
+  await sleep(1000)
+  const now = () => page.evaluate(() => {
+    const s = window.__spike, d = document.getElementById('details'), q = new URLSearchParams(location.search)
+    return {
+      at: s.problemAt, note: d.querySelector('.d-problem .d-kindtag')?.textContent ?? null, heading: d.querySelector('h2')?.textContent ?? null,
+      pressed: d.querySelector('.d-whatif-toggle')?.getAttribute('aria-pressed') ?? null, verdict: d.querySelector('.d-whatif p')?.textContent ?? null,
+      mute: s.renderer.mute ? [...s.renderer.mute].sort().join() : null, problem: q.get('problem'), whatif: q.get('whatif'),
+    }
+  })
+  const before = await now()
+  check('the address names the open problem and its preview', before.problem === 'cycle~viewer.controls~viewer.shell' && before.whatif === '1' && before.pressed === 'true', JSON.stringify(before))
+  await shot('self-whatif')
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+  await landed()
+  const reloaded = await now()
+  check('a reload opens the same problem with its what-if previewed', JSON.stringify(reloaded) === JSON.stringify(before), JSON.stringify({ before, reloaded }))
+  await shot('self-whatif-reloaded')
+  await page.evaluate(() => document.querySelector('#journey .j-next').click())
+  await landed()
+  await sleep(1000)
+  const next = await now()
+  check('the next problem replaces it in the address, with no preview', next.at !== before.at && next.problem && next.problem !== before.problem && next.whatif === null, JSON.stringify(next))
+  await page.evaluate(() => history.back())
+  await sleep(300)
+  await landed()
+  const back = await now()
+  check('Back returns to the problem with its preview', JSON.stringify(back) === JSON.stringify(before), JSON.stringify({ before, back }))
+  await page.evaluate(() => history.forward())
+  await sleep(300)
+  await landed()
+  const forward = await now()
+  check('Forward returns to the next problem, its preview not carried over', forward.at === next.at && forward.pressed === 'false' && forward.mute === null, JSON.stringify(forward))
+}
+
 try {
+  await problemInAddress()
   // Knights of Darkness: a game server whose parts use each other.
+  // Not asked for, no panel takes room; the bar's problems button opens the outline on the list.
+  await page.goto(`${base}?model=knights-of-darkness`, { waitUntil: 'load' })
+  await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+  await sleep(400)
+  const chip = await page.evaluate(() => ({ panel: !document.getElementById('details').hidden, chip: document.getElementById('problems').textContent, shown: !document.getElementById('problems').hidden, total: window.__spike.problems.list.length }))
+  check('at load no panel is open and the bar names how many problems', !chip.panel && chip.shown && chip.chip === `${chip.total} problem${chip.total === 1 ? '' : 's'}`, JSON.stringify(chip))
+  await page.evaluate(() => document.getElementById('problems').click())
+  await sleep(300)
+  const fromChip = await page.evaluate(() => ({ panel: !document.getElementById('details').hidden, open: document.querySelector('.d-problems')?.open, focus: document.activeElement?.matches('.d-problems > summary'), expanded: document.getElementById('outline').getAttribute('aria-expanded') }))
+  check('the problems button opens the outline on its list, open, focus on it', fromChip.panel && fromChip.open === true && fromChip.focus && fromChip.expanded === 'true', JSON.stringify(fromChip))
   await open('model=knights-of-darkness')
   let st = await state()
   check('the whole map’s outline ends with a folded Problems list naming how many', /^Problems · \d+$/.test(st.summary ?? '') && st.listOpen === false && st.total > 0 && st.summary === `Problems · ${st.total}`, JSON.stringify(st))
@@ -121,6 +186,8 @@ try {
   check('a row opens that problem’s arrow, with why it is listed above its relations and lines', st.note === `Problem 1 of ${st.total} · Cycle` && !!st.why && st.cites > 0 && /→|↔/.test(st.heading ?? ''), JSON.stringify(st))
   check('the open problem’s own line is drawn in the strong warning mark', st.warn?.open > 0 && st.strongDrawn > 0, JSON.stringify(st))
   check('its flagged uses lead their list, each tagged', st.flagged.length === st.flaggedWant && st.flagged.length > 0 && st.flagged.every(f => f.first && f.tag === 'flagged'), JSON.stringify(st.flagged))
+  const names = await page.evaluate(() => [...document.querySelectorAll('#details .d-edge li .d-rel b')].map(b => { const r = b.getBoundingClientRect(), lh = parseFloat(getComputedStyle(b).lineHeight) || parseFloat(getComputedStyle(b).fontSize) * 1.3; return { t: b.textContent, w: Math.round(r.width), lines: Math.round(r.height / lh) } }).filter(x => x.lines > 2 || x.w < 120))
+  check('the cycle’s relations read on one or two lines each, not a letter a line', names.length === 0, JSON.stringify(names.slice(0, 4)))
   await shot('kod-problem-1')
 
   // ] and [ work from where focus is after opening a row (the panel's heading), not only the map.
@@ -381,14 +448,16 @@ try {
   check('search opened during the flight back keeps focus when it lands', searching.open, JSON.stringify(searching))
   await page.keyboard.press('Escape')
 
-  // N3: with a card selected and its heading focused, ] does not start a step Enter cannot finish.
+  // N3: with a card selected and its heading focused, ] steps that card's relations on the map, where Enter finishes it; problems stay put.
   await page.evaluate(() => window.__spike.fit(0))
   await landed()
   await page.evaluate(() => [...document.querySelectorAll('.d-outline button')].find(b => b.querySelector('b')?.textContent === 'Game server')?.click())
   await sleep(300)
   await press(']')
   st = await state()
-  check('from a selected card’s heading ] neither steps problems nor sets a target', st.target === -1 && st.note === null && st.selected > 0, JSON.stringify(st))
+  const onMap = await page.evaluate(() => document.activeElement?.tagName)
+  check('from a selected card’s heading ] steps its relations on the map, not problems', st.target > 0 && st.note === null && st.selected > 0 && /Enter goes there/.test(st.toast ?? '') && onMap === 'CANVAS', JSON.stringify({ ...st, onMap }))
+  await key('Escape')
   await key('Escape')
   // A part with none listed says so, and marks nothing.
   await page.evaluate(() => window.__spike.fit(window.__spike.id('backend.market')))
@@ -624,6 +693,103 @@ try {
   st = await state()
   check('a use against the grain opens with its why, its flagged uses first, and its lines', /Against the grain$/.test(st.note ?? '') && /against the grain/.test(st.why ?? '') && st.flagged.length === st.flaggedWant && st.flagged.every(f => f.first && f.tag === 'flagged') && st.strongDrawn > 0, JSON.stringify(st))
   await shot('gw-grain')
+
+  // The problems as a journey under the bar, a cycle as its two ways, and what the graph says without its flagged uses.
+  await open('model=knights-of-darkness')
+  await page.evaluate(() => window.__spike.openProblem(0))
+  await landed()
+  const bar = () => page.evaluate(() => {
+    const j = document.getElementById('journey'), s = window.__spike
+    return { shown: !j.hidden, kind: j.className, stops: j.querySelectorAll('.j-stop').length, current: [...j.querySelectorAll('.j-stop')].findIndex(b => b.getAttribute('aria-current') === 'step'), pos: j.querySelector('.j-pos')?.textContent, routes: s.inv.drawn.routes.map(r => ({ ghost: !!r.ghost, red: r.color === 0xf87171, side: r.side })) }
+  })
+  let jb = await bar()
+  const count = (await state()).total
+  check('an open problem puts the list of problems on the journey bar, this one current', jb.shown && jb.kind === 'j-problems' && jb.stops === count && jb.current === 0 && jb.pos === `1 / ${count}`, JSON.stringify(jb))
+  const ring = await page.evaluate(() => window.__spike.problems.list[0].ring.length - 1)
+  check('a cycle is drawn as its ways round, the flagged one red, side by side', jb.routes.length === ring && jb.routes.filter(r => r.red).length >= 1 && jb.routes.every(r => r.side === 6 && !r.ghost), JSON.stringify(jb.routes))
+  await page.evaluate(() => document.querySelectorAll('#journey .j-stop')[2].click())
+  await landed()
+  check('a stop on the bar opens that problem', (await state()).at === 2 && (await bar()).current === 2)
+  await page.evaluate(() => document.querySelector('#journey .j-prev').click())
+  await landed()
+  check('the bar’s ← opens the previous problem', (await state()).at === 1)
+  await page.evaluate(() => window.__spike.openProblem(0))
+  await landed()
+  const listed = (await state()).total
+  await page.click('.d-whatif-toggle')
+  await sleep(400)
+  const wi = await page.evaluate(() => {
+    const s = window.__spike, p = s.problems.list[0], d = document.querySelector('.d-whatif')
+    return { mute: s.renderer.mute ? [...s.renderer.mute].sort().join() : null, rels: [...p.rels].sort().join(), text: d?.innerText ?? '', pressed: document.querySelector('.d-whatif-toggle').getAttribute('aria-pressed'), open: s.renderer.warn?.open.size, routes: s.inv.drawn.routes.map(r => !!r.ghost) }
+  })
+  check('What if takes the flagged uses off the map and says whether the cycle survives, as the graph’s answer only', wi.mute === wi.rels && wi.pressed === 'true' && /this cycle (is gone|is still found)/.test(wi.text) && /Cycles in .+: \d+ now, \d+ after/.test(wi.text) && /cannot say a refactoring/.test(wi.text), JSON.stringify(wi))
+  check('the flagged way turns into a ghost route and loses its strong mark', wi.open === 0 && wi.routes.includes(true), JSON.stringify(wi))
+  check('the preview changes neither the map nor its problems', (await state()).total === listed && (await page.evaluate(() => window.__spike.problems.list.length)) === listed)
+  await shot('kod-whatif')
+  await key('Escape')
+  const ended = await page.evaluate(() => ({ mute: window.__spike.renderer.mute, note: !!document.querySelector('.d-problem'), pressed: document.querySelector('.d-whatif-toggle')?.getAttribute('aria-pressed'), strong: window.__spike.renderer.warn?.open.size }))
+  check('Esc ends the preview first, the problem still open with its marks back', ended.mute === null && ended.note && ended.pressed === 'false' && ended.strong > 0, JSON.stringify(ended))
+  await page.click('.d-whatif-toggle')
+  await sleep(200)
+  await page.evaluate(() => document.querySelector('#journey .j-next').click())
+  await landed()
+  check('moving to another problem ends the preview', await page.evaluate(() => window.__spike.renderer.mute === null && window.__spike.problemAt === 1))
+  await key('Escape')
+  check('Esc puts the problem down, and its journey with it', !(await bar()).shown && !(await state()).note)
+
+  // Coupling: why a card ranks where it does, apart from any problem.
+  await open('model=knights-of-darkness&layout=coupling')
+  await key('.')
+  const why = await page.evaluate(() => {
+    const d = document.querySelector('.d-why-rank')
+    if (!d) return null
+    d.open = true
+    return { summary: d.querySelector('summary').textContent, rank: window.__spike.renderer.ranking.rank[window.__spike.renderer.selected] }
+  })
+  await sleep(300)
+  const told = await page.evaluate(() => {
+    const d = document.querySelector('.d-why-rank'), s = window.__spike
+    return { text: d.innerText, partners: d.querySelectorAll('.d-rank-partners li').length, rings: s.inv.drawn.rings.length }
+  })
+  check('a card ranked by coupling explains its rank: breadth, volume and their sum', why?.summary === `Why #${why?.rank}?` && /Breadth \d\.\d\d: reaches \d+ of \d+ siblings/.test(told.text) && /Volume \d\.\d\d: \d+ relations? across its edge/.test(told.text) && /Rank score \d\.\d\d = breadth/.test(told.text), JSON.stringify({ why, told }))
+  check('open, the siblings it reaches are outlined on the map, one per row', told.partners > 0 && told.rings === told.partners, JSON.stringify(told))
+  check('it names its strongest relationship, and tells the Coupling lens apart from rank, and centrality from guilt', /Strongest relationship: with .+, \d+ relations?/.test(told.text) && /Coupling colour lens shades by relations crossing/.test(told.text) && /Central is not guilty/.test(told.text), told.text)
+  await page.evaluate(() => [...document.querySelectorAll('.d-why-rank button')].find(b => b.textContent.startsWith('Compare with'))?.click())
+  await sleep(300)
+  const cmp = await page.evaluate(() => ({ rows: [...document.querySelectorAll('.d-rank-table tr')].map(r => r.firstElementChild.textContent), cols: document.querySelectorAll('.d-rank-table tr:first-child th').length, cyan: window.__spike.inv.drawn.rings.filter(r => r.color === 0x22d3ee).length }))
+  check('Compare with #2 sets the next card’s parts beside it and outlines its siblings too', cmp.cols === 3 && ['Siblings reached', 'Relations', 'Breadth', 'Volume', 'Score'].every(r => cmp.rows.includes(r)) && cmp.cyan > 0, JSON.stringify(cmp))
+  await shot('kod-why-rank')
+  await page.evaluate(() => [...document.querySelectorAll('.d-why-rank .d-link')].find(b => b.textContent.startsWith('Open its'))?.click())
+  await sleep(400)
+  check('the strongest relationship opens its arrow, with its lines', await page.evaluate(() => document.querySelector('#details .d-kind')?.textContent === 'Arrow' && document.querySelectorAll('#details .d-edge li[data-rel]').length > 0))
+
+  // Rank, its Why and its comparison frame the cards compared, at their level, clear of the panel:
+  // never the selected card's inside (this repo's own map, where #1 is a large container).
+  await page.setViewport({ width: 1440, height: 900 })
+  await open('model=zoom-in-architecture&layout=coupling')
+  await landed()
+  const framedRank = () => page.evaluate(() => {
+    const s = window.__spike, R = s.renderer, t = s.tree, sel = R.selected, rank = R.ranking.rank, frames = s.freeFrames()
+    const seen = i => { const [x, y, w, h] = R.screenRectOf(i); return frames.some(([l, top, r, b]) => x >= l - 1 && y >= top - 1 && x + w <= r + 1 && y + h <= b + 1) }
+    const want = rank[sel] === 1 ? 2 : rank[sel] - 1, rival = t.children[t.parent[sel]].find(k => rank[k] === want)
+    const partners = [...document.querySelectorAll('.d-rank-partners b')].map(b => t.children[t.parent[sel]].find(k => t.els[k].title === b.textContent))
+    return { sel: t.els[sel].title, rival: t.els[rival].title, inside: R.breadcrumb().includes(sel), pair: seen(sel) && seen(rival), partners: partners.filter(k => k > 0 && !seen(k)).map(k => t.els[k].title) }
+  })
+  await key('.')
+  const ranked = await framedRank()
+  await page.click('.d-why-rank summary')
+  await sleep(200)
+  await landed()
+  const whyFramed = await framedRank()
+  await page.evaluate(() => [...document.querySelectorAll('.d-why-rank button')].find(b => b.textContent.startsWith('Compare with')).click())
+  await sleep(200)
+  await landed()
+  const compared = await framedRank()
+  await shot('coupling-compare-framed')
+  check('. frames the #1 beside the card it is compared with, not its inside', !ranked.inside && ranked.pair, JSON.stringify(ranked))
+  check('Why frames the card with the siblings it reaches', !whyFramed.inside && whyFramed.partners.length === 0, JSON.stringify(whyFramed))
+  check('Compare frames the two cards compared together', !compared.inside && compared.pair, JSON.stringify(compared))
+  await page.setViewport({ width: 1600, height: 1000 })
 
   check('no page errors', errors.length === 0, errors.join('\n'))
 } catch (e) {

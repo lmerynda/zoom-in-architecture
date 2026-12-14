@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changeCount, changeCounts, changeLens, sinceText, type Changes } from './changes'
+import { changeCount, changeCounts, changeItems, changeLens, ghostPairs, parseChanges, sinceText, type Changes } from './changes'
 import { aggregateEdges, Tree, type ElementJson, type ModelJson } from './model'
 
 const el = (id: string, parent: string | null, path?: string): ElementJson => ({ id, parent, title: id, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...(path ? { metadata: { path } } : {}) })
@@ -19,6 +19,7 @@ const changed: Changes = {
   endpoints: { added: [{ title: 'DELETE /orders/{id}', at: 'api.orders.ctl' }], removed: [{ title: 'GET /old' }] },
   crossings: { added: [], removed: [{ from: 'web', to: 'db', title: 'web → db' }] },
   dependencies: { added: [{ from: 'api.orders', to: 'api.store', title: 'orders → store' }, { from: 'api.store', to: 'db', title: 'store → db' }], removed: [] },
+  parts: none, moved: [],
 }
 
 describe('what changed since the upload before', () => {
@@ -29,7 +30,7 @@ describe('what changed since the upload before', () => {
     expect(changeLens(t)).toBe(null)
     expect(changeCount(null)).toBe(0)
     // A list with nothing in it is no change either.
-    expect(changeLens(new Tree(model({ since: null, endpoints: none, crossings: none, dependencies: none })))).toBe(null)
+    expect(changeLens(new Tree(model({ since: null, endpoints: none, crossings: none, dependencies: none, parts: none, moved: [] })))).toBe(null)
   })
 
   it('marks the arrows that make a new dependency or crossing, and the edges that fold them in', () => {
@@ -58,5 +59,44 @@ describe('what changed since the upload before', () => {
     expect(sinceText(changed.since, now)).toBe('abcdef0+ · 2 days ago')
     expect(sinceText({ at: '2026-11-21T23:58:00.000Z' }, now)).toBe('2 min ago')
     expect(sinceText(null, now)).toBe('the upload before')
+  })
+})
+
+describe('the change list as one sequence, and the ghosts it draws', () => {
+  const moved: Changes = {
+    ...changed,
+    dependencies: { added: [{ from: 'api.orders', to: 'api.store', title: 'orders → store' }], removed: [{ from: 'api.orders', to: 'db', title: 'orders → db' }, { from: 'api.gone', to: 'db', title: 'gone → db' }] },
+    parts: { added: [{ id: 'api.store', title: 'Order store' }], removed: [{ id: 'api.gone', title: 'Gone' }] },
+    moved: [{ path: 'api/Repo.java', title: 'Repo', from: 'api.orders', fromTitle: 'orders', to: 'api.store', toTitle: 'store' }],
+  }
+  it('lists every change once, in list order, each at the cards it still has', () => {
+    const t = new Tree(model(moved)), id = (i: number) => (i > 0 ? t.els[i].id : null)
+    const items = changeItems(t, moved)
+    expect(items.map(c => `${c.how} ${c.kind} ${c.title} ${id(c.a)} ${id(c.b)}`)).toEqual([
+      'added endpoint DELETE /orders/{id} api.orders.ctl null',
+      'removed endpoint GET /old null null',
+      'added part Order store api.store null',
+      'removed part Gone null null',
+      'moved moved Repo: orders → store api.store.repo api.orders',
+      'removed crossing web → db web db',
+      'added dependency orders → store api.orders api.store',
+      'removed dependency orders → db api.orders db',
+      'removed dependency gone → db null db',
+    ])
+    expect(changeCount(moved)).toBe(items.length)
+    // A ghost route needs both its ends on the map.
+    expect(ghostPairs(items).map(c => c.title)).toEqual(['web → db', 'orders → db'])
+    // A move counts at the file and at the part it left; a new part at itself.
+    const c = changeCounts(t, moved)
+    expect(c[t.byId.get('api.store.repo')!]).toBe(1)
+    expect(c[t.byId.get('api.orders')!]).toBe(4)
+  })
+
+  it('refuses a change list from a store that did not tell parts and moved files, whole', () => {
+    const { parts: _, moved: __, ...old } = changed
+    expect(parseChanges(old)).toBe(null)
+    expect(parseChanges(undefined)).toBe(null)
+    expect(parseChanges(changed)).toBe(changed)
+    expect(new Tree({ ...model(), changed: old as Changes }).changed).toBe(null)
   })
 })

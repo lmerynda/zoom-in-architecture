@@ -1,14 +1,14 @@
 // Black-box checks of the controls: few of them, each doing one thing, none acting behind a
 // dialog, readable text, and motion that is short and stops when asked.
 // usage: node scripts/controls-test.mjs [outDir]   (dev server running)
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const outDir = process.argv[2] ?? 'shots/controls'
 const base = process.env.SPIKE_URL ?? 'http://localhost:5180/'
 mkdirSync(outDir, { recursive: true })
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   // Software GL: headless Chrome on the GPU stalls mid-flight on some machines; these checks need no speed.
@@ -32,6 +32,10 @@ const open = async q => {
 const landed = async () => { await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 30000 }); await sleep(200) }
 const camera = () => page.evaluate(() => { const c = window.__spike.cam; return [c.x, c.y, c.z] })
 const sameCam = (a, b) => a.every((v, k) => Math.abs(v - b[k]) < 1e-6 * Math.max(1, Math.abs(v)))
+/** Opens the outline from the bar (behind More when the bar is full). */
+const outline = async () => { await page.evaluate(() => { if (document.getElementById('outline').getAttribute('aria-expanded') !== 'true') document.getElementById('outline').click() }); await sleep(200) }
+/** Clicks a bar control, opening More first when it went behind it. */
+const barClick = async sel => { if (await page.evaluate(sel => !!document.querySelector('#more-menu')?.querySelector(sel) && document.getElementById('more-menu').hidden, sel)) await page.click('#more-btn'); await page.click(sel) }
 const focusMap = () => page.evaluate(() => document.querySelector('#stage canvas').focus())
 
 try {
@@ -52,6 +56,215 @@ try {
   await sleep(400)
   const inShown = await page.evaluate(() => getComputedStyle(document.getElementById('minimap')).visibility !== 'hidden')
   check('the minimap hides on the whole map and shows inside it', wholeHidden && inShown, JSON.stringify({ wholeHidden, inShown }))
+
+  {
+  // Deep in a map the minimap says where you are among your siblings, and Space looks up and comes back.
+  await open('model=synthetic&n=2000')
+  const deep = await page.evaluate(() => { const t = window.__spike.tree; let i = 0; while (t.children[i].length) i = t.children[i][t.children[i].length - 1]; return t.parent[i] })
+  await page.evaluate(i => window.__spike.fly(i), deep)
+  await landed()
+  await sleep(400)
+  const local = await page.evaluate(() => {
+    const s = window.__spike, t = s.tree, here = s.renderer.breadcrumb().at(-1), frame = t.parent[here]
+    return { here: t.els[here].title, frame: t.els[frame].title, siblings: t.children[frame].map(c => t.els[c].title), top: t.els[s.renderer.breadcrumb()[0]].title, said: document.getElementById('minimap').getAttribute('aria-label') }
+  })
+  check('the minimap\'s local map names the place\'s parent and every sibling', local.said.startsWith(`Minimap: in ${local.frame} ${local.siblings.join(', ')}; you are in ${local.here}; part of ${local.top}`), JSON.stringify(local))
+  await shot('02-minimap-deep')
+
+  await focusMap()
+  const held = await camera()
+  await page.keyboard.down(' ')
+  await landed()
+  const up = await camera()
+  const mark = await page.evaluate(() => !document.querySelector('.overview-mark').hidden)
+  await shot('03-space-held')
+  await page.keyboard.up(' ')
+  await landed()
+  check('holding Space pulls back, with a box on the view to return to', up[2] < held[2] * 0.8 && mark, JSON.stringify({ held, up, mark }))
+  check('letting go of Space returns to the identical camera', sameCam(held, await camera()), JSON.stringify({ held, back: await camera() }))
+  check('the box is gone once Space is let go', await page.evaluate(() => document.querySelector('.overview-mark').hidden))
+
+  // Let go mid-flight: it turns back at once and still lands exactly.
+  await page.keyboard.down(' ')
+  await sleep(120)
+  await page.keyboard.up(' ')
+  await landed()
+  check('Space let go mid-flight still returns to the identical camera', sameCam(held, await camera()), JSON.stringify({ held, back: await camera() }))
+
+  // Moving yourself while holding keeps you where you went.
+  await page.keyboard.down(' ')
+  await landed()
+  await page.mouse.move(400, 400)
+  await page.mouse.wheel({ deltaY: 300 })
+  await sleep(300)
+  await page.keyboard.up(' ')
+  await sleep(800)
+  const moved = await camera()
+  check('a wheel while holding Space takes over: letting go stays', !sameCam(held, moved) && moved[2] < held[2], JSON.stringify({ held, moved }))
+
+  // Space on a button is the button's.
+  await page.evaluate(i => window.__spike.fly(i), deep)
+  await landed()
+  const atButton = await camera()
+  await page.focus('#help')
+  await page.keyboard.down(' ')
+  await sleep(300)
+  const buttonOverview = await page.evaluate(() => !document.querySelector('.overview-mark').hidden)
+  await page.keyboard.up(' ')
+  await sleep(200)
+  const helpOpen = await page.evaluate(() => !document.querySelector('.help-overlay').hidden)
+  check('Space on a button presses it and leaves the camera alone', helpOpen && !buttonOverview && sameCam(atButton, await camera()), JSON.stringify({ helpOpen, buttonOverview }))
+  await page.keyboard.press('Escape')
+
+  // Reduced motion: the overview cuts there and back.
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+  // The page hears of the change by an event: wait until its camera cuts, not a guess at how long that takes.
+  await page.waitForFunction(() => window.__spike.cam.maxFlightMs === 0, { timeout: 5000 })
+  await focusMap()
+  // A flight still under way (closing Help under load) is not the overview's: let it land first.
+  await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 15000 })
+  await page.keyboard.down(' ')
+  const cut = await page.evaluate(() => ({ flying: window.__spike.cam.flying, z: window.__spike.cam.z }))
+  await page.keyboard.up(' ')
+  const cutBack = await page.evaluate(() => window.__spike.cam.flying)
+  check('with reduced motion Space cuts out and back, no flight', !cut.flying && cut.z < atButton[2] * 0.8 && !cutBack && sameCam(atButton, await camera()), JSON.stringify({ cut, cutBack }))
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }])
+
+  // Pressing a part on the minimap previews it and the jump waits for release: on the locator,
+  // releasing off the minimap cancels; on the local map a press that moves steers instead.
+  const spot = (which, pick) => page.evaluate((which, pick) => {
+    const s = window.__spike, t = s.tree, here = s.renderer.breadcrumb().at(-1), top = s.renderer.breadcrumb()[0]
+    const other = pick === 'sibling' ? t.children[t.parent[here]].find(c => c !== here) : t.children[0].find(c => c !== top)
+    const r = document.getElementById('minimap').getBoundingClientRect(), p = s.minimap[which], wr = s.world.rect
+    return { title: t.els[other].title, x: r.left + p.ox + (wr[other * 4] + wr[other * 4 + 2] / 2) * p.s, y: r.top + p.oy + (wr[other * 4 + 1] + wr[other * 4 + 3] / 2) * p.s }
+  }, which, pick)
+  const before = await camera()
+  const far = await spot('global', 'top')
+  await page.mouse.move(far.x, far.y)
+  await page.mouse.down()
+  await sleep(300)
+  const aiming = await page.evaluate(() => ({ title: document.getElementById('minimap').title, said: document.getElementById('minimap').getAttribute('aria-label') }))
+  await shot('05-minimap-press-locator')
+  check('pressing a far part on the locator names it, previews its inside and moves nothing', aiming.title.startsWith(far.title) && aiming.said.startsWith(`Minimap: pressing on ${far.title}`) && sameCam(before, await camera()), JSON.stringify({ aiming, far: far.title }))
+  await page.mouse.move(5, 5)
+  await page.mouse.up()
+  await sleep(400)
+  check('releasing off the minimap cancels the jump', sameCam(before, await camera()))
+  const sib = await spot('local', 'sibling')
+  await page.mouse.move(sib.x, sib.y)
+  await page.mouse.down()
+  await sleep(300)
+  const pressing = await page.evaluate(() => document.getElementById('minimap').title)
+  check('pressing a sibling on the minimap names it and moves nothing yet', pressing.startsWith(sib.title) && sameCam(before, await camera()), JSON.stringify({ pressing, sib: sib.title }))
+  await page.mouse.up()
+  await landed()
+  const arrived = await page.evaluate(() => window.__spike.renderer.breadcrumb().map(i => window.__spike.tree.els[i].title))
+  check('releasing on a sibling goes there', !sameCam(before, await camera()) && arrived.includes(sib.title), JSON.stringify({ arrived, sib: sib.title }))
+
+  // Dragging on the local map from where you are to a sibling keeps the frame pressed in, though the
+  // view crosses the gap between them (where you are is then their parent), and lands on the sibling.
+  const own = await page.evaluate(() => {
+    const s = window.__spike, t = s.tree, here = s.renderer.breadcrumb().at(-1), r = document.getElementById('minimap').getBoundingClientRect(), p = s.minimap.local, wr = s.world.rect
+    const at = i => [r.left + p.ox + (wr[i * 4] + wr[i * 4 + 2] / 2) * p.s, r.top + p.oy + (wr[i * 4 + 1] + wr[i * 4 + 3] / 2) * p.s]
+    const sibs = t.children[t.parent[here]].filter(c => c !== here), [hx, hy] = at(here)
+    const to = sibs.map(c => [c, ...at(c)]).sort((a, b) => Math.hypot(b[1] - hx, b[2] - hy) - Math.hypot(a[1] - hx, a[2] - hy))[0]
+    return { frame: `Minimap: in ${t.els[t.parent[here]].title} `, x: hx, y: hy, to: { title: t.els[to[0]].title, x: to[1], y: to[2] } }
+  })
+  await page.mouse.move(own.x, own.y)
+  await page.mouse.down()
+  const frames = []
+  for (let k = 1; k <= 12; k++) {
+    await page.mouse.move(own.x + (own.to.x - own.x) * k / 12, own.y + (own.to.y - own.y) * k / 12)
+    await sleep(80)
+    frames.push(await page.evaluate(() => document.getElementById('minimap').getAttribute('aria-label').slice(0, 80)))
+  }
+  await shot('06-minimap-drag')
+  await page.mouse.up()
+  await sleep(500)
+  const dragged = await page.evaluate(() => ({ crumbs: window.__spike.renderer.breadcrumb().map(i => window.__spike.tree.els[i].title), inView: window.__spike.last().inView, empty: !document.getElementById('empty').hidden }))
+  check('a drag on the local map keeps the frame it was pressed in', frames.every(f => f.startsWith(own.frame)), JSON.stringify({ frame: own.frame, frames }))
+  check('a drag on the local map lands on the sibling dragged to, not empty space', dragged.crumbs.includes(own.to.title) && dragged.inView > 0 && !dragged.empty, JSON.stringify({ dragged, to: own.to.title }))
+  // Resting on an ancestor's crumb shows it among its siblings.
+  const crumb = (await page.$$('#crumbs button'))[1]
+  await crumb.hover()
+  await sleep(200)
+  const near = await page.evaluate(() => { const c = document.querySelector('.neighbourhood'); return !!c && !c.hidden && c.getBoundingClientRect().top >= document.getElementById('crumbs').getBoundingClientRect().bottom })
+  await shot('04-crumb-neighbourhood')
+  await page.mouse.move(600, 500)
+  await sleep(100)
+  check('resting on a crumb shows its neighbourhood under it, gone on leaving', near && (await page.evaluate(() => document.querySelector('.neighbourhood').hidden)), JSON.stringify({ near }))
+
+  // Deep in the 10k landscape, an open part whose corner is off the screen (Search API, after a drag on the
+  // minimap) keeps its name tab off the frames' tabs held at the top left (Orders Area, Pricing Hub).
+  await page.setViewport({ width: 1440, height: 900 })
+  await open('model=synthetic&n=10000')
+  await page.evaluate(() => window.__spike.cam.set(183.895, 178.7005, 59.8492))
+  await sleep(600)
+  const tabs = await page.evaluate(() => window.__spike.renderer.badges.filter(b => b[3] >= 15 && b[1] < 220).map(b => b.map(Math.round)))
+  const stacked = tabs.flatMap((a, k) => tabs.slice(k + 1).filter(b => a[0] < b[0] + b[2] - 1 && b[0] < a[0] + a[2] - 1 && a[1] < b[1] + b[3] - 1 && b[1] < a[1] + a[3] - 1).map(b => [a, b]))
+  check('name tabs at the top of the map never sit on one another', tabs.length >= 3 && stacked.length === 0, JSON.stringify({ tabs, stacked }))
+
+  // In Search API, a drag on the local map released in the gap before Catalog Service settles on a
+  // part, not on the empty space between them.
+  await open('model=synthetic&n=10000')
+  const searchApi = await page.evaluate(() => { const t = window.__spike.tree, at = (i, n) => t.els[i].title === n; for (let i = 1; i < t.size; i++) if (at(i, 'Search API') && at(t.parent[i], 'Pricing Hub') && at(t.parent[t.parent[i]], 'Orders Area')) return i; return -1 })
+  await page.evaluate(i => window.__spike.fly(i), searchApi)
+  await landed()
+  const gapDrag = await page.evaluate(i => {
+    const s = window.__spike, t = s.tree, wr = s.world.rect, r = document.getElementById('minimap').getBoundingClientRect(), p = s.minimap.local
+    const cat = t.children[t.parent[i]].find(c => t.els[c].title === 'Catalog Service')
+    const sx = r.left + p.ox, sy = r.top + p.oy, cy = wr[i * 4 + 1] + wr[i * 4 + 3] / 2
+    return { x: sx + (wr[i * 4] + wr[i * 4 + 2] / 2) * p.s, y: sy + cy * p.s, tx: sx + ((wr[i * 4] + wr[i * 4 + 2] + wr[cat * 4]) / 2) * p.s, ty: sy + cy * p.s }
+  }, searchApi)
+  await page.mouse.move(gapDrag.x, gapDrag.y)
+  await page.mouse.down()
+  for (let k = 1; k <= 10; k++) { await page.mouse.move(gapDrag.x + (gapDrag.tx - gapDrag.x) * k / 10, gapDrag.y + (gapDrag.ty - gapDrag.y) * k / 10); await sleep(60) }
+  await page.mouse.up()
+  await sleep(300)
+  await landed()
+  const settled = await page.evaluate(i => {
+    const s = window.__spike, t = s.tree, wr = s.world.rect, cam = s.cam, [x0, y0] = cam.toWorld(0, 0), [x1, y1] = cam.toWorld(cam.w, cam.h)
+    const share = c => Math.max(0, Math.min(x1, wr[c * 4] + wr[c * 4 + 2]) - Math.max(x0, wr[c * 4])) * Math.max(0, Math.min(y1, wr[c * 4 + 1] + wr[c * 4 + 3]) - Math.max(y0, wr[c * 4 + 1])) / ((x1 - x0) * (y1 - y0))
+    const cover = Math.max(...t.children[t.parent[i]].map(share))
+    return { cover: +cover.toFixed(2), crumbs: s.renderer.breadcrumb().map(k => t.els[k].title) }
+  }, searchApi)
+  await shot('06b-minimap-gap-drop')
+  check('a drag on the local map released in a gap settles on the part nearest, not the space between', settled.cover >= 0.4 && ['Search API', 'Catalog Service'].includes(settled.crumbs.at(-1)), JSON.stringify(settled))
+
+  // Zoomed further into Search API, the frames' tabs held at the top left stand in a strip of their
+  // own across the frame: the cards pass under it, so nothing of them shows beside or under the tabs.
+  await page.evaluate(i => window.__spike.fly(i), searchApi)
+  await landed()
+  for (let k = 0; k < 4; k++) { await page.mouse.move(176, 552); await page.mouse.wheel({ deltaY: -120 }); await sleep(90) }
+  await sleep(900)
+  const heldTabs = await page.evaluate(() => { const R = window.__spike.renderer; return { right: Math.round(R.frameTabs.right), bottom: Math.round(R.frameTabs.bottom), framed: R.framed.map(i => window.__spike.tree.els[i].title), tops: R.framed.map(i => Math.round(R.screenRectOf(i)[1])) } })
+  const png = await page.screenshot({ encoding: 'base64' })
+  const strip = await page.evaluate(async (png, h) => {
+    const img = new Image()
+    img.src = `data:image/png;base64,${png}`
+    await img.decode()
+    const c = document.createElement('canvas')
+    c.width = img.width; c.height = img.height
+    const g = c.getContext('2d')
+    g.drawImage(img, 0, 0)
+    // Right of the tabs to near the screen's edge, from below the bar to the tabs' foot, above and
+    // below the place's own top line (held 32 px under the bar).
+    const x0 = h.right + 6, keys = new Map()
+    let px = 0
+    for (const [y0, y1] of [[70, 89], [96, h.bottom - 2]]) {
+      const d = g.getImageData(x0, y0, img.width - 24 - x0, y1 - y0).data
+      for (let k = 0; k < d.length; k += 4) { const key = `${d[k] >> 3},${d[k + 1] >> 3},${d[k + 2] >> 3}`; keys.set(key, (keys.get(key) ?? 0) + 1) }
+      px += d.length / 4
+    }
+    return { off: +(1 - Math.max(...keys.values()) / px).toFixed(4), px }
+  }, png, heldTabs)
+  await shot('06c-held-tabs-strip')
+  check('the frames\' tabs held at the top left stand in a strip no card shows through', heldTabs.tops.length === 2 && heldTabs.tops.every(y => y < 92) && strip.px > 2000 && strip.off < 0.01, JSON.stringify({ heldTabs, strip }))
+  await page.setViewport({ width: 1600, height: 1000 })
+  await open('model=knights-of-darkness')
+  await page.evaluate(() => window.__spike.fit(window.__spike.id('backend')))
+  await landed()
+  }
 
   // Gone: the command wheel, routes, pins, sound, the shortcut sentence.
   const gone = await page.evaluate(() => ({ radial: !!document.querySelector('.radial'), route: !!document.querySelector('.routepanel'), help: document.getElementById('help').tagName }))
@@ -178,6 +391,9 @@ try {
     return false
   }
   const title = await page.evaluate(() => document.title)
+  // The outline opens from the bar, by Tab and Enter like any button.
+  const reachedOutline = await tabTo(() => document.activeElement?.id === 'outline')
+  await page.keyboard.press('Enter')
   const reachedShow = await tabTo(() => document.activeElement?.textContent === 'Show what it uses')
   await page.keyboard.press('Enter')
   await landed()
@@ -194,8 +410,8 @@ try {
   await sleep(300)
   await landed()
   const backTo = await page.evaluate(() => window.__spike.tree.els[window.__spike.renderer.selected]?.title)
-  const kb = { title, reachedShow, sel, reachedCite, dependency, reachedLine, reading, backTo }
-  check('keyboard only: find War, name a dependency, open its citation, return to War', /^War · /.test(title) && reachedShow && sel === 'War' && reachedCite && !!dependency && reachedLine && reading && backTo === 'War', JSON.stringify(kb))
+  const kb = { title, reachedOutline, reachedShow, sel, reachedCite, dependency, reachedLine, reading, backTo }
+  check('keyboard only: find War, name a dependency, open its citation, return to War', /^War · /.test(title) && reachedOutline && reachedShow && sel === 'War' && reachedCite && !!dependency && reachedLine && reading && backTo === 'War', JSON.stringify(kb))
   await shot('04-keyboard')
 
   // A lens legend never sits on the details panel.
@@ -209,7 +425,13 @@ try {
     const probe = document.createElement('span')
     document.body.append(probe)
     const out = {}
-    for (const v of ['--dim', '--faint']) { probe.style.color = `var(${v})`; out[v] = (lum(getComputedStyle(probe).color) + 0.05) / (lum('rgb(11, 15, 24)') + 0.05) }
+    // The panels' ground as drawn: --panel over the canvas.
+    probe.style.color = 'var(--panel)'
+    const p = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number)
+    probe.style.color = 'var(--canvas)'
+    const c = getComputedStyle(probe).color.match(/\d+/g).map(Number)
+    const ground = `rgb(${[0, 1, 2].map(k => p[k] * (p[3] ?? 1) + c[k] * (1 - (p[3] ?? 1))).join(', ')})`
+    for (const v of ['--dim', '--faint']) { probe.style.color = `var(${v})`; out[v] = (lum(getComputedStyle(probe).color) + 0.05) / (lum(ground) + 0.05) }
     probe.remove()
     return out
   })
@@ -231,7 +453,7 @@ try {
     const over = (fg, bg) => fg.slice(0, 3).map((v, k) => v * fg[3] + bg[k] * (1 - fg[3]))
     const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b) }
     const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
-    const box = over(rgba(getComputedStyle(document.querySelector('.palette')).backgroundColor), [4, 6, 12]), row = over(rgba(getComputedStyle(on).backgroundColor), box), text = over(rgba(getComputedStyle(sub).color), row)
+    const box = over(rgba(getComputedStyle(document.querySelector('.palette')).backgroundColor), [13, 33, 48]), row = over(rgba(getComputedStyle(on).backgroundColor), box), text = over(rgba(getComputedStyle(sub).color), row)
     // The highlight itself is marked by an edge, at 3:1 against the row.
     const edge = getComputedStyle(on).boxShadow.match(/rgba?\([^)]*\)/)?.[0]
     return { role: i.getAttribute('role'), expanded: i.getAttribute('aria-expanded'), list: document.getElementById(i.getAttribute('aria-controls'))?.getAttribute('role'), active: i.getAttribute('aria-activedescendant') === on?.id && on?.getAttribute('role') === 'option' && on?.getAttribute('aria-selected') === 'true', second: [...document.querySelectorAll('.palette .row')].indexOf(on) === 1, subRatio: ratio(text, row), edgeRatio: edge ? ratio(rgba(edge), row) : 0 }
@@ -253,6 +475,7 @@ try {
   await open('model=knights-of-darkness')
 
   // One visible focus ring everywhere, and selecting from the outline keeps focus in the panel.
+  await outline()
   await page.evaluate(() => document.querySelector('#details .d-outline button').focus())
   await page.keyboard.press('ArrowDown')
   const ring = await page.evaluate(() => { const s = getComputedStyle(document.activeElement); return { cls: document.activeElement.className, style: s.outlineStyle, width: s.outlineWidth, color: s.outlineColor } })
@@ -268,7 +491,7 @@ try {
 
   // State in words: the open view, and whether a menu is open.
   const state = await page.evaluate(async () => {
-    const current = [...document.querySelectorAll('#views a[aria-current="page"]')].map(a => a.textContent)
+    const current = [...document.querySelectorAll('#views a[aria-current="page"], #layout a[aria-current="page"]')].map(a => a.textContent)
     const lens = document.querySelector('.lens-current'), model = document.querySelector('.model-current')
     const before = [lens.getAttribute('aria-expanded'), model.getAttribute('aria-expanded')]
     lens.click(); await new Promise(r => setTimeout(r, 50))
@@ -297,35 +520,44 @@ try {
   check('the map list opens on the open map and Tab out closes it; Colour by closes on Tab out; the card menu gives focus back', onOpen && modelClosed && lensClosed && menuOpen && menuBack, JSON.stringify({ onOpen, modelClosed, lensClosed, menuOpen, menuBack }))
   check('the open view and layout are aria-current and menus say whether they are open', state.current.join() === 'Architecture,As mapped' && state.before.join() === 'false,false' && state.lensOpen === 'true' && state.modelOpen === 'true' && state.after.join() === 'false,false', JSON.stringify(state))
 
-  // A phone, and 200% zoom (800 CSS px): the bar wraps and every control in it stays on screen and
-  // reachable; the arrow legend folds into one button; cards and labels start below the bar.
+  // A phone, and 200% zoom (800 CSS px): the bar stays one row, what does not fit behind More, every
+  // control reachable; the arrow legend folds into one button; cards and labels start below the bar.
   for (const [width, height] of [[390, 800], [320, 568], [800, 500]]) {
     await page.setViewport({ width, height, isMobile: width < 700, hasTouch: width < 700 })
     await open('model=knights-of-darkness&in=backend')
     const bar = await page.evaluate(() => {
       const top = document.getElementById('top').getBoundingClientRect()
       const off = [...document.querySelectorAll('#top button, #top a')].filter(e => e.getClientRects().length && !e.closest('[hidden]')).map(e => [e.textContent.trim().slice(0, 20), e.getBoundingClientRect()]).filter(([, r]) => r.left < 0 || r.right > innerWidth + 0.5 || r.bottom > top.bottom + 0.5).map(([t]) => t)
-      const want = ['Search', 'Help', 'Architecture', 'As mapped', 'Requests'].filter(t => ![...document.querySelectorAll('#top button, #top a')].some(e => e.getClientRects().length && e.textContent.includes(t)))
-      const lens = document.querySelector('.lens-current')?.getClientRects().length > 0
+      // Each control is in the bar, or behind More.
+      const reach = e => !!e && (e.getClientRects().length > 0 || !!e.closest('#more-menu'))
+      const want = ['travel', 'help', 'outline', 'models', 'layout'].filter(id => !reach(document.getElementById(id)))
+      if (!reach(document.querySelector('#views a'))) want.push('views')
+      const lens = reach(document.querySelector('.lens-current'))
       const legend = [...document.querySelectorAll('#arrows > *')].filter(e => e.getClientRects().length).map(e => e.textContent)
-      return { off, want, lens, legend, welcome: !document.getElementById('welcome').hidden, barBottom: top.bottom, bar: getComputedStyle(document.documentElement).getPropertyValue('--bar') }
+      return { off, want, lens, legend, height: top.height, more: [...document.querySelectorAll('#more-menu > *')].map(e => e.id || e.className), welcome: !document.getElementById('welcome').hidden, barBottom: top.bottom, bar: getComputedStyle(document.documentElement).getPropertyValue('--bar') }
     })
-    check(`at ${width} px every bar control is on screen`, !bar.off.length && !bar.want.length && bar.lens && Math.abs(parseFloat(bar.bar) - bar.barBottom) < 1.5, JSON.stringify(bar))
-    // Sticky titles and off-screen chips start below the bar, however tall it wraps.
+    check(`at ${width} px the bar is one row, every control on screen or behind More`, bar.height <= 56 && !bar.off.length && !bar.want.length && bar.lens && Math.abs(parseFloat(bar.bar) - bar.barBottom) < 1.5, JSON.stringify(bar))
+    // Sticky titles and off-screen chips start below the bar.
     const safe = await page.evaluate(() => ({ safeTop: window.__spike.safeTop(), bar: document.getElementById('top').getBoundingClientRect().bottom }))
     check(`at ${width} px titles and chips keep below the bar`, safe.safeTop >= safe.bar, JSON.stringify(safe))
-    // The lens menu opens on screen wherever its button wrapped to.
+    // The lens menu opens on screen, from the bar or from inside More.
+    if (await page.evaluate(() => !!document.querySelector('#more-menu .lens-current'))) {
+      await page.click('#more-btn')
+      check(`at ${width} px More opens its menu, focus inside it`, await page.evaluate(() => !document.getElementById('more-menu').hidden && document.getElementById('more-btn').getAttribute('aria-expanded') === 'true' && document.getElementById('more-menu').contains(document.activeElement)))
+    }
     await page.click('.lens-current')
-    const lensMenu = await page.evaluate(() => { const r = document.querySelector('.lens-menu').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)] })
+    const lensMenu = await page.evaluate(() => { const r = document.querySelector('.lens-menu').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), r.height > 0] })
     await page.keyboard.press('Escape')
-    check(`at ${width} px the Colour by menu opens on screen`, lensMenu[0] >= 0 && lensMenu[1] <= width, JSON.stringify(lensMenu))
+    check(`at ${width} px the Colour by menu opens on screen`, lensMenu[0] >= 0 && lensMenu[1] <= width && lensMenu[2], JSON.stringify(lensMenu))
+    await page.keyboard.press('Escape')
+    check(`at ${width} px Esc closes the lens menu, then More`, await page.evaluate(() => document.querySelector('.lens-menu').hidden && document.getElementById('more-menu').hidden))
     check(`at ${width} px the arrow legend is one button until opened`, bar.legend.length === 1 && bar.legend[0] === 'Arrows', JSON.stringify(bar))
     await page.click('#arrows .a-toggle')
     const opened = await page.evaluate(() => ({ items: [...document.querySelectorAll('#arrows > *')].filter(e => e.getClientRects().length).length, expanded: document.querySelector('#arrows .a-toggle').getAttribute('aria-expanded') }))
     check(`at ${width} px the arrow legend opens on its button`, opened.items > 2 && opened.expanded === 'true', JSON.stringify(opened))
 
     // Help keeps all its columns on screen: one column, scrolling, nothing cut on either side.
-    await page.click('#help')
+    await barClick('#help')
     await sleep(200)
     const help = await page.evaluate(() => [...document.querySelectorAll('.help-col')].map(c => { const r = c.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)] }))
     check(`at ${width} px Help keeps every column on screen`, help.length >= 3 && help.every(([l, r]) => l >= 0 && r <= width), JSON.stringify(help))
@@ -361,14 +593,6 @@ try {
     check(`at ${width} px the welcome's Got it can be pressed, and the legend waits`, ok.top === 'ok' && ok.legend === 0, JSON.stringify(ok))
     await page.click('#welcome .ok')
     check(`at ${width} px Got it puts the welcome away`, await page.evaluate(() => document.getElementById('welcome').hidden))
-    // A first visit by a link to a selection: the sheet is up, and Got it still stands clear of it.
-    await page.evaluate(() => localStorage.removeItem('zoom.introSeen'))
-    await page.goto(`${base}?model=knights-of-darkness&at=backend`, { waitUntil: 'load' })
-    await page.waitForFunction(() => window.__spike?.ready && !document.getElementById('welcome').hidden, { timeout: 60000 })
-    await sleep(300)
-    const okSheet = await page.evaluate(() => { const b = document.querySelector('#welcome .ok').getBoundingClientRect(); return document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.className })
-    check(`at ${width} px Got it stands clear of an open sheet`, okSheet === 'ok', okSheet)
-    await page.click('#welcome .ok')
   }
   await page.setViewport({ width: 1600, height: 1000 })
 
@@ -407,8 +631,9 @@ try {
       const titles = s.tree.children[s.id('backend')].map(k => { const v = s.renderer.views[k], t = v?.title2?.visible ? v.title2 : v?.title; return t?.visible ? +(t.scale.y * 32).toFixed(1) : 0 })
       return { across: +((r[2] * z) / stage.width).toFixed(2), down: +((r[3] * z) / (bottom - top)).toFixed(2), titles }
     })
-    // Upright and wide screens fill the stage on one side; a phone on its side fills its width.
-    const fills = mobile ? whole.across >= 0.9 : Math.max(whole.across, whole.down) >= 0.9
+    // The whole map opens at about four fifths of the stage on one side (a phone on its side, its width), with room round it.
+    // (How much room is left round the cards is chrome-test's check: this rect is the layout's, margins and all.)
+    const fills = mobile ? whole.across >= 0.75 : Math.max(whole.across, whole.down) >= 0.75
     check(`at ${width}×${height} the whole map fills the stage${mobile ? "'s width" : ' on one side'}`, fills, JSON.stringify(whole))
     if (width === 1920) check('at 1920 every card inside the server is titled at 10 px or more', whole.titles.every(px => px >= 10), JSON.stringify(whole))
   }
@@ -527,6 +752,7 @@ try {
   const tabs = []
   for (const q of ['model=knights-of-darkness', 'model=knights-of-darkness&layout=coupling', 'model=knights-of-darkness&view=requests']) {
     await open(q)
+    await outline()
     await sleep(400)
     tabs.push(await page.evaluate(() => ({ tab: document.title, heading: document.querySelector('#details h2')?.textContent })))
   }
@@ -547,6 +773,7 @@ try {
   check('amber marks what goes out, not the kind badge or the action to take', look.out === amber && look.kind !== amber && look.primary !== amber, JSON.stringify(look))
   check('no text in the panel is under 11 px', look.smallest >= 11, JSON.stringify(look))
   await open('model=knights-of-darkness')
+  await outline()
   await sleep(800)
   const column = await page.evaluate(() => ({ bottom: Math.round(innerHeight - document.getElementById('details').getBoundingClientRect().bottom), whole: document.getElementById('minimap').classList.contains('whole') }))
   check('with the minimap away, the details column runs to the foot', column.whole && column.bottom <= 14, JSON.stringify(column))
@@ -616,6 +843,43 @@ try {
   const kept = await page.evaluate(() => ({ kind: document.querySelector('#details .d-kind')?.textContent, title: document.querySelector('#details h2')?.textContent }))
   check('a resize keeps an arrow being inspected open', kept.kind === 'Arrow' && kept.title === 'Game server → Game database', JSON.stringify(kept))
   await page.setViewport({ width: 1600, height: 1000 })
+
+  // The visual language: shape says what a card is. On acme's landscape people are round tokens,
+  // systems outside are open boundaries, and the closed enterprise shows its parts as regions, not a list.
+  await open('model=acme')
+  await landed()
+  await sleep(500)
+  const shapes = await page.evaluate(() => {
+    const s = window.__spike, t = s.tree, rd = s.renderer, top = t.children[0]
+    const by = kind => top.filter(i => t.els[i].kind === kind)
+    const ent = by('enterprise')[0]
+    return {
+      tokens: by('actor').map(i => !!rd.views[i]?.disc?.visible),
+      openBoundaries: by('external').map(i => rd.forms[i] === 'external' && !rd.views[i]?.border?.visible),
+      regions: t.children[ent].filter(c => rd.views[c]?.mini?.visible || rd.views[c]?.miniShape?.visible).length,
+      parts: t.children[ent].length,
+      titles: top.map(i => rd.views[i]?.title?.visible ? +(rd.views[i].title.scale.y * 32).toFixed(1) : 0),
+    }
+  })
+  check('people are round tokens and systems outside open boundaries', shapes.tokens.length === 3 && shapes.tokens.every(Boolean) && shapes.openBoundaries.length === 4 && shapes.openBoundaries.every(Boolean), JSON.stringify(shapes))
+  check('a closed container shows its parts as regions where they stand', shapes.regions >= shapes.parts - 1 && shapes.parts === 8, JSON.stringify(shapes))
+  check('titles stop growing at their level: none past 21 px on the landscape, none under 11', shapes.titles.every(px => px >= 11 && px <= 21), JSON.stringify(shapes.titles))
+  // Inside, the place you are in is a thin boundary with its name in a tab, never a band; the
+  // container around it is framed inside the screen with its name in view, and a store is a drum.
+  await open('model=acme&in=acme.ordering')
+  await landed()
+  await sleep(500)
+  const inside = await page.evaluate(() => {
+    const s = window.__spike, rd = s.renderer, v = rd.views[s.id('acme.ordering')], outer = rd.views[s.id('acme')]
+    return {
+      band: !!v.header?.visible, place: +(v.title.scale.y * 32).toFixed(1), placeShown: v.title.visible,
+      outerShown: !!outer.title?.visible, outerY: Math.round(outer.title?.y ?? -1), safeTop: s.safeTop(), w: s.cam.w, outerRight: Math.round((outer.title?.x ?? 0) + (outer.title?.width ?? 0)),
+      stores: ['acme.ordering.orderDb', 'acme.ordering.cartCache'].map(id => rd.forms[s.id(id)] === 'store' && !rd.views[s.id(id)]?.fill?.visible),
+    }
+  })
+  check('the place you are in has a tab, not a band, its name at the place size', !inside.band && inside.placeShown && inside.place >= 24 && inside.place <= 28, JSON.stringify(inside))
+  check('the container around the place is framed in view, its name held on the screen', inside.outerShown && inside.outerY >= inside.safeTop - 12 && inside.outerRight <= inside.w, JSON.stringify(inside))
+  check('a store is drawn as a drum of layers, not a card', inside.stores.every(Boolean), JSON.stringify(inside))
 } catch (e) {
   failed++
   console.log('FAIL', e.stack ?? e)

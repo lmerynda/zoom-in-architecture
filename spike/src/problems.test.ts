@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson, type RelKind } from './model'
-import { COUPLING_MIN, findProblem, findProblems, isEntry, judgedRelations, MAX_COUPLINGS, namedLayer, problemKey, problemLine, problemsAt, ringCuts, sccs } from './problems'
+import { COUPLING_MIN, findProblem, findProblems, isEntry, judgedRelations, MAX_COUPLINGS, namedLayer, problemFromWords, problemKey, problemLine, problemWords, problemsAt, ringCuts, sccs, whatIf, whatIfText } from './problems'
 
 /** A part (with children) or a file (with a path), titled by the last word of its id unless given. */
 const part = (id: string, title?: string, extra = {}) => ({ id, parent: id.includes('.') ? id.slice(0, id.lastIndexOf('.')) : null, title: title ?? id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
@@ -62,6 +62,22 @@ describe('findProblems: cycles', () => {
     expect(findProblems(runtime).list).toEqual([])
     const typed = new Tree({ name: 'm', elements: pair(), relations: [...uses('app.a.x', 'app.b.y', 4), ...uses('app.b.y', 'app.a.x', 1, 'types')] } as ModelJson, { types: true })
     expect(findProblems(typed).list).toEqual([])
+  })
+
+  it('names a problem in words an address can carry, and finds it by them again', () => {
+    const t = build(pair(), [...uses('app.a.x', 'app.b.y', 9), ...uses('app.b.y', 'app.a.x', 1)])
+    const r = findProblems(t)
+    expect(problemWords(t, r.list[0])).toBe('cycle~app.a~app.b')
+    expect(problemFromWords(t, r, 'cycle~app.a~app.b')).toBe(0)
+    expect(problemFromWords(t, r, 'grain~app.a~app.b')).toBe(-1)
+    expect(problemFromWords(t, r, '')).toBe(-1)
+    // A tangle whose ends swap as its counts change keeps its words.
+    const tangle = (n: number) => build(pair(), [...uses('app.a.x', 'app.b.y', n), ...uses('app.b.y', 'app.a.x', 5 - n)])
+    expect(problemWords(tangle(3), findProblems(tangle(3)).list[0])).toBe(problemWords(tangle(2), findProblems(tangle(2)).list[0]))
+    // A ring of three carries its ring in order, from the part whose use closes it.
+    const els = [part('app'), ...['a', 'b', 'c'].flatMap(k => [part(`app.${k}`, k.toUpperCase()), file(`app.${k}.f`, `${k}F`)])]
+    const ring = build(els, [...uses('app.a.f', 'app.b.f', 5), ...uses('app.b.f', 'app.c.f', 5), ...uses('app.c.f', 'app.a.f', 1)])
+    expect(problemWords(ring, findProblems(ring).list[0])).toBe('cycle~app.a~app.c~app.c>app.a>app.b>app.c')
   })
 
   it('lists the clearest cycles first: a few uses against many before an even pair', () => {
@@ -328,5 +344,43 @@ describe('findProblems: what the flags leave', () => {
     const r = findProblems(t)
     expect(performance.now() - t0).toBeLessThan(2000)
     expect(ringsLeft(t, r)).toEqual([])
+  })
+})
+
+describe('whatIf: the graph without a problem’s uses', () => {
+  it('takes a cycle’s flagged way away, and the cycle with it, leaving the map as it was', () => {
+    const t = build(pair(), [...uses('app.a.x', 'app.b.y', 9), ...uses('app.b.y', 'app.a.x', 1)])
+    const r = findProblems(t)
+    const w = whatIf(t, r, 0)
+    expect(w.removed).toEqual(r.list[0].rels)
+    expect([w.survives, w.cyclesBefore.length, w.cyclesAfter.length, w.before, w.after]).toEqual([false, 1, 0, 1, 0])
+    const words = whatIfText(t, r.list[0], w)
+    expect(words.verdict).toBe('Without the 1 use from Orders to Billing, this cycle is gone.')
+    expect(words.level).toBe('Cycles in app: 1 now, 0 after. Problems on the whole map: 1 now, 0 after.')
+    expect(words.caveat).toMatch(/graph only.*cannot say a refactoring/)
+    // The map is read, never changed.
+    expect(findProblems(t).list).toHaveLength(1)
+  })
+
+  it('says what is left at the level: a ring the pair also closed stays', () => {
+    const els = [part('app'), ...['a', 'b', 'c'].flatMap(k => [part(`app.${k}`, k.toUpperCase()), file(`app.${k}.f`, `F${k}`)])]
+    const t = build(els, [...uses('app.a.f', 'app.b.f', 1), ...uses('app.b.f', 'app.a.f', 5), ...uses('app.a.f', 'app.c.f', 3), ...uses('app.c.f', 'app.b.f', 3)])
+    const r = findProblems(t)
+    const k = r.list.findIndex(p => p.title === 'A → B' && p.ring?.length === 3)
+    const w = whatIf(t, r, k)
+    expect(w.survives).toBe(false)
+    expect(w.cyclesBefore.length).toBe(2)
+    // B → A → C → B is still a ring without A → B.
+    expect(w.cyclesAfter.map(p => p.ring!.map(i => t.els[i].title).join(' → '))).toHaveLength(1)
+    expect(whatIfText(t, r.list[k], w).level).toMatch(/^Cycles in app: 2 now, 1 after \(/)
+  })
+
+  it('takes every use of a heavy coupling away, both ways', () => {
+    const t = build(pair(), [...uses('app.a.x', 'app.b.y', COUPLING_MIN)])
+    const r = findProblems(t)
+    const w = whatIf(t, r, 0)
+    expect(w.removed).toHaveLength(COUPLING_MIN)
+    expect(w.survives).toBe(false)
+    expect(whatIfText(t, r.list[0], w).verdict).toBe(`Without the ${COUPLING_MIN} uses between Billing and Orders, this coupling is gone.`)
   })
 })

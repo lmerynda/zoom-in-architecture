@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { buildGraph, entryPointsOf, hintsOf, summary, useLines } from './graph.mjs'
+import { splitLines } from '../src/code.ts'
+import { buildGraph, entryPointsOf, hintsOf, lineCount, summary, useLines } from './graph.mjs'
 import { folderText, graphText } from './zoom.mjs'
 
 const g = buildGraph(join(import.meta.dirname, '../test/fixtures/polyglot'))
@@ -169,15 +171,15 @@ describe('buildGraph', () => {
   it('prints a compact text listing for agents', () => {
     const text = graphText(g)
     expect(text).toContain('39 application files, 34 references (3 type-only). Left out: 7 test files; 4 generated files (migrations, protobuf, designer code); 7 files no entry point reaches')
-    expect(text).toContain('  main.ts · 7 · → api.ts, cart.ts, shared/index.js · types → types.ts · Starts the shop front end.')
+    expect(text).toContain('  main.ts · 6 · → api.ts, cart.ts, shared/index.js · types → types.ts · Starts the shop front end.')
     expect(text).toContain('      :11 route @GetMapping("/api/orders")')
   })
 
   it('prints a folder overview for large repos', () => {
     const text = folderText(g)
     expect(text).toContain('22 folders.')
-    expect(text).toContain('game/www/ · 3 · 19 · 1 message · → engine/src (1)')
-    expect(text).toContain('server/src/main/java/com/shop/orders/ · 2 · 20 · 1 route, 1 store · → server/src/main/java/com/shop/orders/model (2)')
+    expect(text).toContain('game/www/ · 3 · 16 · 1 message · → engine/src (1)')
+    expect(text).toContain('server/src/main/java/com/shop/orders/ · 2 · 18 · 1 route, 1 store · → server/src/main/java/com/shop/orders/model (2)')
   })
 
   it('keeps server-side views, linked from the controller that renders them and to their layouts', () => {
@@ -294,5 +296,17 @@ describe('entryPointsOf', () => {
     // A non-ASCII name is read whole; a long line is kept to 140 characters.
     const [e] = entryPointsOf([`    @Scheduled(cron = "${'0 '.repeat(100)}")`, '    void nächtlich() {}'].join('\n'))
     expect([e.kind, e.text.length, e.name]).toEqual(['schedule', 140, 'nächtlich'])
+  })
+})
+
+describe('lineCount', () => {
+  it('counts a file as the code view does, so a card and its source never disagree', () => {
+    const cases = ['', '\n', 'a', 'a\n', 'a\n\n', 'a\r\nb\r\n', 'a\nb', 'naïve 名前\n'.repeat(1000), 'x\n'.repeat(12)]
+    for (const src of cases) expect([src.slice(0, 20), lineCount(src)]).toEqual([src.slice(0, 20), splitLines(src).length])
+    expect([lineCount(''), lineCount('a\n'), lineCount('a\n\n'), lineCount('x\n'.repeat(12))]).toEqual([1, 1, 2, 12])
+  })
+
+  it('gives every mapped file the count its source shows', () => {
+    for (const f of g.files) expect([f.path, f.lines]).toEqual([f.path, splitLines(readFileSync(join(g.repo, f.path), 'utf8')).length])
   })
 })

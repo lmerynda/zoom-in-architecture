@@ -1,7 +1,8 @@
 // What changed between two uploads of one map, in the terms a reader asks about: endpoints that
-// came or went, crossings between processes that came or went, and dependencies between components
-// that came or went. The store works it out at upload, against the previous upload, and writes it
-// into each model; the viewer only shows it.
+// came or went, crossings between processes that came or went, dependencies between components
+// that came or went, parts that came or went, and files that moved from one part to another. The
+// store works it out at upload, against the previous upload, and writes it into each model; the
+// viewer only shows it.
 import { normalRoute } from './trace.mjs'
 
 /**
@@ -61,6 +62,26 @@ export function pairsOf(model) {
   return { crossings, dependencies }
 }
 
+/**
+ * A model's parts (every element that is not a file), by id with its title, and its files by path
+ * with the part holding each: what a part added or removed, and a file moved between parts, are told from.
+ */
+export function shapeOf(model) {
+  const byId = new Map(model.elements.map(e => [e.id, e]))
+  const parts = new Map(), files = new Map()
+  for (const e of model.elements) {
+    if (e.metadata?.path) files.set(e.metadata.path, { title: e.title, part: e.parent ?? null, partTitle: byId.get(e.parent)?.title ?? null })
+    else parts.set(e.id, { id: e.id, title: e.title })
+  }
+  return { parts, files }
+}
+
+/** Files whose holding part changed: by path, from the part it was in to the one it is in now. */
+const movedFiles = (before, after) => [...after.files].flatMap(([path, f]) => {
+  const was = before.files.get(path)
+  return was && was.part !== f.part ? [{ path, title: f.title, from: was.part, fromTitle: was.partTitle, to: f.part, toTitle: f.partTitle }] : []
+})
+
 const diff = (before, after) => ({
   added: [...after].filter(([k]) => !before.has(k)).map(([, v]) => v),
   removed: [...before].filter(([k]) => !after.has(k)).map(([, v]) => v),
@@ -82,15 +103,19 @@ export function changesBetween(prev, next, view) {
   const ids = new Set((view === 'requests' ? next.requests?.elements ?? [] : []).map(e => e.id))
   const was = e => (view === 'requests' ? e.parents.find(p => ids.has(p)) ?? null : files.get(e.path) ?? null)
   const none = { elements: [], relations: [] }, a = pairsOf(before ?? none), b = pairsOf(model ?? none)
+  // Parts and moved files from the architecture only: the requests view's parts are endpoints and steps.
+  const sa = shapeOf(view === 'requests' ? none : before ?? none), sb = shapeOf(view === 'requests' ? none : model ?? none)
   return {
     endpoints: { added: eps.added.map(e => ({ title: e.title, at: at(e) })), removed: eps.removed.map(e => ({ title: e.title, at: was(e) })) },
     crossings: diff(a.crossings, b.crossings),
     dependencies: view === 'requests' ? { added: [], removed: [] } : diff(a.dependencies, b.dependencies),
+    parts: diff(sa.parts, sb.parts),
+    moved: movedFiles(sa, sb),
   }
 }
 
 /** How many things a change list names. */
-export const changeCount = c => (c ? ['endpoints', 'crossings', 'dependencies'].reduce((n, k) => n + c[k].added.length + c[k].removed.length, 0) : 0)
+export const changeCount = c => (c ? ['endpoints', 'crossings', 'dependencies', 'parts'].reduce((n, k) => n + c[k].added.length + c[k].removed.length, 0) + c.moved.length : 0)
 
 /**
  * Whether two uploads differ in anything the marks are about. An upload that changes none of it

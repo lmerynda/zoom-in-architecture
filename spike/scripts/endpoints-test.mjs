@@ -4,14 +4,14 @@
 // effect; a feature meets its pages and endpoints; and the address and view switch keep the place
 // and the request. On knights-of-darkness, whose Requests model is traced.
 // usage: node scripts/endpoints-test.mjs [outDir]   (dev server running)
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const outDir = process.argv[2] ?? 'shots/endpoints'
 const base = process.env.SPIKE_URL ?? 'http://localhost:5180/'
 mkdirSync(outDir, { recursive: true })
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   args: ['--window-size=1600,1000', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
@@ -33,7 +33,9 @@ const ready = async () => {
   await page.waitForFunction(() => window.__spike.renderer.surface != null, { timeout: 10000 }).catch(() => {})
   await sleep(500)
 }
-const open = async q => { await page.goto(`${base}?${q}`, { waitUntil: 'load' }); await ready() }
+// The outline, where the surface leads, is opened from the bar and stays until closed; a selection is kept.
+const outlineOn = async () => { await page.evaluate(() => { const s = window.__spike, at = s.renderer.selected; document.getElementById('outline').click(); if (at > 0) s.select(at) }); await sleep(200) }
+const open = async q => { await page.goto(`${base}?${q}`, { waitUntil: 'load' }); await ready(); await outlineOn() }
 const landed = async () => { await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 30000 }); await sleep(400) }
 const selected = () => page.evaluate(() => { const s = window.__spike, i = s.renderer.selected; return i > 0 ? s.tree.els[i].id : null })
 const query = () => page.evaluate(() => Object.fromEntries(new URLSearchParams(location.search)))
@@ -58,7 +60,7 @@ const showFeature = async name => {
   check(`the ${name} panel is open`, await page.evaluate(f => document.querySelector('#details h2')?.textContent === f, name))
 }
 const clickText = (sel, text) => page.evaluate((sel, text) => { const b = [...document.querySelectorAll(sel)].find(x => x.textContent.startsWith(text)); b?.click(); return !!b }, sel, text)
-const crossed = async view => { await page.waitForFunction(v => (new URLSearchParams(location.search).get('view') ?? '') === v && window.__spike?.ready, { timeout: 60000 }, view); await ready() }
+const crossed = async view => { await page.waitForFunction(v => (new URLSearchParams(location.search).get('view') ?? '') === v && window.__spike?.ready, { timeout: 60000 }, view); await ready(); await outlineOn() }
 
 try {
   // 1. From a cold map, the API in one press: the welcome counts the endpoints and lists them all.
@@ -100,7 +102,11 @@ try {
   check('Esc in the words clears them first', (await panel()).rows.length === 3)
   await page.keyboard.press('Escape')
   await sleep(200)
-  check('a second Esc puts the list down: the outline is back, focus on its heading', (await panel()).kind === 'Whole map' && await page.evaluate(() => document.activeElement === document.querySelector('#details h2')))
+  // The outline was not asked for: the list goes and the map takes its room back.
+  check('a second Esc puts the list down and the panel with it, focus on the map', await page.evaluate(() => document.getElementById('details').hidden && document.activeElement === document.querySelector('#stage canvas')))
+  await page.evaluate(() => document.getElementById('outline').click())
+  await sleep(200)
+  check('the outline, opened from the bar, is the whole map’s',(await panel()).kind === 'Whole map')
 
   // Reachable from the default view: the whole map's outline leads with the surface.
   const outline = await page.evaluate(() => [...document.querySelectorAll('#details .d-surface button')].map(b => b.textContent))
@@ -116,7 +122,10 @@ try {
   await open(`${map}&at=backend.market.offers.marketController`)
   await landed()
   const serves = await page.evaluate(() => {
-    const d = document.getElementById('details'), first = d.querySelector('.d-file').nextElementSibling
+    // Under the head's way in and its stat row (and a rank line), the panel's first section.
+    const d = document.getElementById('details')
+    let first = d.querySelector('.d-stats').nextElementSibling
+    while (first?.classList.contains('d-rank')) first = first.nextElementSibling
     return { lead: first?.querySelector('h3')?.textContent, rows: [...first.querySelectorAll('.d-ep b')].map(b => b.textContent) }
   })
   check('a controller\'s panel leads with Serves, its routes in file order', serves.lead === 'Serves · 5' && serves.rows.join() === '/market/create,/market/allies,/market/{resource},/market/{id}/buy,/market/{id}/withdraw', JSON.stringify(serves))
@@ -296,12 +305,78 @@ try {
   await open(`${map}&view=requests&at=backend.market.e1`)
   check('a table written and read counts as both', /In tests: writes 4 tables, reads 3/.test((await panel()).text), (await panel()).text.slice(0, 900))
 
+  // The request as a journey under the bar: who calls it, its steps in order with their lines and stores, its response.
+  const route = () => page.evaluate(() => {
+    const j = document.getElementById('journey')
+    return { shown: !j.hidden, kind: j.className, route: !!j.querySelector('.j-stops.j-route'), title: j.querySelector('.j-title')?.textContent, stops: [...j.querySelectorAll('.j-stop')].map(b => ({ tone: [...b.classList].find(c => c.startsWith('t-')), label: b.querySelector('.j-label').textContent, sub: b.querySelector('small')?.textContent ?? '' })), current: [...j.querySelectorAll('.j-stop')].findIndex(b => b.getAttribute('aria-current') === 'step'), extra: j.querySelector('.j-extra')?.getAttribute('href') ?? null }
+  })
+  let jr = await route()
+  const steps = jr.stops.filter(s => s.tone === 't-observed' || s.tone === 't-inferred')
+  const want = await page.evaluate(() => { const s = window.__spike, t = s.tree, e = t.byId.get('backend.market.e1'); return { n: t.children[e].filter(c => t.els[c].metadata?.role === 'step').length, title: t.els[e].title } })
+  check('a selected request puts its route on the journey bar, a step per stop in order', jr.shown && jr.kind === 'j-request' && jr.route && jr.title === want.title && steps.length === want.n && want.n > 0, JSON.stringify(jr))
+  check('each step names its line, steps the tests ran set apart from steps read from code', steps.every(s => /line \d+/.test(s.sub)) && steps.some(s => s.tone === 't-observed'), JSON.stringify(steps))
+  check('the route ends in its response, and starts with who calls it', /^Response/.test(jr.stops.at(-1).label) && jr.stops.some(s => s.sub === 'calls it'), JSON.stringify(jr.stops.map(s => s.label)))
+  check('a store a step reaches is named on its stop', steps.some(s => / · .+/.test(s.sub)), JSON.stringify(steps.map(s => s.sub)))
+  const at = jr.stops.findIndex(s => s.tone === 't-observed' || s.tone === 't-inferred')
+  await page.evaluate(k => document.querySelectorAll('#journey .j-stop')[k].click(), at)
+  await sleep(1200)
+  const stepSel = await page.evaluate(() => { const s = window.__spike; return { role: s.tree.els[s.renderer.selected]?.metadata?.role, current: [...document.querySelectorAll('#journey .j-stop')].findIndex(b => b.getAttribute('aria-current') === 'step') } })
+  check('a step on the bar selects that step on the map and marks it current', stepSel.role === 'step' && stepSel.current === at, JSON.stringify(stepSel))
+  await page.focus('#journey .j-next')
+  await page.keyboard.press('Enter')
+  await sleep(900)
+  check('the bar’s → goes on to the next stop', (await route()).current === at + 1)
+  // Back in Architecture, the route stays on the bar, drawn between the cards it passes, with a way back.
+  const arch = await page.evaluate(() => [...document.querySelectorAll('#views a')].find(a => !/view=requests/.test(a.href))?.href)
+  await page.goto(arch, { waitUntil: 'load' })
+  await ready()
+  await page.waitForFunction(() => !document.getElementById('journey').hidden, { timeout: 15000 }).catch(() => {})
+  jr = await route()
+  const drawn = await page.evaluate(() => window.__spike.inv.drawn.routes.length)
+  check('switching to Architecture keeps the request’s route on the bar, current stop kept', jr.shown && jr.kind === 'j-request' && jr.title === want.title && jr.current === at + 1 && drawn > 0, JSON.stringify({ ...jr, drawn }))
+  check('and offers Resume in Requests, back at that request', /view=requests/.test(jr.extra ?? '') && /at=backend\.market\.e1/.test(jr.extra ?? ''), jr.extra)
+  await page.evaluate(() => document.querySelector('#stage canvas').focus())
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await sleep(300)
+  check('Esc leaves the route', !(await route()).shown)
+
+  // An upload from before a request's steps were marked (served here with the marks taken off) has
+  // no route to draw: the bar says so where the stops would be, and how to get one, in both views.
+  const unmarked = async req => {
+    if (!req.url().includes('/models/knights-of-darkness.requests.json')) return req.continue()
+    const m = await (await fetch(req.url())).json()
+    for (const e of m.elements) if (e.metadata) { delete e.metadata.role; delete e.metadata.step }
+    req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(m) })
+  }
+  await page.setRequestInterception(true)
+  page.on('request', unmarked)
+  try {
+    await open(`${map}&view=requests&at=backend.market.e1`)
+    await page.waitForFunction(() => !document.getElementById('journey').hidden, { timeout: 15000 }).catch(() => {})
+    const note = () => page.evaluate(() => { const j = document.getElementById('journey'); return { shown: !j.hidden, kind: j.className, title: j.querySelector('.j-title')?.textContent, note: j.querySelector('.j-note')?.textContent ?? '', stops: j.querySelectorAll('.j-stop').length, nav: j.querySelectorAll('.j-prev, .j-next').length } })
+    let jn = await note()
+    check('a request on an upload without step marks says on the journey bar that it has no route, and that publishing again with the current tool adds one', jn.shown && jn.kind === 'j-request' && jn.title === want.title && jn.stops === 0 && jn.nav === 0 && /does not mark a request's steps/.test(jn.note) && /older version of the tool/.test(jn.note) && /Publishing the map again with the current tool/.test(jn.note), JSON.stringify(jn))
+    await shot('05b-unmarked-requests')
+    const archOld = await page.evaluate(() => [...document.querySelectorAll('#views a')].find(a => !/view=requests/.test(a.href))?.href)
+    await page.goto(archOld, { waitUntil: 'load' })
+    await ready()
+    await page.waitForFunction(() => !document.getElementById('journey').hidden, { timeout: 15000 }).catch(() => {})
+    jn = await note()
+    check('switching to Architecture keeps saying why, with no route drawn', jn.shown && jn.title === want.title && /older version of the tool/.test(jn.note) && (await page.evaluate(() => window.__spike.inv.drawn.routes.length)) === 0, JSON.stringify(jn))
+    await shot('05c-unmarked-architecture')
+  } finally {
+    page.off('request', unmarked)
+    await page.setRequestInterception(false)
+  }
+
   // A surface that arrives after a selection by keyboard is drawn, and focus stays on the heading.
   await page.setRequestInterception(true)
   const slow = r => { if (r.url().includes('knights-of-darkness.requests.json')) setTimeout(() => r.continue(), 2500); else r.continue() }
   page.on('request', slow)
   await page.goto(`${base}?${map}`, { waitUntil: 'load' })
   await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+  await outlineOn()
   await page.evaluate(() => [...document.querySelectorAll('#details .d-outline button')].find(b => b.querySelector('b').textContent === 'Game server').focus())
   await page.keyboard.press('Enter')
   await sleep(3500)

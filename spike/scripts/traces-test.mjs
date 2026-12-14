@@ -5,7 +5,7 @@
 // tests and call tree, a method a jump into its code; the architecture lists a page's endpoints,
 // each a jump to the file that serves it. Publishes under a name of its own and removes only that import.
 // usage: node scripts/traces-test.mjs [outDir]   (dev server running; SPIKE_URL names it)
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -49,7 +49,7 @@ const zoom = (...args) => {
   try { return { code: 0, out: execFileSync(process.execPath, [cli, ...args, '--to', base], { encoding: 'utf8', cwd: scratch }) } } catch (e) { return { code: e.status, out: `${e.stdout}${e.stderr}` } }
 }
 
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   args: ['--window-size=1600,1000', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],

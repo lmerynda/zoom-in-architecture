@@ -1,7 +1,7 @@
 // Drives the spike in Chrome: wheel-zooms from the overview into the deepest element, takes
 // screenshots along the way and reports frame times.
 // usage: node scripts/probe.mjs <query, e.g. "model=synthetic&n=10000"> [outDir] [--headed]
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -12,7 +12,7 @@ const base = process.env.SPIKE_URL ?? 'http://localhost:5180/'
 const tag = query.replace(/[^a-z0-9]+/gi, '-') + (process.env.DPR ? `-dpr${process.env.DPR}` : '')
 mkdirSync(outDir, { recursive: true })
 
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: !headed,
   args: ['--window-size=1440,900', '--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=d3d11', '--enable-unsafe-webgpu'],

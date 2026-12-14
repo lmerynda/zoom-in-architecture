@@ -1,7 +1,7 @@
 // End-to-end check of live mode: edit a LikeC4 file while the map is open, and verify the
 // open map updates in place. Restores the file afterwards.
 // usage: node scripts/live-test.mjs [outDir]   (dev server running)
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -11,7 +11,7 @@ const file = 'model/acme/model.c4'
 mkdirSync(outDir, { recursive: true })
 const original = readFileSync(file, 'utf8')
 
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   args: ['--window-size=1600,1000', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
@@ -102,7 +102,8 @@ try {
       await sleep(600)
     }
   }
-  const framing = id => page.evaluate(id => { const s = window.__spike, i = id ? s.id(id) : 0; return { cam: [s.cam.x, s.cam.y, s.cam.z], rect: s.renderer.screenRectOf(i).map(Math.round), w: s.cam.w, h: s.cam.h, panel: document.getElementById('details').getBoundingClientRect().left } }, id)
+  // The panel's left edge, or the window's right when no panel is open (the map is full width then).
+  const framing = id => page.evaluate(id => { const s = window.__spike, i = id ? s.id(id) : 0; return { cam: [s.cam.x, s.cam.y, s.cam.z], rect: s.renderer.screenRectOf(i).map(Math.round), w: s.cam.w, h: s.cam.h, panel: (d => d.hidden ? innerWidth : d.getBoundingClientRect().left)(document.getElementById('details')) } }, id)
   /** Opens the map at 1600×1000 with an update ready that adds three parts at the top, moving every card. */
   const fresh = async () => {
     await page.setViewport({ width: 1600, height: 1000 })

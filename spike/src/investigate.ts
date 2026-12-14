@@ -1,0 +1,370 @@
+// The investigations the page runs, and what each puts on the journey bar and the map: a request's
+// route, the map's problems (with a what-if preview), what changed (ghost routes, new arrows drawing
+// in, the structure before while C is held), and why a card ranks where it does by coupling. Which
+// journey shows is worked out from the page's state each frame: an open problem first, then the
+// Changed lens, then a request's route.
+import type { Camera } from './camera'
+import { changeItems, ghostPairs, sinceText, type ChangeItem } from './changes'
+import { endpointOf, requestRoute, type RouteStop } from './endpoints'
+import { JourneyBar, type Journey, type Stop } from './journey'
+import { importance, rankKey, ranks } from './layout'
+import type { ModelJson, Tree } from './model'
+import { COLOR, drawOverlay, emptyOverlay, type OverlayRoute, type OverlayState } from './overlay'
+import { problemLine, whatIf, type Problem, type ProblemReport, type WhatIf } from './problems'
+import { whyRank } from './rank'
+import type { Renderer } from './render'
+
+/** What the page gives the investigations: its state as it is now, and the moves it makes. */
+export interface Host {
+  tree(): Tree
+  renderer(): Renderer
+  cam: Camera
+  now(): number
+  view: string | null
+  modelName: string
+  reducedMotion(): boolean
+  problems(): ProblemReport | null
+  problemAt(): number
+  problemShown(): boolean
+  openProblem(k: number): void
+  /** Puts the open problem down, as Esc does. */
+  closeProblem(): void
+  /** The problems' marks are set again (a what-if borrowed them). */
+  remark(): void
+  lens(): string | null
+  setLens(name: 'structure' | 'changed'): void
+  select(i: number): void
+  inspect(a: number, b: number): void
+  /** The arrow a → b in the panel, its two cards framed open together as an open problem's are. */
+  openArrow(a: number, b: number): void
+  frame(nodes: number[]): void
+  /** The Requests model: this view's in Requests, the one beside it in Architecture; null until known. */
+  requests(): ModelJson | null
+  /** A file's card nearest `near`, or -1. */
+  cardOf(path: string, near: number): number
+  /** The address of a Requests card. */
+  requestsHref(id: string): string
+  toast(text: string, hint?: string): void
+  announce(text: string): void
+}
+
+/** The endpoint a Requests element is in: its own id when it is one, else the nearest ancestor that is. */
+const endpointIn = (m: ModelJson, id: string) => {
+  const byId = new Map(m.elements.map(e => [e.id, e]))
+  for (let e = byId.get(id); e; e = e.parent ? byId.get(e.parent) : undefined) if (endpointOf(e, e.parent ? byId.get(e.parent)?.title : '')) return e.id
+  return null
+}
+
+/** A stop as the bar says it: its line and stores; seen in tests or only read from code. */
+function stopOf(s: RouteStop): Stop {
+  const sub = [s.line ? `line ${s.line}` : '', ...s.stores].filter(Boolean).join(' · ')
+  const tone = s.seen === true ? 'observed' : s.seen === false ? 'inferred' : 'plain'
+  const said = s.seen === true ? 'seen running in the tests' : s.seen === false ? 'read from code; no test ran it' : ''
+  return { label: s.label, sub: sub || (s.kind === 'caller' ? 'calls it' : ''), tone, title: [s.label, sub, said].filter(Boolean).join(' · ') }
+}
+
+const ITEM_WORD: Record<ChangeItem['kind'], string> = { endpoint: 'endpoint', crossing: 'crossing', dependency: 'dependency', part: 'part', moved: 'moved file' }
+
+export class Investigations {
+  readonly bar = new JourneyBar()
+  private overlay: OverlayState = emptyOverlay()
+  /** The request whose route is followed: its endpoint's Requests id; dismissed ones stay down until another is picked. */
+  private route: { endpoint: string; stops: RouteStop[]; title: string; traced: boolean; gap: string | null } | null = null
+  private dismissed: string | null = null
+  private changeAt = -1
+  /** A what-if being previewed: the problem (by its place in the list now) and the graph's answer. */
+  private preview: { k: number; w: WhatIf } | null = null
+  /** C held, or the hold button pressed: the structure before shows. */
+  private comparing = false
+  private revealFrom = -1
+  private lensWas: string | null = null
+  /** Laid out by coupling, the open Why: whose, its siblings outlined, and the compared card's. */
+  private why: { i: number; partners: number[]; compared: number[] | null } | null = null
+  private treeSeen: Tree | null = null
+  private version = 0
+  private banner = document.createElement('div')
+
+  constructor(private host: Host) {
+    this.banner.className = 'compare-banner'
+    this.banner.hidden = true
+    this.banner.setAttribute('role', 'status')
+    document.body.append(this.banner)
+    // C held shows the structure before; let go, now. Only from the map or the page, never while typing.
+    addEventListener('keydown', e => {
+      if (e.key.toLowerCase() !== 'c' || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+      const t = e.target as HTMLElement | null
+      if (t?.closest?.('input, textarea, select, [contenteditable], [role="dialog"]')) return
+      this.compare(true)
+    })
+    addEventListener('keyup', e => { if (e.key.toLowerCase() === 'c') this.compare(false) })
+    addEventListener('blur', () => this.compare(false))
+  }
+
+  // --- Requests: the route of the endpoint in play.
+
+  /** Follows the endpoint that Requests element `id` is in (its route stays until left or another is followed). */
+  follow(id: string | null) {
+    const m = this.host.requests()
+    if (!m || !id) return
+    const ep = endpointIn(m, id)
+    if (!ep || ep === this.route?.endpoint || ep === this.dismissed) return
+    const r = requestRoute(m, ep)
+    if (!r) return
+    // A request with no route still takes the bar, to say why there is none.
+    this.route = { endpoint: ep, ...r }
+    this.dismissed = null
+  }
+
+  /** The card a route's stop is in this view: the Requests card itself, or in Architecture the file (a caller's part, the answer at its handler). */
+  private stopCard(s: RouteStop): number {
+    const t = this.host.tree()
+    if (this.host.view === 'requests') return t.byId.get(s.id) ?? -1
+    if (s.path) return this.host.cardOf(s.path, 0)
+    if (s.kind === 'caller') return t.byId.get(s.id) ?? -1
+    const first = this.route?.stops.find(x => x.kind === 'step' && x.path)
+    return first?.path ? this.host.cardOf(first.path, 0) : -1
+  }
+
+  private requestJourney(): Journey | null {
+    const r = this.route
+    if (!r) return null
+    const sel = this.host.renderer().selected
+    const at = sel > 0 && !r.gap ? r.stops.findIndex(s => this.stopCard(s) === sel) : -1
+    const arch = this.host.view !== 'requests'
+    return {
+      kind: 'request', title: r.title, route: true, at,
+      ...(r.gap ? { stops: [], note: r.gap } : { stops: r.stops.map(stopOf), legend: r.traced ? '● seen in tests · ○ read from code' : 'read from code: not traced' }),
+      go: k => {
+        const j = this.stopCard(r.stops[k])
+        if (j > 0) this.host.select(j)
+        else this.host.toast(`${r.stops[k].label} has no card in this view`)
+      },
+      leave: () => { this.dismissed = r.endpoint; this.route = null; this.host.announce(`Left the route of ${r.title}`) },
+      ...(arch ? { extra: { text: 'Resume in Requests', label: `Resume ${r.title} in the Requests view`, href: this.host.requestsHref(sel > 0 && at >= 0 ? r.stops[at].id : r.endpoint) } } : {}),
+    }
+  }
+
+  // --- Problems: the list as a journey, a cycle as two opposing routes, and the what-if.
+
+  private problemsJourney(): Journey | null {
+    const report = this.host.problems()
+    if (!report || !this.host.problemShown()) return null
+    const t = this.host.tree()
+    return {
+      kind: 'problems', title: `${report.list.length} problem${report.list.length === 1 ? '' : 's'} on the map`, route: false, at: this.host.problemAt(),
+      stops: report.list.map((p): Stop => ({ label: p.title, sub: problemLine(t, p, 0), tone: p.kind, title: p.why })),
+      go: k => this.host.openProblem(k),
+      leave: () => this.host.closeProblem(),
+    }
+  }
+
+  /** The what-if for problem k: on previews it, off ends it; returns what the preview says, or null. */
+  whatIf(k: number, on: boolean): WhatIf | null {
+    const report = this.host.problems()
+    this.preview = null
+    if (on && report?.list[k]) {
+      this.preview = { k, w: whatIf(this.host.tree(), report, k) }
+      const p = report.list[k], w = this.preview.w
+      this.host.announce(`Preview: without ${w.removed.length} use${w.removed.length === 1 ? '' : 's'}, ${p.title} ${w.survives ? 'is still found' : 'is gone'}`)
+    }
+    this.applyMarks()
+    return this.preview?.w ?? null
+  }
+
+  /** Whether problem k's what-if is being previewed. */
+  previewing(k: number): boolean { return this.preview?.k === k }
+
+  /** What the map marks: the what-if borrows the problems' marks for what is left, and gives them back. */
+  private applyMarks() {
+    const r = this.host.renderer()
+    if (this.comparing) { r.mute = new Set(this.host.tree().relNew.flatMap((n, k) => (n ? [k] : []))); return }
+    if (!this.preview) { r.mute = null; this.host.remark(); return }
+    const w = this.preview.w, report = this.host.problems()!, p = report.list[this.preview.k]
+    r.mute = new Set(w.removed)
+    // What is left at its level keeps its mark; the open problem's strong mark goes with its uses.
+    r.warn = { all: new Set(w.report.list.filter(q => q.level === p.level).flatMap(q => q.rels)), open: new Set() }
+  }
+
+  /** The routes a problem draws: each way of its ring, the flagged way in red, the way back grey, side by side. */
+  private problemRoutes(p: Problem, k: number): OverlayRoute[] {
+    const ghost = this.preview?.k === k
+    if (p.kind === 'coupling') return ghost ? [{ a: p.a, b: p.b, color: COLOR.ghost, alpha: 0.7, width: 2, ghost: true, head: false }] : []
+    const hops: [number, number][] = p.ring ? p.ring.slice(0, -1).map((x, j) => [x, p.ring![j + 1]]) : [[p.a, p.b]]
+    return hops.map(([a, b]): OverlayRoute => {
+      const flagged = (a === p.a && b === p.b) || !!p.both
+      if (flagged && ghost) return { a, b, color: COLOR.ghost, alpha: 0.75, width: 2, ghost: true, side: 6 }
+      return { a, b, color: flagged ? COLOR.flagged : COLOR.back, alpha: 0.95, width: flagged ? 3 : 2, side: 6 }
+    })
+  }
+
+  // --- Changed: the list as a journey, ghosts, new arrows drawing in, the structure before.
+
+  private changesJourney(): Journey | null {
+    const t = this.host.tree()
+    if (this.host.lens() !== 'changed' || !t.changed) return null
+    const items = changeItems(t, t.changed)
+    return {
+      kind: 'changes', title: `Changed since ${sinceText(t.changed.since)}`, route: false, at: this.changeAt,
+      legend: 'Hold C to see before',
+      stops: items.map((c): Stop => ({ label: c.title, sub: c.how === 'moved' ? ITEM_WORD[c.kind] : `${c.how} ${ITEM_WORD[c.kind]}`, tone: c.how, title: `${c.how === 'moved' ? 'Moved' : c.how === 'added' ? 'New' : 'Removed'} ${ITEM_WORD[c.kind]}: ${c.title}` })),
+      go: k => this.goChange(k),
+      leave: () => this.host.setLens('structure'),
+    }
+  }
+
+  /** Change k of the list, framed where it shows: its card selected, its arrow opened between its two cards, or a removed arrow's two ends with its ghost. */
+  goChange(k: number) {
+    const t = this.host.tree()
+    if (!t.changed) return
+    const c = changeItems(t, t.changed)[k]
+    if (!c) return
+    this.changeAt = k
+    if ((c.kind === 'dependency' || c.kind === 'crossing') && c.a > 0 && c.b > 0) {
+      if (c.how === 'added') this.host.openArrow(c.a, c.b)
+      else { this.host.frame([c.a, c.b]); this.host.announce(`Removed: ${c.title}, drawn as a ghost route`) }
+    } else if (c.kind === 'moved' && c.a > 0) {
+      this.host.select(c.a)
+      this.host.announce(`Moved: ${c.title}`)
+    } else if (c.a > 0) this.host.select(c.a)
+    else this.host.toast(`${c.title} is no longer on the map`)
+  }
+
+  /** The structure before, while held: new arrows go, removed ones come back, new parts are veiled, moved files point home. */
+  compare(on: boolean) {
+    const t = this.host.tree()
+    if (on === this.comparing) return
+    if (on && !t.changed) {
+      // Only said for a press on the map, not for every C typed while the map has no earlier upload.
+      if (document.activeElement === document.querySelector('#stage canvas')) this.host.toast('No earlier upload to compare with')
+      return
+    }
+    this.comparing = on
+    document.body.classList.toggle('comparing', on)
+    this.banner.hidden = !on
+    if (on) this.banner.textContent = `The structure before · ${sinceText(t.changed!.since)} · let go of C to come back`
+    this.host.announce(on ? 'Showing the structure before' : 'Showing the structure now')
+    this.applyMarks()
+  }
+
+  get isComparing() { return this.comparing }
+
+  // --- Coupling: why a card ranks where it does.
+
+  /** Adds Why #n? under the rank in a selected card's panel (Coupling layout only). */
+  rankBox(panel: HTMLElement, i: number) {
+    const t = this.host.tree(), at = panel.querySelector('.d-rank')
+    if (!at || i <= 0) return
+    const w = importance(t), key = rankKey(t), rank = ranks(t, key)
+    const keep = this.why?.i === i
+    if (!keep) this.why = null
+    at.after(whyRank(t, i, w, key, rank, {
+      highlight: (partners, compared) => { this.why = partners.length || compared ? { i, partners, compared } : null },
+      inspect: (a, b) => this.host.inspect(a, b),
+      select: j => this.host.select(j),
+      frame: cards => this.host.frame(cards),
+    }, keep))
+  }
+
+  // --- Each frame.
+
+  /** Esc: a preview ends first, then the journey is left once nothing else is open. True when it did something. */
+  escape(): boolean {
+    if (this.comparing) { this.compare(false); return true }
+    if (this.preview) {
+      const k = this.preview.k
+      this.whatIf(k, false)
+      // The note's button says so too.
+      const b = document.querySelector<HTMLElement>('.d-problem .d-whatif-toggle[aria-pressed="true"]')
+      b?.click()
+      return true
+    }
+    return false
+  }
+
+  /** Esc with nothing else open: the journey is left. */
+  leave(): boolean {
+    const j = this.bar.current
+    if (!j) return false
+    j.leave()
+    return true
+  }
+
+  /**
+   * A move that ends a journey frames its target for the room left once the bar has gone: the bar
+   * goes now rather than at the next frame (whatever journey follows comes back then, and is framed for).
+   */
+  ending(kind: Journey['kind']) {
+    if (this.bar.current?.kind === kind) this.bar.show(null)
+  }
+
+  /** Before the renderer draws: a new model version resets what pointed into the old one; new arrows draw in. */
+  beforeFrame(t: number) {
+    const tree = this.host.tree(), r = this.host.renderer()
+    if (tree !== this.treeSeen) {
+      // The first model is no new version: what a link opened on it before the first frame (a
+      // problem's what-if) already points into it.
+      const replaced = this.treeSeen != null
+      this.treeSeen = tree
+      this.version++
+      if (replaced) {
+        this.preview = null
+        this.why = null
+        this.changeAt = -1
+      }
+      if (replaced && this.route) { const m = this.host.requests(); const again = m && requestRoute(m, this.route.endpoint); this.route = again ? { endpoint: this.route.endpoint, ...again } : null }
+      this.applyMarks()
+      this.revealFrom = this.host.lens() === 'changed' ? t : -1
+    }
+    // The open problem changed: its preview ends with it.
+    if (this.preview && (this.host.problemAt() !== this.preview.k || !this.host.problemShown())) { this.preview = null; this.applyMarks() }
+    if (this.comparing && !r.mute) this.applyMarks()
+    const lens = this.host.lens()
+    if (lens !== this.lensWas) {
+      this.lensWas = lens
+      this.changeAt = -1
+      this.revealFrom = lens === 'changed' ? t : -1
+    }
+    // In Requests the endpoint in play is followed as it is selected.
+    if (this.host.view === 'requests' && r.selected > 0) this.follow(tree.els[r.selected].id)
+    if (this.why && r.selected !== this.why.i) this.why = null
+    r.freshReveal = this.revealFrom < 0 || this.host.reducedMotion() ? 1 : Math.min(1, (t - this.revealFrom) / 900)
+  }
+
+  /** After the renderer drew: the overlay, and the journey bar for the investigation in play. */
+  afterFrame() {
+    const r = this.host.renderer(), t = this.host.tree()
+    const o = emptyOverlay()
+    const report = this.host.problems()
+    const k = this.host.problemAt()
+    if (report && this.host.problemShown() && report.list[k]) o.routes.push(...this.problemRoutes(report.list[k], k))
+    if (t.changed && (this.host.lens() === 'changed' || this.comparing)) {
+      const items = changeItems(t, t.changed)
+      for (const c of ghostPairs(items)) o.routes.push(this.comparing ? { a: c.a, b: c.b, color: COLOR.ghost, alpha: 0.9, width: 2.5 } : { a: c.a, b: c.b, color: COLOR.ghost, alpha: 0.55, width: 2, ghost: true })
+      if (this.comparing) {
+        for (const c of items) if (c.kind === 'part' && c.how === 'added' && c.a > 0) o.veils.push(c.a)
+        for (const c of items) if (c.kind === 'moved' && c.a > 0 && c.b > 0) o.routes.push({ a: c.a, b: c.b, color: COLOR.moved, alpha: 0.9, width: 2, ghost: true })
+      } else if (this.changeAt >= 0 && items[this.changeAt]) {
+        const c = items[this.changeAt]
+        for (const i of [c.a, c.b]) if (i > 0) o.rings.push({ i, color: c.how === 'added' ? COLOR.fresh : COLOR.ghost, alpha: 0.9 })
+        if (c.kind === 'moved' && c.a > 0 && c.b > 0) o.routes.push({ a: c.a, b: c.b, color: COLOR.moved, alpha: 0.9, width: 2, ghost: true })
+      }
+    }
+    if (this.why) {
+      for (const i of this.why.partners) o.rings.push({ i, color: COLOR.partner, alpha: 0.85 })
+      for (const i of this.why.compared ?? []) o.rings.push({ i, color: 0x22d3ee, alpha: 0.85, width: 1.5 })
+    }
+    // A request's route on the map, from stop to stop, wherever both ends have a card and no selection draws it already.
+    const rt = this.route
+    if (rt && !rt.gap && !(this.host.view === 'requests' && r.selected > 0 && endpointIn(this.host.requests()!, t.els[r.selected].id) === rt.endpoint)) {
+      const cards = rt.stops.map(s => this.stopCard(s)).filter(i => i > 0)
+      for (let j = 0; j + 1 < cards.length; j++) if (cards[j] !== cards[j + 1]) o.routes.push({ a: cards[j], b: cards[j + 1], color: 0x6ee7b7, alpha: 0.8, width: 2.5, side: 0 })
+    }
+    this.overlay = o
+    drawOverlay(r, this.host.cam, o)
+    const j = this.problemsJourney() ?? this.changesJourney() ?? this.requestJourney()
+    this.bar.show(j, j ? `${j.kind}|${j.title}|${j.stops.length}|${this.version}` : '')
+  }
+
+  /** What the overlay drew last frame, for checks. */
+  get drawn(): OverlayState { return this.overlay }
+}

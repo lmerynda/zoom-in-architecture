@@ -6,7 +6,16 @@
   <title>Zoom spike</title>
   <link rel="icon" href="data:," />
   <style>
-    :root { color-scheme: dark; --panel: rgba(13, 18, 28, 0.78); --line: rgba(148, 163, 184, 0.18); --text: #cbd5e1; --dim: #8a99b0; --faint: #7c8aa1;
+    :root { color-scheme: dark;
+      /*
+       * The palette is the map's (render.ts): a deep-ocean canvas, slate surfaces, ice-white text and
+       * a blue-grey for what is secondary. Chrome sits on the same ground, a step darker (the bar) or a
+       * step lighter (panels and menus), so canvas and chrome read as one drawing.
+       */
+      --canvas: #0d2130; --surface: #193747; --bar-bg: #0a1b27; --menu: #10293a; --rule: #234556;
+      --panel: rgba(19, 44, 58, 0.94); --line: rgba(170, 196, 208, 0.2); --text: #e7f6f8; --dim: #aac4d0; --faint: #93b1bf;
+      /* Source colours, shared by the code on the map and the reader. */
+      --syn-text: #d6e7ec; --syn-kw: #c5bef5; --syn-str: #9fe3b4; --syn-num: #f5c58a; --syn-ty: #8fd3ee;
       /*
        * One meaning per accent. Amber: what goes out (an outgoing arrow, a table written). Cyan: what
        * comes in. Violet: a call at runtime and the lines cited for it. Green: seen, a step, a table
@@ -14,51 +23,52 @@
        * to take, the current choice.
        */
       --out: #fbbf24; --in: #22d3ee; --runtime: #c4b5fd; --ok: #6ee7b7; --warn: #fca5a5; --feature: #f9a8d4;
-      --focus: #f8fafc; --act: #e2e8f0; --act-ink: #0b0f17; --sel: rgba(148, 163, 184, 0.16); }
+      --focus: #f8fafc; --act: #e7f6f8; --act-ink: #0d2130; --sel: rgba(170, 196, 208, 0.16); }
     * { box-sizing: border-box; }
     /* One focus ring for every control: 2 px white, at least 3:1 on every panel; rules below only move it inside. */
     :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #04060c; color: var(--text); font: 13px/1.4 'Segoe UI', Inter, system-ui, sans-serif; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: var(--canvas); color: var(--text); font: 13px/1.4 'Segoe UI', Inter, system-ui, sans-serif; }
     /* The map fills the window below the top bar; on wide screens the details column is beside it, not over it. */
     #stage { position: fixed; top: 0; left: 0; right: 0; bottom: 0; }
     #stage canvas { position: absolute; inset: 0; display: block; }
     .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(10px); }
     /* One row: the model, where you are, search, the view, colour by, help. Opaque, so nothing on the map runs under it. */
-    #top { position: fixed; top: 0; left: 0; right: 0; height: 52px; display: flex; gap: 10px; align-items: center; padding: 0 12px; background: #060910; border-bottom: 1px solid var(--line); z-index: 20; }
+    #top { position: fixed; top: 0; left: 0; right: 0; height: 52px; display: flex; gap: 10px; align-items: center; padding: 0 12px; background: var(--bar-bg); border-bottom: 1px solid var(--line); z-index: 20; }
     /* One button names the open model; its menu lists the others, so the bar stays one line. */
     #models { position: relative; padding: 3px; min-width: 0; }
     .model-current { background: none; border: 0; color: var(--text); font: inherit; font-weight: 600; padding: 5px 10px; border-radius: 7px; cursor: pointer; max-width: 22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .model-current::after { content: ' ▾'; color: var(--dim); font-weight: 400; }
-    .model-current:hover { background: rgba(148, 163, 184, 0.12); }
-    .model-menu { position: absolute; top: calc(100% + 6px); left: 0; min-width: 240px; max-height: 70vh; overflow: auto; padding: 6px; display: flex; flex-direction: column; gap: 1px; z-index: 30; background: #0b1220; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
+    .model-current:hover { background: rgba(170, 196, 208, 0.12); }
+    .model-menu { position: absolute; top: calc(100% + 6px); left: 0; min-width: 240px; max-height: 70vh; overflow: auto; padding: 6px; display: flex; flex-direction: column; gap: 1px; z-index: 30; background: var(--menu); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
     .model-menu[hidden] { display: none; }
     .model-menu .menu-head { font: 600 11px ui-monospace, Consolas, monospace; letter-spacing: 0.18em; text-transform: uppercase; color: var(--dim); padding: 8px 9px 4px; }
     .model-menu a { color: var(--dim); text-decoration: none; padding: 6px 9px; border-radius: 7px; white-space: nowrap; }
-    .model-menu a:hover { color: var(--text); background: rgba(148, 163, 184, 0.1); }
-    .model-menu a.on { color: var(--text); background: rgba(148, 163, 184, 0.16); }
-    .model-menu a.imported { color: #f1f5f9; }
+    .model-menu a:hover { color: var(--text); background: rgba(170, 196, 208, 0.1); }
+    .model-menu a.on { color: var(--text); background: rgba(170, 196, 208, 0.16); }
+    .model-menu a.imported { color: var(--text); }
     /* The open model's views sit with the lenses on the right: ways of looking at it, not other models. */
     /* In a narrow window the travel box gives way; the controls around it keep their size. */
-    #views, .lensbar, #models, #help { flex: none; white-space: nowrap; }
-    #travel { min-width: 0; flex: 0 1 220px; }
-    #views { display: flex; gap: 2px; padding: 3px; align-items: center; }
-    #views[hidden] { display: none; }
+    #views, #layout, .lensbar, #models, #help { flex: none; white-space: nowrap; }
+    #travel { min-width: 110px; flex: 0 1 220px; }
+    #views, #layout { display: flex; gap: 2px; padding: 3px; align-items: center; }
+    #views[hidden], #layout[hidden] { display: none; }
     .bar-label { color: var(--dim); font-size: 11px; padding: 0 4px 0 6px; }
     #views a { color: var(--dim); text-decoration: none; padding: 5px 9px; border-radius: 7px; white-space: nowrap; }
     #views a:hover { color: var(--text); }
     #views a.on { color: var(--act-ink); background: var(--act); font-weight: 600; }
     /* Architecture's layout, as mapped or by coupling: a menu beside the views, like Colour by. */
     .layoutbar { position: relative; display: inline-flex; }
-    .layout-current { background: rgba(148, 163, 184, 0.08); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 5px 10px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+    .layout-current { background: rgba(170, 196, 208, 0.08); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 5px 10px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
     .layout-current::after { content: ' ▾'; color: var(--dim); }
-    .layout-menu { position: absolute; top: calc(100% + 6px); left: 0; min-width: 150px; padding: 4px; display: flex; flex-direction: column; z-index: 30; background: #0b1220; }
+    .layout-menu { position: absolute; top: calc(100% + 6px); left: 0; min-width: 150px; padding: 4px; display: flex; flex-direction: column; z-index: 30; background: var(--menu); }
     .layout-menu[hidden] { display: none; }
-    #views .layout-menu a { padding: 6px 10px; border-radius: 6px; color: var(--text); background: none; font-weight: 400; }
-    #views .layout-menu a:hover, #views .layout-menu a:focus-visible { background: var(--sel); outline-offset: -2px; }
-    #views .layout-menu a.on { color: #f8fafc; font-weight: 600; background: none; }
-    /* The breadcrumb takes the room the bar has; long names give way, the place you are in last. */
-    #crumbs { flex: 1 1 auto; min-width: 0; display: flex; gap: 2px; align-items: center; overflow: hidden; white-space: nowrap; }
+    .layout-menu a { padding: 6px 10px; border-radius: 6px; color: var(--text); text-decoration: none; background: none; font-weight: 400; white-space: nowrap; }
+    .layout-menu a:hover, .layout-menu a:focus-visible { background: var(--sel); outline-offset: -2px; }
+    .layout-menu a.on { color: #f8fafc; font-weight: 600; background: none; }
+    /* The breadcrumb takes the room the bar has; long names give way, the place you are in last. It
+       keeps a share of its own, so the controls past it go behind More before it shrinks to nothing. */
+    #crumbs { flex: 1 1 auto; min-width: 160px; display: flex; gap: 2px; align-items: center; overflow: hidden; white-space: nowrap; }
     #crumbs button { background: none; border: 0; color: var(--dim); font: inherit; padding: 5px 6px; border-radius: 7px; cursor: pointer; min-width: 0; max-width: 18em; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
     #crumbs button + button::before { content: '›'; margin-right: 6px; color: var(--faint); }
     #crumbs button:hover { color: var(--text); }
@@ -67,34 +77,27 @@
     #crumbs button.here { flex: 0 0 auto; max-width: 22em; }
     #crumbs button:first-child { flex: 0 0 auto; }
     @media (max-width: 1099px) {
-      .bar-label, #travel kbd, #crumbs .provenance { display: none; }
-      #travel { flex: 0 0 auto; }
+      #top > .bar-label, #top > * > .bar-label, #travel kbd, #crumbs .provenance { display: none; }
+      #travel { flex: 0 0 auto; min-width: 0; }
       #models .model-current { max-width: 10em; }
     }
     /*
-     * A phone: the bar wraps instead of pushing its controls off the screen. First row the map,
-     * Search and Help; then where you are, once you are inside something; then the view and the
-     * lens. Everything stays reachable at 320 px; the map is framed below whatever height it takes.
+     * A phone, or 200% zoom: still one row. At the whole map the map's name; inside something, the
+     * place and its parent (‹), the map's name behind More. Search is an icon, and More holds the
+     * view, layout, lens and the rest (hud.ts BarFit).
      */
     @media (max-width: 899px) {
-      #top { height: auto; min-height: 52px; flex-wrap: wrap; gap: 4px 6px; padding: 6px 8px; }
-      #models { order: 1; flex: 1 1 0; }
+      #top { gap: 4px; padding: 0 6px; }
       #models .model-current { max-width: 100%; }
-      #travel { order: 2; padding: 6px 10px; }
-      #help { order: 3; }
-      #crumbs { order: 4; flex: 1 1 100%; }
-      #changes { order: 5; }
       /* At the whole map the one crumb repeats the map's name. */
       #crumbs:not(:has(button + button)) { display: none; }
-      #views { order: 5; flex: 1 1 auto; padding: 0; }
-      #views a { padding: 6px 7px; font-size: 13px; }
+      #crumbs { min-width: min(50vw, 300px); }
       #crumbs > button:not(:nth-last-of-type(-n+2)) { display: none; }
       #crumbs > button:nth-last-of-type(2) { flex: 0 1 auto; max-width: 40%; }
       #crumbs > button:nth-last-of-type(2)::before { content: '‹'; margin-right: 6px; color: var(--faint); }
       #crumbs > button.here { flex: 0 1 auto; min-width: 0; }
-      .lensbar { order: 6; margin-left: auto; }
-      /* The lens menu opens under the bar at the screen's right edge, wherever its button wrapped to. */
-      .lens-menu { position: fixed; top: calc(var(--bar, 52px) + 4px); right: 8px; left: auto; max-width: calc(100vw - 16px); }
+      #travel { font-size: 0; gap: 0; padding: 6px 10px; }
+      #travel::before { content: '⌕' / ''; font-size: 19px; line-height: 1; color: var(--text); }
     }
     #crumbs .provenance { flex: none; color: var(--dim); font: 11px ui-monospace, Consolas, monospace; padding: 0 8px 0 10px; border-left: 1px solid var(--line); margin-left: 6px; cursor: help; }
     #crumbs .provenance.stale { color: var(--warn); }
@@ -110,33 +113,72 @@
     .d-calltree .d-fold:hover, .d-calltree .d-fold:focus-visible { color: var(--text); background: rgba(251, 191, 36, 0.12); }
     .d-calltree .d-fold-gap { flex: none; width: 24px; }
     .d-calltree ul ul { margin-left: 6px; padding-left: 8px; border-left: 1px solid var(--line); }
-    #stats { left: 12px; bottom: 12px; padding: 10px 12px; white-space: pre; font: 11px/1.6 ui-monospace, 'Cascadia Mono', Consolas, monospace; color: #94a3b8; }
-    #minimap { right: 12px; bottom: 12px; width: 240px; height: 150px; cursor: crosshair; }
+    #stats { left: 12px; bottom: 12px; padding: 10px 12px; white-space: pre; font: 11px/1.6 ui-monospace, 'Cascadia Mono', Consolas, monospace; color: var(--dim); }
+    /*
+     * The map is the whole window under the bar. The inspector opens only for something: a
+     * selection, an arrow, a list, or the outline asked for from the bar. Wide or held sideways it is
+     * a column at the right over the map (--pw); upright and narrow (a phone) it is a bottom sheet.
+     * The minimap and the zoom control stand at the free map's foot, left of any column.
+     */
+    :root { --pw: clamp(280px, 26vw, 380px); --free-right: 12px; }
+    #zoombar { position: fixed; z-index: 11; right: var(--free-right); bottom: 12px; display: flex; align-items: center; gap: 2px; padding: 3px; background: var(--menu); border: 1px solid var(--line); border-radius: 8px; }
+    #zoombar button { background: none; border: 0; color: var(--text); font: inherit; min-width: 32px; height: 30px; padding: 0 8px; border-radius: 6px; cursor: pointer; }
+    #zoombar button:hover { background: var(--sel); }
+    #zoombar button:focus-visible { outline-offset: -2px; }
+    #zoombar .z-pct { min-width: 6ch; text-align: center; color: var(--dim); font: 11px ui-monospace, Consolas, monospace; }
+    body.reading #zoombar { display: none; }
+    #minimap { right: var(--free-right); bottom: 56px; width: 240px; height: 150px; cursor: crosshair; }
     #minimap { transition: opacity 0.3s; }
+    /* A phone has the breadcrumb and Back: a minimap there would cover a fifth of the map to say less. */
+    @media (max-width: 599px) { #minimap { display: none !important; } }
+    /* Resting on a crumb: that place among its siblings. */
+    .neighbourhood { z-index: 30; width: 280px; height: 150px; pointer-events: none; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+    .neighbourhood[hidden] { display: none; }
+    /* Holding Space: the view you will come back to. */
+    .overview-mark { position: fixed; z-index: 5; pointer-events: none; box-sizing: border-box; border: 2px solid #f8fafc; border-radius: 3px; box-shadow: 0 0 0 1px rgba(4, 6, 12, 0.8), 0 0 18px rgba(248, 250, 252, 0.35); }
+    .overview-mark[hidden] { display: none; }
+    .overview-mark span { position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -6px); white-space: nowrap; font-size: 11px; color: #f8fafc; background: rgba(4, 6, 12, 0.85); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
     /* Faded, its viewport still reads at 3:1. */
     #minimap.faint { opacity: 0.6; }
     #minimap.whole { visibility: hidden; }
     #minimap.faint:hover { opacity: 1; }
-    /* Narrow: the details are a bottom sheet over the map, the minimap steps aside while it is up. */
-    #details { left: 0; right: 0; bottom: 0; max-height: 45vh; overflow: auto; padding: 14px 16px 12px; border-radius: 10px 10px 0 0; z-index: 14; }
-    #details[hidden] { display: none; }
-    body:has(#details:not([hidden])) #minimap { display: none; }
-    /* Narrow, the sheet has a grip that folds it to a bar at the foot; folded, only the grip is there. */
-    .d-grip { display: flex; align-items: center; gap: 8px; position: sticky; top: -14px; z-index: 1; width: calc(100% + 32px); min-height: 46px; margin: -14px -16px 8px; padding: 0 16px; background: #0b1220; border: 0; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-    .d-grip b { font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-    .d-grip span { color: var(--dim); font-size: 13px; white-space: nowrap; flex: none; }
-    .d-grip i { margin-left: auto; flex: none; font-style: normal; font-size: 13px; color: #f1f5f9; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
-    .d-grip i::before { content: '▴ '; }
-    .d-grip[aria-expanded="true"] i::before { content: '▾ '; }
-    .d-grip[aria-expanded="true"] { min-height: 0; height: 0; padding: 0; border: 0; background: none; margin: -14px -16px 0; overflow: visible; justify-content: flex-end; }
-    .d-grip[aria-expanded="true"] b, .d-grip[aria-expanded="true"] span { display: none; }
-    .d-grip[aria-expanded="true"] i { position: absolute; top: 6px; right: 12px; background: #0b1220; min-height: 40px; min-width: 44px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; }
-    .d-grip[aria-expanded="true"]:focus-visible { outline: none; }
-    .d-grip[aria-expanded="true"]:focus-visible i { outline: 2px solid var(--focus); outline-offset: 2px; }
-    .d-grip:focus-visible { outline-offset: -3px; }
+    #details { left: 0; right: 0; bottom: 0; max-height: 50vh; overflow: auto; padding: 14px 16px 12px; border-radius: 10px 10px 0 0; z-index: 14; }
+    #details[hidden], #pinned[hidden] { display: none; }
+    #pinned { display: none; overflow: auto; padding: 14px 16px 12px; z-index: 14; }
+    /* Its tools at the head's top right: Pin (a wide screen compares two side by side) and Close. */
+    .d-head { position: relative; }
+    .d-tools { position: absolute; top: -4px; right: -6px; display: flex; gap: 2px; }
+    .d-head:has(.d-tools) h2 { padding-right: 64px; }
+    .d-tools button { min-width: 30px; height: 30px; background: none; border: 1px solid transparent; color: var(--dim); font: inherit; font-size: 15px; border-radius: 6px; cursor: pointer; }
+    .d-tools button:hover { color: var(--text); border-color: var(--line); }
+    #pinned .d-pinned-label { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); margin: -4px 0 8px; }
+    /*
+     * A phone: the sheet has three heights, folded to its head, half the screen and full. Its head
+     * stays on top as it scrolls, with the way in (Read code, Go in) and the buttons that raise and
+     * lower it; drag the head to move it. Folded, everything below the head is hidden.
+     */
+    @media (max-width: 599px), (max-width: 1099px) and (orientation: portrait) {
+      body:has(#details:not([hidden])) #zoombar { display: none; }
+      #minimap { display: none; }
+      #details.full { max-height: calc(100dvh - var(--bar, 52px) - 8px); }
+      #details.collapsed { max-height: 56px; overflow: hidden; }
+      #details.collapsed > :not(.d-grip) { visibility: hidden; }
+      #details:has(.d-grip-act) .d-actions .primary { display: none; }
+      .d-tools { display: none; }
+      .d-head:has(.d-tools) h2 { padding-right: 0; }
+    }
+    .d-grip { display: flex; align-items: center; gap: 6px; position: sticky; top: -14px; z-index: 1; width: calc(100% + 32px); min-height: 56px; margin: -14px -16px 8px; padding: 6px 10px 0 16px; background: var(--menu); border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; touch-action: none; cursor: grab; }
+    .d-grip::before { content: ''; position: absolute; top: 5px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: rgba(170, 196, 208, 0.45); }
+    .d-grip button { flex: none; min-height: 40px; min-width: 40px; background: none; border: 1px solid var(--line); color: var(--text); font: inherit; border-radius: 6px; cursor: pointer; }
+    .d-grip .d-grip-title { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 8px; border: 0; text-align: left; padding: 0; }
+    .d-grip-title b { font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 3ch; flex: 0 1 auto; }
+    .d-grip-title span { color: var(--dim); font-size: 13px; white-space: nowrap; flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    /* Open, the panel's own head names it just below: the head of the sheet keeps its buttons. */
+    #details:not(.collapsed) .d-grip-title > * { visibility: hidden; }
+    .d-grip .d-grip-act { background: var(--act); border-color: var(--act); color: var(--act-ink); font-weight: 600; padding: 0 12px; }
+    .d-grip button:disabled { opacity: 0.35; cursor: default; }
+    .d-grip button:focus-visible { outline-offset: -3px; }
     #details { scroll-padding-top: 56px; }
-    #details.collapsed { max-height: 46px; overflow: hidden; }
-    #details.collapsed > :not(.d-grip) { visibility: hidden; }
     .d-outline { margin-top: 12px; }
     .d-outline h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
     .d-outline ul { list-style: none; margin: 0; padding: 0; }
@@ -144,45 +186,67 @@
     .d-outline .d-rel:hover, .d-outline .d-rel:focus-visible { background: var(--sel); }
     .d-outline .d-rel:focus-visible, .d-rels button:focus-visible, .d-path button:focus-visible, #crumbs button:focus-visible { outline-offset: -2px; }
     .d-outline .d-rel span { color: var(--dim); font-size: 11px; }
-    /* Wide: a column of its own beside the map, the minimap at its foot. */
-    @media (min-width: 1100px) {
-      :root { --pw: clamp(360px, 25vw, 420px); }
-      #stage, #code { right: calc(var(--pw) + 24px) !important; }
-      #details { left: auto; top: 64px; right: 12px; bottom: 174px; width: var(--pw); box-sizing: border-box; max-height: none; border-radius: 10px; }
-      /* With the minimap away (the whole map in view, or reading), the column runs to the foot. */
-      body:has(#minimap.whole) #details, body.reading #details { bottom: 12px; }
-      #details[hidden] { display: block; }
-      #minimap { width: var(--pw); height: 150px; }
-      body:has(#details:not([hidden])) #minimap { display: block; }
-      .reader { right: calc(var(--pw) + 24px) !important; }
+    /* Wide, or a short screen held sideways (200% zoom): a column at the right, over the map. */
+    @media (min-width: 1100px), (min-width: 600px) and (orientation: landscape) {
+      body:has(#details:not([hidden])) { --free-right: calc(var(--pw) + 24px); }
+      #details { left: auto; top: calc(var(--bar, 52px) + 12px); right: 12px; bottom: 12px; width: var(--pw); box-sizing: border-box; max-height: none; border-radius: 10px; }
       #details.collapsed { max-height: none; overflow: auto; }
       #details.collapsed > :not(.d-grip) { visibility: visible; }
       .d-grip { display: none; }
+      .reader { right: var(--free-right) !important; }
+      #thumb-back { display: none; }
     }
+    /* Pinned beside it, two can be compared: on a screen wide enough for both and some map. */
+    @media (min-width: 1100px) {
+      #pinned:not([hidden]) { display: block; top: calc(var(--bar, 52px) + 12px); bottom: 12px; right: calc(var(--pw) + 24px); width: var(--pw); }
+      body:has(#pinned:not([hidden])) { --free-right: calc(2 * var(--pw) + 36px); }
+    }
+    @media (max-width: 1099px) { .d-pin { display: none; } }
+    /* A small or short screen (200% zoom) keeps its map for the map: the breadcrumb and Fit find the way. */
+    @media (max-width: 899px), (max-height: 600px) { #minimap { display: none; } }
+    @media (pointer: coarse) { #zoombar { display: none; } }
+    /* Back, under the thumb on a phone: at the foot, riding above the sheet when it is up. */
+    #thumb-back { position: fixed; z-index: 15; left: 8px; bottom: calc(var(--sheet, 0px) + 10px); min-width: 44px; min-height: 44px; font-size: 22px; line-height: 1; background: var(--menu); border: 1px solid rgba(170, 196, 208, 0.35); color: var(--text); border-radius: 22px; cursor: pointer; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
+    #thumb-back[hidden] { display: none; }
+    body.reading #thumb-back { display: none; }
     .d-head { display: flex; flex-direction: column; gap: 6px; }
     .d-back { align-self: flex-start; min-height: 32px; background: none; border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
     .d-back:hover { border-color: rgba(226, 232, 240, 0.5); }
-    .d-kind { align-self: flex-start; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text); background: rgba(148, 163, 184, 0.2); border-radius: 4px; padding: 2px 7px; font-weight: 700; }
-    #details h2:focus { outline: none; }
-    body.kbd #details h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-    #details h2 { margin: 0; font-size: 19px; color: #f1f5f9; font-weight: 650; }
+    .d-follow { align-self: flex-start; min-height: 32px; margin-top: 4px; background: var(--runtime); color: #0b0f17; border: 0; border-radius: 6px; font: inherit; font-size: 13px; font-weight: 650; padding: 4px 12px; cursor: pointer; }
+    .d-follow:hover, .d-follow:focus-visible { background: #ddd6fe; }
+    .d-kind { align-self: flex-start; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text); background: rgba(170, 196, 208, 0.2); border-radius: 4px; padding: 2px 7px; font-weight: 700; }
+    :is(#details, #pinned) h2:focus { outline: none; }
+    body.kbd :is(#details, #pinned) h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    :is(#details, #pinned) h2 { margin: 0; font-size: 19px; color: var(--text); font-weight: 650; }
     .d-path { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 6px; }
     .d-path button, .d-rels button { background: none; border: 0; color: var(--dim); font: inherit; padding: 2px 4px; cursor: pointer; border-radius: 5px; }
-    .d-path button + button::before { content: '›'; margin-right: 6px; color: #334155; }
-    .d-path button:hover, .d-rels button:hover { color: var(--text); background: rgba(148, 163, 184, 0.1); }
+    .d-path button + button::before { content: '›'; margin-right: 6px; color: #2f5164; }
+    .d-path button:hover, .d-rels button:hover { color: var(--text); background: rgba(170, 196, 208, 0.1); }
     .d-tags { display: flex; flex-wrap: wrap; gap: 5px; margin: 10px 0 4px; }
-    .d-tags span { font-size: 11px; color: #cbd5e1; border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
+    .d-tags span { font-size: 11px; color: var(--syn-text); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
     .d-tags span.feat { color: var(--feature); border-color: rgba(249, 168, 212, .45); }
-    #details p { color: #94a3b8; margin: 10px 0 4px; line-height: 1.5; }
-    #details p.d-missed { color: var(--warn); font-size: 13px; border-left: 2px solid rgba(252, 165, 165, 0.5); padding-left: 8px; }
+    :is(#details, #pinned) p { color: var(--dim); margin: 10px 0 4px; line-height: 1.5; }
+    :is(#details, #pinned) p.d-missed { color: var(--warn); font-size: 13px; border-left: 2px solid rgba(252, 165, 165, 0.5); padding-left: 8px; }
     .d-file { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
     .d-filepath { font: 11px/1.4 ui-monospace, Consolas, monospace; color: var(--text); overflow-wrap: anywhere; }
     .d-facts { color: var(--dim); font-size: 11px; }
-    .d-actions { display: flex; gap: 6px; margin-top: 6px; }
-    .d-actions button { background: rgba(148, 163, 184, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
+    .d-actions { display: flex; gap: 6px; margin-top: 10px; }
+    /* Under the name: its technology, or a file's path. */
+    .d-head .d-sub { color: var(--dim); font-size: 13px; margin: 0; }
+    .d-head .d-filepath { color: var(--dim); }
+    /* One line on what it does; More shows the rest. */
+    :is(#details, #pinned) p.d-desc, #pinned p.d-desc { margin: 8px 0 0; color: var(--syn-text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    :is(#details, #pinned) p.d-desc.open, #pinned p.d-desc.open { display: block; }
+    .d-more-text { background: none; border: 0; padding: 2px 0; color: var(--text); font: inherit; font-size: 11px; text-decoration: underline dotted; cursor: pointer; }
+    /* Its counts in one row: files (or lines), the cards that use it, the cards it uses. */
+    .d-stats { display: flex; margin: 12px 0 2px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .d-stats span { flex: 1 1 0; padding: 7px 4px; color: var(--dim); font-size: 11px; text-align: center; }
+    .d-stats span + span { border-left: 1px solid var(--line); }
+    .d-stats b { display: block; color: var(--text); font-size: 15px; font-weight: 650; }
+    .d-actions button { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
     .d-actions button.primary { background: var(--act); border-color: var(--act); color: var(--act-ink); font-weight: 600; }
     .d-actions button:hover { filter: brightness(1.15); }
-    #details p.d-rank { color: #f1f5f9; font-size: 13px; margin: 8px 0 0; }
+    :is(#details, #pinned) p.d-rank { color: var(--text); font-size: 13px; margin: 8px 0 0; }
     .d-rels { margin-top: 14px; }
     .d-rels h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; }
     .d-rels.out h3, .d-rels.out i { color: var(--out); }
@@ -190,19 +254,26 @@
     .d-rels ul { list-style: none; margin: 0; padding: 0; }
     /* A relation row: arrow, name and tag on the first line; what it reaches on the next, up to two
        lines; its Inspect and cited-lines buttons below that, all aligned at the name. */
-    .d-rels li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; border-radius: 6px; padding-bottom: 3px; }
+    .d-rels li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 0 6px; border-radius: 6px; padding-bottom: 3px; }
+    .d-rels li > .d-rel { grid-column: 1; grid-row: 1; }
+    .d-rels li > .d-inspect { grid-column: 2; grid-row: 1; margin-right: 4px; }
+    .d-rels li > .d-cite { grid-column: 1 / -1; justify-self: start; margin-left: 28px; }
+    .d-rels li > .d-ev, .d-rels li > .d-why { grid-column: 1 / -1; }
+    /* The row whose wire is lit on the map (hovered or focused). */
+    .d-rels li.hot { background: var(--sel); }
     .d-rels li.on { background: rgba(251, 191, 36, 0.14); }
     .d-rels.in li.on { background: rgba(34, 211, 238, 0.12); }
     .d-rels .d-rel { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 1px 8px; align-items: baseline; text-align: left; padding: 4px 6px 1px; flex: 1 1 100%; min-width: 0; }
     .d-rels i { font-style: normal; }
     .d-rels .d-rel > i { grid-column: 1; }
-    .d-rels b { color: #e2e8f0; font-weight: 600; grid-column: 2; min-width: 0; overflow-wrap: anywhere; }
+    .d-rels b { color: var(--text); font-weight: 600; grid-column: 2; min-width: 0; overflow-wrap: anywhere; }
     .d-rels .d-rel > .d-seen-tag { grid-column: 3; grid-row: 1; }
     .d-rels .d-rel > span { grid-column: 2 / 4; color: var(--dim); font-size: 13px; line-height: 1.4; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
     .d-rels .d-cite, .d-rels .d-inspect { color: var(--text); font-size: 13px; padding: 3px 8px; min-height: 24px; flex: none; border: 1px solid var(--line); border-radius: 6px; margin: 3px 0 2px; }
     .d-rels .d-cite::after { content: ' ▸'; color: var(--dim); }
     .d-rels .d-cite[aria-expanded="true"]::after { content: ' ▾'; }
-    .d-rels li > .d-inspect { margin-left: 28px; }
+    .d-rels .d-inspect::after { content: " ›"; color: var(--dim); }
+    .d-rels .d-inspect { white-space: nowrap; }
 
     .d-rels .d-inspect:hover { color: var(--text); }
     .d-rels .d-cite[aria-expanded="true"] { color: var(--text); }
@@ -213,16 +284,15 @@
     .d-steps li.beside { opacity: 0.8; }
     .d-steps li.beside b { font-weight: 500; }
     .d-steps .d-rel { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; background: none; border: 0; color: var(--text); font: inherit; padding: 3px 6px; border-radius: 5px; cursor: pointer; }
-    .d-steps .d-rel:hover { background: rgba(148, 163, 184, 0.1); }
+    .d-steps .d-rel:hover { background: rgba(170, 196, 208, 0.1); }
     .d-steps .d-rel span { color: var(--dim); font-size: 11px; }
     /* A picked arrow: each relation it carries, its kind, what it names, the lines that make it. */
-    .d-edge li { flex-direction: column; align-items: stretch; padding: 2px 0 6px; border-bottom: 1px solid rgba(148, 163, 184, 0.08); }
+    .d-edge li { padding: 2px 0 6px; border-bottom: 1px solid rgba(170, 196, 208, 0.08); }
     .d-edge li.k-runtime i { color: #c4b5fd; }
-    .d-edge .d-rel { flex: none; }
     .d-edge li.k-types b { font-weight: 500; color: var(--text); }
     .d-why { display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: baseline; padding: 0 6px 0 28px; font-size: 11px; }
     .d-kindtag { color: var(--dim); }
-    #details p.d-run { margin: 2px 0 6px; color: var(--dim); font-size: 11px; font: 11px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+    :is(#details, #pinned) p.d-run { margin: 2px 0 6px; color: var(--dim); font-size: 11px; font: 11px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
     .d-tables { margin-top: 12px; }
     .d-tables h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ok); }
     .d-tables ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
@@ -249,47 +319,79 @@
     #details { overflow-x: hidden; }
     .d-why .cite, .d-why .d-names, .d-edge b, .d-filepath { max-width: 100%; min-width: 0; overflow-wrap: anywhere; text-align: left; }
     /* What the project's own tests showed: green when seen, light red when not. */
-    #details p.d-seen { margin: 8px 0 0; padding-left: 8px; border-left: 2px solid rgba(110, 231, 183, 0.6); color: var(--ok); font-size: 13px; line-height: 1.5; }
-    #details p.d-seen.none { border-left-color: rgba(252, 165, 165, 0.6); color: var(--warn); }
+    :is(#details, #pinned) p.d-seen { margin: 8px 0 0; padding-left: 8px; border-left: 2px solid rgba(110, 231, 183, 0.6); color: var(--ok); font-size: 13px; line-height: 1.5; }
+    :is(#details, #pinned) p.d-seen.none { border-left-color: rgba(252, 165, 165, 0.6); color: var(--warn); }
     .d-seen-tag { font-style: normal; font-size: 11px; color: var(--ok); flex: none; }
     .d-seen-tag.none { color: var(--warn); }
     .d-seen-tag.outside { color: var(--dim); }
     .d-none { color: var(--dim); font-size: 11px; padding: 2px 6px; }
     #code { position: fixed; top: 0; left: 0; right: 0; bottom: 0; pointer-events: none; overflow: hidden; }
-    .code { position: absolute; overflow: hidden; background: rgba(3, 6, 12, 0.7); border-radius: 6px; }
+    .code { position: absolute; overflow: hidden; background: rgba(6, 22, 32, 0.8); border-radius: 6px; }
     .code[hidden] { display: none; }
-    .code-cap { position: absolute; padding: 4px 10px; border-radius: 6px; background: rgba(9, 12, 20, 0.92); border: 1px solid var(--line); color: var(--text); font: 13px ui-monospace, Consolas, monospace; white-space: nowrap; }
+    /* The one caption: the file the screen offers to read, where in it, and Read file. It takes the pointer; the code under it does not. */
+    .code-cap { position: absolute; z-index: 2; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px); padding: 3px 4px 3px 10px; border-radius: 8px; background: rgba(15, 35, 49, 0.94); border: 1px solid var(--line); color: var(--text); font: 13px ui-monospace, Consolas, monospace; white-space: nowrap; pointer-events: auto; overflow: hidden; }
     .code-cap[hidden] { display: none; }
+    .code-cap .cap-path { overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; min-width: 0; }
+    .code-cap .cap-at { color: var(--dim); flex: none; }
+    .code-cap .cap-read { flex: none; background: #f8fafc; color: #0b1220; border: 0; border-radius: 6px; padding: 4px 10px; font: 600 13px 'Segoe UI', system-ui, sans-serif; cursor: pointer; }
+    .code-cap .cap-read kbd { font: 11px ui-monospace, Consolas, monospace; margin-left: 6px; padding: 0 4px; border: 1px solid rgba(11, 18, 32, 0.35); border-radius: 4px; }
+    /* The wheel's push past the end of a reading column, toward reading: a bar filling along the caption's foot. */
+    .code-cap .cap-press { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: #f8fafc; transform-origin: 0 0; transform: scaleX(var(--press, 0)); }
+    .code-cap.pressing .cap-at::after { content: ' · keep scrolling to read'; color: var(--text); }
+    @media (pointer: coarse) { .code-cap .cap-read { min-height: 44px; padding: 0 14px; } .code-cap .cap-read kbd { display: none; } }
+    /* A reading column: one column at reading size, numbers in a gutter locked to the view's left edge. */
+    .code-read { position: absolute; overflow: hidden; background: rgba(3, 6, 12, 0.86); border-radius: 6px; }
+    .code-read[hidden] { display: none; }
+    .code-read .code-lines, .code-read .code-gut { position: absolute; font-family: ui-monospace, Consolas, monospace; color: #cbd5e1; white-space: pre; }
+    .code-read .code-lines span { display: block; padding-right: 2ch; }
+    .code-read .code-lines i { display: none; }
+    .code-read .code-lines em { font-style: normal; }
+    .code-read .code-lines .kw { color: #c4b5fd; } .code-read .code-lines .str { color: #86efac; } .code-read .code-lines .com { color: #8a99b0; font-style: italic; } .code-read .code-lines .num { color: #fdba74; } .code-read .code-lines .ty { color: #7dd3fc; }
+    .code-read .code-lines .mark { background: rgba(34, 211, 238, 0.07); }
+    .code-read .code-lines .cited { background: rgba(196, 181, 253, 0.16); }
+    .code-read .code-lines span b { margin-left: 2ch; padding: 0 0.6ch; font-weight: 600; font-size: 0.8em; color: #67e8f9; border: 1px solid rgba(34, 211, 238, 0.5); border-radius: 4px; }
+    .code-read .code-lines .cited b { color: var(--runtime); border-color: rgba(196, 181, 253, 0.6); }
+    .code-read .code-gut { background: rgba(5, 8, 14, 0.96); color: var(--faint); text-align: right; box-sizing: border-box; padding-right: 1ch; border-right: 1px solid rgba(148, 163, 184, 0.14); }
+    .code-read .code-gut span { display: block; position: relative; }
+    .code-read .code-gut .cited { color: #cbd5e1; box-shadow: inset 3px 0 var(--runtime); }
+    /* A cited line's glyph: the arrow it is evidence for, a click away (→ from this file, ← into it). */
+    .code-read .code-gut .cite { position: absolute; left: 0.4ch; top: 0; font-weight: 700; color: var(--runtime); cursor: pointer; pointer-events: auto; }
+    .code-read .code-gut .cite + .cite { left: 1.6ch; }
+    .code-read .code-gut .cite:hover { color: #f8fafc; }
+    /* Unfolding from the miniature: the column opens out from the line under the pointer. */
+    .code-read.unfold { animation: unfold 0.24s cubic-bezier(.2, .7, .2, 1); }
+    @keyframes unfold { from { clip-path: inset(max(0px, calc(var(--a) - 14px)) 0 calc(100% - var(--a) - 14px) 0); opacity: 0.5; } to { clip-path: inset(0); opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .code-read.unfold { animation: none; } }
     /* Both are laid out at 16 px from the card's top-left and scaled; columns sit where the code view puts them. */
     .code pre, .code canvas { position: absolute; left: 0; top: 0; margin: 0; transform-origin: 0 0; }
     .code pre[hidden] { display: none; }
-    .code pre { font: 16px/1.45 ui-monospace, Consolas, monospace; color: #cbd5e1; }
+    .code pre { font: 16px/1.45 ui-monospace, Consolas, monospace; color: var(--syn-text); }
     .code pre div { position: absolute; overflow: hidden; }
     .code pre span { display: block; white-space: pre; }
     .code pre i { font-style: normal; color: var(--faint); margin-right: 1ch; }
     .code pre em { font-style: normal; }
-    .code pre .kw { color: #c4b5fd; }
-    .code pre .str { color: #86efac; }
+    .code pre .kw { color: var(--syn-kw); }
+    .code pre .str { color: var(--syn-str); }
     .code pre .com { color: var(--dim); font-style: italic; }
-    .code pre .num { color: #fdba74; }
-    .code pre .ty { color: #7dd3fc; }
+    .code pre .num { color: var(--syn-num); }
+    .code pre .ty { color: var(--syn-ty); }
     /* Lines the graph marked: a cyan edge and their kind; lines a link cites: violet, their numbers lightened to read on it. */
     .code pre .mark { box-shadow: inset 3px 0 #22d3ee; background: rgba(34, 211, 238, 0.07); }
     .code pre span b { margin-left: 2ch; padding: 0 0.6ch; font-weight: 600; font-size: 0.8em; color: #67e8f9; border: 1px solid rgba(34, 211, 238, 0.5); border-radius: 4px; }
     .code pre .cited { background: rgba(196, 181, 253, 0.16); box-shadow: inset 3px 0 var(--runtime); }
     .code pre .cited b { color: var(--runtime); border-color: rgba(196, 181, 253, 0.6); }
-    .code pre .cited i, .reader pre .cited i { color: #cbd5e1; }
+    .code pre .cited i, .reader pre .cited i { color: var(--syn-text); }
     .d-ev { flex-basis: 100%; margin: 0 0 6px 22px; display: flex; flex-direction: column; gap: 4px; }
     .d-ev > div { border-left: 2px solid var(--line); padding: 1px 0 1px 8px; }
     .d-ev .at { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 11px; color: var(--dim); font-family: ui-monospace, Consolas, monospace; }
     .d-ev .at .cite { background: none; border: 0; padding: 0; font: inherit; color: var(--runtime); cursor: pointer; text-decoration: underline dotted; }
     .d-ev .at .cite:hover { color: #fff; }
-    .d-ev pre { margin: 1px 0 0; font: 11px/1.45 ui-monospace, Consolas, monospace; color: #cbd5e1; white-space: pre; overflow-x: auto; }
+    .d-ev pre { margin: 1px 0 0; font: 11px/1.45 ui-monospace, Consolas, monospace; color: var(--syn-text); white-space: pre; overflow-x: auto; }
     .d-ev .stale { border-left-color: rgba(252, 165, 165, 0.6); }
     .d-ev em { display: block; font-size: 11px; color: var(--warn); }
     .d-hint { margin-top: 12px; color: var(--faint); font-size: 11px; }
     /* The controls a newcomer needs first: readable (AA contrast), not small print. */
-    #help { background: rgba(148, 163, 184, 0.08); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 5px 12px; border-radius: 8px; cursor: pointer; }
+    #help { background: rgba(170, 196, 208, 0.08); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 5px 12px; border-radius: 8px; cursor: pointer; }
     #help:hover { border-color: rgba(226, 232, 240, 0.5); }
     #stage canvas:focus { outline: none; }
     /* The map's ring shows once a key has been used, not after a click, and runs below the top bar. */
@@ -311,7 +413,7 @@
       .d-rels .d-cite, .d-rels .d-inspect, .d-more, .d-actions button, .d-path button, #welcome .chips button { min-height: 36px; }
       .reader-rail button::before { content: ''; position: absolute; inset: -10px -8px; }
     }
-    #welcome { position: fixed; z-index: 12; left: 12px; bottom: 12px; width: min(520px, calc(100vw - 24px)); padding: 12px 14px; background: rgba(9, 12, 20, 0.95); border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 10px; font-size: 13px; color: var(--text); }
+    #welcome { position: fixed; z-index: 12; left: 12px; bottom: 12px; width: min(380px, calc(100vw - 24px)); padding: 14px 16px; background: rgba(15, 35, 49, 0.95); border: 1px solid rgba(170, 196, 208, 0.35); border-radius: 10px; font-size: 13px; color: var(--text); }
     #welcome[hidden] { display: none; }
     /* The welcome stands where the arrow legend would: the legend waits until it is put away. */
     body:has(#welcome:not([hidden])) #arrows { display: none; }
@@ -321,13 +423,18 @@
     @media (max-width: 1099px) { #welcome { z-index: 16; bottom: 58px; max-height: calc(100vh - var(--bar, 52px) - 70px); overflow: auto; } }
     #welcome p { margin: 0 0 8px; line-height: 1.5; }
     #welcome p b { color: #f8fafc; }
-    #welcome .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
-    #welcome .chips span { color: var(--dim); font-size: 13px; }
-    #welcome .chips button { background: none; border: 1px solid rgba(249, 168, 212, 0.45); color: var(--feature); border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 13px; cursor: pointer; }
-    #welcome .chips button:hover { background: rgba(249, 168, 212, 0.14); }
-    #welcome .ok { background: var(--act); border: 0; color: var(--act-ink); font: inherit; font-weight: 600; padding: 4px 14px; border-radius: 6px; cursor: pointer; }
+    #welcome .w-counts { color: var(--dim); font-size: 13px; }
+    #welcome .w-question { margin: 4px 0 4px; font-size: 19px; font-weight: 650; color: #f8fafc; line-height: 1.3; }
+    #welcome .w-promise { color: var(--text); }
+    #welcome .follow { display: block; width: 100%; margin: 4px 0 10px; background: var(--runtime); color: #0b0f17; border: 0; border-radius: 8px; padding: 9px 14px; font: inherit; font-size: 15px; font-weight: 650; cursor: pointer; text-align: left; }
+    #welcome .follow:hover, #welcome .follow:focus-visible { background: #ddd6fe; }
+    #welcome .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+    #welcome .chips button { background: none; border: 1px solid rgba(170, 196, 208, 0.45); color: var(--text); border-radius: 6px; padding: 4px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+    #welcome .chips button:hover { background: rgba(170, 196, 208, 0.14); }
+    #welcome .w-tip { margin: 0; color: var(--dim); font-size: 11px; }
+    @media (max-width: 699px) { #welcome .w-counts, #welcome .w-tip { display: none; } #welcome .w-question { font-size: 15px; } #welcome { padding: 10px 12px; } }
     /* What the arrows are, at the map's foot. */
-    #arrows { position: fixed; z-index: 11; left: 12px; bottom: 12px; display: flex; align-items: center; gap: 12px; padding: 5px 10px; background: #090c14; border: 1px solid var(--line); border-radius: 8px; font-size: 11px; color: var(--dim); }
+    #arrows { position: fixed; z-index: 11; left: 12px; bottom: 12px; display: flex; align-items: center; gap: 12px; padding: 5px 10px; background: var(--menu); border: 1px solid var(--line); border-radius: 8px; font-size: 11px; color: var(--dim); }
     #arrows[hidden] { display: none; }
     #arrows .a-head { color: var(--text); font-weight: 600; }
     #arrows .a-toggle { display: none; }
@@ -338,11 +445,11 @@
       #arrows .a-toggle::after { content: ' ▸'; color: var(--dim); }
       #arrows.open .a-toggle::after { content: ' ▾'; }
     }
-    #arrows span[class^="a-"]:not(.a-head)::before { content: ''; display: inline-block; width: 22px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 2px solid #8193bd; }
+    #arrows span[class^="a-"]:not(.a-head)::before { content: ''; display: inline-block; width: 22px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 2px solid #86a6b8; }
     #arrows .a-runtime::before { border-top-color: #c4b5fd !important; }
     #arrows .a-types::before { border-top-style: dotted !important; }
     #arrows .a-unseen::before { border-top-color: #c4b5fd !important; border-top-style: dashed !important; }
-    #arrows .a-problem::before { border-top: 2px solid #8193bd !important; box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.55); }
+    #arrows .a-problem::before { border-top: 2px solid #86a6b8 !important; box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.55); }
     /* Problems (problems.ts): a folded list under the outline, and a note above a problem's arrow. Warning red, as on the map. */
     .d-problems { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
     .d-problems > summary { cursor: pointer; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #fda4af; padding: 6px 0; list-style-position: inside; }
@@ -350,7 +457,7 @@
     .d-problems h4 { margin: 10px 0 2px; font-size: 11px; font-weight: 600; color: var(--text); }
     .d-problems ul { list-style: none; margin: 0; padding: 0; }
     .d-problems .d-rel { display: flex; flex-direction: column; gap: 1px; width: 100%; text-align: left; background: none; border: 0; border-left: 2px solid rgba(244, 63, 94, 0.65); color: var(--text); font: inherit; padding: 4px 8px; margin: 2px 0; cursor: pointer; overflow-wrap: anywhere; }
-    .d-problems .k-coupling .d-rel { border-left-color: rgba(148, 163, 184, 0.5); }
+    .d-problems .k-coupling .d-rel { border-left-color: rgba(170, 196, 208, 0.5); }
     .d-problems .d-rel:hover, .d-problems .d-rel:focus-visible { background: rgba(244, 63, 94, 0.12); }
     .d-problems .d-rel:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .d-problems .d-rel span { color: var(--dim); font-size: 11px; }
@@ -360,25 +467,30 @@
     .d-problem p { margin: 4px 0 0; font-size: 12px; line-height: 1.45; }
     .d-problem p.d-ring { color: var(--dim); }
     .d-problem-nav { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .d-problem-nav button { background: rgba(148, 163, 184, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
+    .d-problem-nav button { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
     .d-problem-nav button:hover { filter: brightness(1.15); }
     .d-problem-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .d-edge li.d-flagged { border-left: 3px solid #f43f5e; background: rgba(244, 63, 94, 0.07); }
     .d-edge li.d-flagged .d-flag { color: #fda4af; font-style: normal; font-size: 11px; }
-    #arrows button { background: rgba(148, 163, 184, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 2px 8px; border-radius: 6px; cursor: pointer; }
+    #arrows button { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 2px 8px; border-radius: 6px; cursor: pointer; }
     body.reading #arrows { display: none; }
-    @media (max-width: 1099px) { #arrows { bottom: 58px; } body:has(#details:not([hidden]):not(.outline)) #arrows { display: none; } }
+    /* A phone: the legend keeps beside Back at the foot, and steps away while the sheet is up. */
+    @media (max-width: 599px), (max-width: 1099px) and (orientation: portrait) { body:has(#thumb-back:not([hidden])) #arrows { left: 60px; max-width: calc(100vw - 68px); } body:has(#details:not([hidden])) #arrows { display: none; } }
+    /* A middle-sized window with the inspector open keeps its strip of map for the map: legend and minimap step aside until it closes. */
+    @media (max-width: 1099px) { body:has(#details:not([hidden])) :is(#arrows, #minimap) { display: none; } }
+    /* Two panels side by side, comparing: the same, at any width. */
+    body:has(#pinned:not([hidden])) :is(#arrows, #minimap) { display: none; }
     /* No map to show: why, and the maps there are. */
     #failed { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; }
     #failed[hidden] { display: none; }
-    #failed h2 { margin: 0; color: #f1f5f9; font-weight: 600; }
+    #failed h2 { margin: 0; color: var(--text); font-weight: 600; }
     #failed p { margin: 0; color: var(--dim); }
     #failed .maps { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 720px; margin-top: 8px; }
-    #failed a { color: #f1f5f9; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; text-decoration: none; }
-    #empty { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #b6c2d3; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; font-size: 13px; display: flex; gap: 12px; align-items: center; }
+    #failed a { color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; text-decoration: none; }
+    #empty { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #c3d8e0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; font-size: 13px; display: flex; gap: 12px; align-items: center; }
     #empty button { background: var(--act); border: 0; color: var(--act-ink); font: inherit; font-weight: 600; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
     /* Reading a file: one column of code over the map, left of the details panel. */
-    .reader { position: fixed; z-index: 15; top: calc(var(--bar, 52px) + 12px); left: 12px; right: 12px; bottom: 12px; display: flex; flex-direction: column; background: #05080e; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+    .reader { position: fixed; z-index: 15; top: calc(var(--bar, 52px) + 12px); left: 12px; right: 12px; bottom: 12px; display: flex; flex-direction: column; background: var(--canvas); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
     .reader[hidden] { display: none; }
     /* A phone: the reader takes the screen under the bar; its header wraps so the file's name and line, and Copy, keep their own rows. */
     @media (max-width: 899px) {
@@ -406,34 +518,42 @@
       .reader .reader-actions button { font-size: 0; min-width: 44px; min-height: 44px; padding: 0; }
       .reader .reader-copy::before { content: '⧉' / ''; font-size: 19px; }
       .reader .reader-copy.copied::before { content: '✓' / ''; color: var(--ok); }
-      .reader .reader-close::before { content: '✕' / ''; font-size: 15px; }
+      .reader .reader-close::before { content: 'Map' / ''; font-size: 13px; padding: 0 8px; }
     }
-    @media (max-width: 1099px) { body.reading #details { display: none; } }
+    @media (max-width: 599px), (max-width: 1099px) and (orientation: portrait) { body.reading #details { display: none; } }
     .reader-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
     .reader-names { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-    .reader-title { font-weight: 650; color: #f1f5f9; font-size: 15px; white-space: nowrap; }
+    .reader-title { font-weight: 650; color: var(--text); font-size: 15px; white-space: nowrap; }
     .reader-where { color: var(--dim); font: 13px ui-monospace, Consolas, monospace; display: flex; min-width: 0; white-space: nowrap; }
     /* The folders take only the room the file's name and line leave; the name gives way last. */
     .reader-where .rw-path { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .reader-where .rw-file { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .reader-where .rw-line { flex: none; }
-    .reader-head button { background: rgba(148, 163, 184, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 4px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+    .reader-head button { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 4px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
     .reader-head .reader-back { background: none; border: 0; color: #f8fafc; padding: 4px 0; }
     .reader-actions { display: flex; gap: 6px; }
     .reader-body { position: relative; flex: 1; min-height: 0; display: flex; }
     .reader-scroll { flex: 1; overflow: auto; }
     .reader-scroll:focus-visible { outline-offset: -2px; }
     body:not(.kbd) .reader-scroll:focus-visible { outline: none; }
-    .reader pre { margin: 0; padding: 8px 0 40vh; font: 13px/20px ui-monospace, Consolas, monospace; color: #cbd5e1; user-select: text; }
-    .reader pre span { display: block; white-space: pre; padding: 0 16px 0 8px; }
+    .reader pre { margin: 0; padding: 8px 0 40vh; font: 15px/22px ui-monospace, Consolas, monospace; color: var(--syn-text); user-select: text; }
+    .reader pre span { display: block; position: relative; white-space: pre; padding: 0 16px 0 34px; }
+    /* A cited line's glyph in the gutter's margin: the arrow it is evidence for (→ from this file, ← into it). */
+    .reader pre .cite { position: absolute; top: 1px; width: 14px; height: 20px; padding: 0; border: 0; background: none; color: var(--runtime); font: 700 13px/20px ui-monospace, Consolas, monospace; cursor: pointer; user-select: none; }
+    .reader pre .cite:hover, .reader pre .cite:focus-visible { color: #f8fafc; }
+    /* Says once that the wheel now scrolls the code, then goes. */
+    .reader-hint { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); padding: 6px 12px; border-radius: 8px; background: var(--menu); border: 1px solid rgba(170, 196, 208, 0.35); color: var(--text); font: 13px 'Segoe UI', system-ui, sans-serif; pointer-events: none; white-space: nowrap; animation: hintin 0.18s ease; }
+    .reader-hint[hidden] { display: none; }
+    @keyframes hintin { from { opacity: 0; transform: translate(-50%, -4px); } }
+    @media (prefers-reduced-motion: reduce) { .reader-hint { animation: none; } }
     .reader pre i { font-style: normal; color: var(--faint); margin-right: 2ch; user-select: none; }
     .reader pre em { font-style: normal; }
-    .reader pre .kw { color: #c4b5fd; } .reader pre .str { color: #86efac; } .reader pre .com { color: #8a99b0; font-style: italic; } .reader pre .num { color: #fdba74; } .reader pre .ty { color: #7dd3fc; }
+    .reader pre .kw { color: var(--syn-kw); } .reader pre .str { color: var(--syn-str); } .reader pre .com { color: var(--dim); font-style: italic; } .reader pre .num { color: var(--syn-num); } .reader pre .ty { color: var(--syn-ty); }
     .reader pre .mark { box-shadow: inset 3px 0 #22d3ee; background: rgba(34, 211, 238, 0.07); }
     .reader pre .cited { background: rgba(196, 181, 253, 0.14); box-shadow: inset 3px 0 var(--runtime); }
     .reader pre .at { outline: 1px solid rgba(248, 250, 252, 0.7); }
     .reader pre span b { margin-left: 2ch; padding: 0 0.6ch; font-weight: 600; font-size: 0.85em; color: #67e8f9; border: 1px solid rgba(34, 211, 238, 0.5); border-radius: 4px; }
-    .reader-rail { position: relative; width: 12px; flex: none; background: rgba(148, 163, 184, 0.06); }
+    .reader-rail { position: relative; width: 12px; flex: none; background: rgba(170, 196, 208, 0.06); }
     .reader-rail button { position: absolute; left: 1px; right: 1px; height: 6px; padding: 0; border: 0; border-radius: 2px; background: #22d3ee; cursor: pointer; }
     .reader-rail button.cited { background: var(--runtime); }
     .reader-none { padding: 24px; color: var(--text); font-family: 'Segoe UI', sans-serif; }
@@ -441,9 +561,9 @@
     body.reading #minimap, body.reading #empty { display: none !important; }
     #empty[hidden] { display: none; }
     .lensbar { position: relative; display: flex; align-items: center; gap: 2px; }
-    .lens-current { background: rgba(148, 163, 184, 0.08); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 5px 10px; border-radius: 8px; cursor: pointer; }
+    .lens-current { background: rgba(170, 196, 208, 0.08); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 5px 10px; border-radius: 8px; cursor: pointer; }
     .lens-current::after { content: ' ▾'; color: var(--dim); }
-    .lens-menu { position: absolute; top: calc(100% + 6px); right: 0; min-width: 160px; padding: 4px; display: flex; flex-direction: column; z-index: 30; background: #0b1220; }
+    .lens-menu { position: absolute; top: calc(100% + 6px); right: 0; min-width: 160px; padding: 4px; display: flex; flex-direction: column; z-index: 30; background: var(--menu); }
     .lens-menu[hidden] { display: none; }
     .lens-menu button { background: none; border: 0; color: var(--text); font: inherit; text-align: left; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
     .lens-menu button:hover, .lens-menu button:focus-visible { background: var(--sel); }
@@ -451,13 +571,13 @@
     .lens-menu button.on { color: #f8fafc; font-weight: 600; }
     /* The legend hangs below the lens bar, so picking a lens never reflows the top bar. */
     /* The legend has its own place under the bar: over the map on a narrow screen, and on a wide one at the head of the details column, which steps down for it. */
-    .lens-legend { position: fixed; top: calc(var(--bar, 52px) + 8px); right: 12px; z-index: 13; display: grid; grid-template-columns: auto minmax(60px, 1fr) auto; align-items: center; gap: 4px 8px; padding: 8px 12px; color: var(--dim); font-size: 11px; line-height: 16px; background: #090c14; border: 1px solid var(--line); border-radius: 8px; max-width: calc(100vw - 24px); box-sizing: border-box; }
+    .lens-legend { position: fixed; top: calc(var(--bar, 52px) + 8px); right: 12px; z-index: 13; display: grid; grid-template-columns: auto minmax(60px, 1fr) auto; align-items: center; gap: 4px 8px; padding: 8px 12px; color: var(--dim); font-size: 11px; line-height: 16px; background: var(--menu); border: 1px solid var(--line); border-radius: 8px; max-width: calc(100vw - 24px); box-sizing: border-box; }
     .lens-legend .lens-label, .lens-legend .lens-range { grid-column: 1 / -1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     /* The range wraps rather than lose its numbers on a phone. */
     .lens-legend .lens-range { white-space: normal; }
     .lens-legend .lens-hi { white-space: nowrap; }
     .lens-current { min-width: 9ch; text-align: left; }
-    @media (min-width: 1100px) {
+    @media (min-width: 1100px), (min-width: 600px) and (orientation: landscape) {
       .lens-legend { width: var(--pw); box-sizing: border-box; }
       body:has(.lens-legend:not([hidden])) #details { top: calc(var(--bar, 52px) + 100px); }
     }
@@ -466,24 +586,24 @@
     .lens-ramp { width: 110px; height: 8px; border-radius: 4px; }
     /* Altimeter: depth gauge on the left edge. */
     /* Region title card. */
-    kbd { font: 600 11px ui-monospace, Consolas, monospace; color: #94a3b8; border: 1px solid #334155; border-bottom-width: 2px; border-radius: 4px; padding: 1px 5px; background: rgba(15, 23, 42, 0.8); }
+    kbd { font: 600 11px ui-monospace, Consolas, monospace; color: var(--dim); border: 1px solid #2f5164; border-bottom-width: 2px; border-radius: 4px; padding: 1px 5px; background: rgba(19, 44, 58, 0.8); }
     #travel { white-space: nowrap; overflow: hidden; gap: 10px; text-align: left; background: var(--panel); border: 1px solid var(--line); color: var(--dim); border-radius: 10px; padding: 8px 12px; font: inherit; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
     #travel:hover { color: var(--text); border-color: rgba(226, 232, 240, 0.4); }
     /* Toast */
-    .toast { position: fixed; z-index: 50; left: 50%; bottom: 96px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none; display: flex; gap: 10px; align-items: center; background: rgba(10, 14, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); color: #e2e8f0; padding: 9px 14px; border-radius: 10px; font-size: 13px; transition: opacity 0.18s, transform 0.18s; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); }
+    .toast { position: fixed; z-index: 50; left: 50%; bottom: 96px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none; display: flex; gap: 10px; align-items: center; background: rgba(15, 35, 49, 0.92); border: 1px solid rgba(170, 196, 208, 0.35); color: var(--text); padding: 9px 14px; border-radius: 10px; font-size: 13px; transition: opacity 0.18s, transform 0.18s; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); max-width: min(560px, calc(100vw - 24px)); width: max-content; }
     .toast.show { opacity: 1; transform: translate(-50%, 0); }
     /* Palette */
-    .palette { position: fixed; z-index: 30; left: 50%; top: 14vh; transform: translate(-50%, 0); width: min(680px, 90vw); background: #090c14; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 14px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7); overflow: hidden; }
+    .palette { position: fixed; z-index: 30; left: 50%; top: 14vh; transform: translate(-50%, 0); width: min(680px, 90vw); background: var(--menu); border: 1px solid rgba(170, 196, 208, 0.35); border-radius: 14px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7); overflow: hidden; }
     .palette[hidden] { display: none; }
-    .palette input { width: 100%; background: none; border: 0; border-bottom: 1px solid #1e293b; color: #f1f5f9; font: 19px 'Segoe UI', sans-serif; padding: 16px 18px; outline: none; }
+    .palette input { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--rule); color: var(--text); font: 19px 'Segoe UI', sans-serif; padding: 16px 18px; outline: none; }
     .palette-list { max-height: 52vh; overflow: auto; padding: 6px; }
     .palette .row { display: grid; grid-template-columns: 86px auto 1fr; gap: 10px; align-items: baseline; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
     .palette .row.on { background: var(--sel); box-shadow: inset 3px 0 var(--focus); }
     .palette input:focus-visible { box-shadow: inset 0 -2px var(--focus); }
     /* On the highlight the path needs a lighter grey to keep 4.5:1. */
-    .palette .row.on .sub { color: #a7b4c8; }
+    .palette .row.on .sub { color: var(--dim); }
     .palette .row .kind { font: 600 11px ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
-    .palette .row b { color: #e2e8f0; font-weight: 600; }
+    .palette .row b { color: var(--text); font-weight: 600; }
     .palette .row .sub { color: var(--faint); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     /* A phone: kind and name on one line, the path whole on the next, so same-named files stay apart. */
     @media (max-width: 599px) {
@@ -492,49 +612,68 @@
       .palette .row .sub { grid-column: 1 / -1; white-space: normal; overflow-wrap: anywhere; }
     }
     .palette .group { font: 600 11px ui-monospace, Consolas, monospace; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); padding: 10px 10px 4px; }
-    .palette .none { color: #94a3b8; font-size: 13px; padding: 10px 10px 8px; }
+    .palette .none { color: var(--dim); font-size: 13px; padding: 10px 10px 8px; }
     /* Tooltips */
     /* Context menu */
-    .menu { z-index: 35; min-width: 180px; padding: 4px; display: flex; flex-direction: column; background: #0b1220; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
+    .menu { z-index: 35; min-width: 180px; padding: 4px; display: flex; flex-direction: column; background: var(--menu); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
     .menu[hidden] { display: none; }
     .menu-title { font-size: 11px; color: var(--dim); padding: 6px 10px 4px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .menu button { display: flex; justify-content: space-between; gap: 16px; background: none; border: 0; color: var(--text); font: inherit; padding: 6px 10px; border-radius: 6px; cursor: pointer; text-align: left; }
     .menu button:hover, .menu button:focus-visible { background: var(--sel); }
-    .tip { position: fixed; z-index: 20; width: 280px; pointer-events: none; background: rgba(9, 12, 20, 0.96); border: 1px solid #334155; border-radius: 10px; padding: 11px 13px 13px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6); font-size: 13px; animation: tipin 0.12s ease; }
+    .tip { position: fixed; z-index: 20; width: 280px; pointer-events: none; background: rgba(15, 35, 49, 0.96); border: 1px solid #2f5164; border-radius: 10px; padding: 11px 13px 13px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6); font-size: 13px; animation: tipin 0.12s ease; }
     .tip[hidden] { display: none; }
     @keyframes tipin { from { opacity: 0; transform: translateY(4px); } }
     .tip-kind { font: 600 11px ui-monospace, monospace; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
-    .tip-title { font-size: 15px; font-weight: 600; color: #f1f5f9; margin: 2px 0 6px; }
-    .tip-desc { color: #94a3b8; line-height: 1.45; margin-bottom: 6px; }
+    .tip-title { font-size: 15px; font-weight: 600; color: var(--text); margin: 2px 0 6px; }
+    .tip-desc { color: var(--dim); line-height: 1.45; margin-bottom: 6px; }
     .tip-counts { color: var(--dim); font-size: 11px; margin-bottom: 4px; }
     /* Controls screen */
     /* Centred when it fits; when it does not (a phone, 200% zoom) it starts at the top and scrolls, never cut on either side. */
-    .help-overlay { position: fixed; inset: 0; z-index: 40; background: rgba(3, 5, 10, 0.85); backdrop-filter: blur(6px); display: flex; align-items: flex-start; justify-content: center; overflow: auto; }
+    .help-overlay { position: fixed; inset: 0; z-index: 40; background: rgba(6, 22, 32, 0.85); backdrop-filter: blur(6px); display: flex; align-items: flex-start; justify-content: center; overflow: auto; }
     .help-overlay[hidden] { display: none; }
-    .help-box { display: flex; flex-direction: column; align-items: stretch; padding: 0 0 24px; margin: 24px auto; width: min(100% - 24px, 1040px); min-width: 0; background: #0b1220; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
-    .help-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 24px; margin-bottom: 8px; background: #0b1220; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; }
+    .help-box { display: flex; flex-direction: column; align-items: stretch; padding: 0 0 24px; margin: 24px auto; width: min(100% - 24px, 1040px); min-width: 0; background: var(--menu); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
+    .help-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 24px; margin-bottom: 8px; background: var(--menu); border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; }
     @media (max-width: 599px) {
       .help-grid { padding: 0 14px; gap: 20px; grid-template-columns: 1fr; }
       .help-head { padding: 10px 14px; }
       .help-overlay .help-head h2 { font-size: 19px; letter-spacing: 0.2em; }
       .help-row b { white-space: normal; }
     }
-    .help-close { min-height: 44px; background: rgba(148, 163, 184, 0.12); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 6px 18px; border-radius: 8px; cursor: pointer; }
-    .help-overlay h2 { font: 300 26px 'Segoe UI', sans-serif; letter-spacing: 0.3em; text-transform: uppercase; color: #f1f5f9; margin: 0; }
+    .help-close { min-height: 44px; background: rgba(170, 196, 208, 0.12); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 6px 18px; border-radius: 8px; cursor: pointer; }
+    .help-overlay h2 { font: 300 26px 'Segoe UI', sans-serif; letter-spacing: 0.3em; text-transform: uppercase; color: var(--text); margin: 0; }
     .help-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 32px; max-width: 1040px; width: 100%; padding: 0 24px; }
-    .help-col h3 { font: 600 11px ui-monospace, monospace; letter-spacing: 0.2em; text-transform: uppercase; color: #f1f5f9; margin: 0 0 10px; }
-    .help-row { display: grid; grid-template-columns: minmax(0, 10rem) 1fr; gap: 12px; padding: 6px 0; border-bottom: 1px solid #1e293b; color: #b6c2d3; align-items: baseline; }
+    .help-col h3 { font: 600 11px ui-monospace, monospace; letter-spacing: 0.2em; text-transform: uppercase; color: var(--text); margin: 0 0 10px; }
+    .help-row { display: grid; grid-template-columns: minmax(0, 10rem) 1fr; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--rule); color: #c3d8e0; align-items: baseline; }
     .help-row b { color: var(--text); font-weight: 600; }
     .help-row kbd { white-space: normal; justify-self: start; width: auto; }
     @media (max-width: 559px) {
-      .lensbar { order: 2; margin-left: 0; }
-      #travel { order: 2; font-size: 0; gap: 0; padding: 6px 10px; }
-      #travel::before { content: '⌕' / ''; font-size: 19px; line-height: 1; color: var(--text); }
-      #help { font-size: 0; padding: 5px 8px; }
-      #help kbd { font-size: 13px; }
-      #models { min-width: 0; }
+      /* It gives way to the breadcrumb down to a readable name, then goes behind More. */
+      #models { min-width: 7em; flex: 0 1 auto; }
       #models .model-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     }
+    /* Problems in the map's structure: a button beside Changes that opens the outline on their list. */
+    #problems { flex: none; color: #fda4af; background: none; font: 11px ui-monospace, Consolas, monospace; border: 1px solid rgba(244, 63, 94, 0.55); border-radius: 10px; padding: 3px 9px; white-space: nowrap; cursor: pointer; }
+    #problems:hover { background: rgba(244, 63, 94, 0.14); }
+    #problems[hidden], #changes[hidden] { display: none; }
+    /* The outline of the place you are in opens from the bar and stays until closed. */
+    #outline, #more-btn { position: relative; flex: none; background: rgba(170, 196, 208, 0.08); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 5px 10px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+    #outline[aria-expanded="true"] { background: var(--act); border-color: var(--act); color: var(--act-ink); font-weight: 600; }
+    #outline:hover, #more-btn:hover { border-color: rgba(226, 232, 240, 0.5); }
+    /* What the bar cannot hold in one row waits behind More, in the bar's own order (hud.ts BarFit). */
+    #more { position: relative; flex: none; margin-left: auto; }
+    #more[hidden] { display: none; }
+    #more-btn { font-size: 17px; line-height: 1; min-width: 44px; min-height: 44px; }
+    #more-btn.alert::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #fb7185; }
+    #more-menu { position: fixed; top: calc(var(--bar, 52px) + 4px); right: 8px; width: min(320px, calc(100vw - 16px)); max-height: calc(100vh - var(--bar, 52px) - 16px); overflow: auto; display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; z-index: 30; background: var(--menu); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
+    #more-menu[hidden] { display: none; }
+    #more-menu > button, #more-menu .lens-current, #more-menu .layout-current, #more-menu .model-current { width: 100%; text-align: left; }
+    #more-menu > #changes, #more-menu > #problems { font: inherit; padding: 6px 10px; border-radius: 8px; }
+    #more-menu #models, #more-menu .lensbar, #more-menu #layout, #more-menu #views { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0; }
+    #more-menu .bar-label { display: block; flex: 1 1 100%; padding: 0; }
+    #more-menu .layoutbar { width: 100%; flex-direction: column; }
+    #more-menu .model-menu, #more-menu .lens-menu, #more-menu .layout-menu { position: static; flex: 1 1 100%; box-shadow: none; margin-top: 2px; max-height: none; }
+    #more-menu #travel { font-size: 13px; }
+    #more-menu #travel::before { content: none; }
   </style>
 </head>
 <body>
@@ -543,11 +682,18 @@
   <header id="top">
     <nav id="models" aria-label="Map"></nav>
     <nav id="crumbs" aria-label="Where you are"></nav>
+    <button id="problems" type="button" hidden></button>
     <button id="changes" type="button" hidden></button>
     <button id="travel" type="button">Search<kbd>Ctrl K</kbd></button>
     <nav id="views" aria-label="View" hidden></nav>
+    <span id="layout" hidden></span>
+    <button id="outline" type="button" aria-expanded="false" aria-controls="details">Outline</button>
     <button id="help" type="button" aria-haspopup="dialog"><kbd>?</kbd> Help</button>
+    <div id="more" hidden><button id="more-btn" type="button" aria-label="More controls" aria-controls="more-menu">⋯</button><div id="more-menu" class="panel" hidden></div></div>
   </header>
+  <div id="zoombar" role="group" aria-label="Zoom"><button type="button" class="z-fit" title="Fit the whole map">Fit</button><button type="button" class="z-out" aria-label="Zoom out" title="Zoom out">−</button><span class="z-pct" role="status" title="Zoom: 100% is the whole map">100%</span><button type="button" class="z-in" aria-label="Zoom in" title="Zoom in">+</button></div>
+  <button id="thumb-back" type="button" aria-label="Back" title="Back to the previous place" hidden>‹</button>
+  <aside id="pinned" class="panel" aria-label="Pinned details" hidden></aside>
   <div id="stats" class="panel">loading…</div>
   <section id="welcome" aria-label="Welcome" hidden></section>
   <aside id="arrows" aria-label="What the arrows are" hidden></aside>
@@ -555,7 +701,7 @@
   <aside id="details" class="panel" aria-label="Details" hidden></aside>
   <h1 id="title" class="sr-only"></h1>
   <div id="announce" class="sr-only" role="status" aria-live="polite"></div>
-  <canvas id="minimap" class="panel"></canvas>
+  <canvas id="minimap" class="panel whole" role="img"></canvas>
   <div id="empty" hidden>Nothing here · Backspace goes back · Alt+↑ goes up a level <button type="button" id="fitall">Fit whole map</button></div>
   <script type="module" src="/src/main.ts"></script>
 </body>

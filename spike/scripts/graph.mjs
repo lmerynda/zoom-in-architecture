@@ -439,6 +439,15 @@ export function useLines(src, names, to) {
 }
 
 /**
+ * A file's line count as an editor and the viewer's code view (`splitLines`) count it: a final
+ * newline ends the last line and starts none, so "a\nb\n" is 2 lines and an empty file is 1.
+ */
+export const lineCount = src => {
+  const n = src.split('\n').length
+  return n > 1 && src.endsWith('\n') ? n - 1 : n
+}
+
+/**
  * The file graph of a repository's application code.
  * @returns {{ repo, projects, entries, config, files, edges, dropped }}
  */
@@ -670,7 +679,7 @@ export function buildGraph(repo) {
     entries: [...new Set([...entries, ...pages.inline, ...pyEntries, ...mains])].sort(),
     // Config and deploy files name the other processes: datasources, base URLs, ports, services.
     config: all.filter(p => CONFIG.test(p) && !TEST.test(p)).sort(),
-    files: appFiles.map(f => ({ path: f.path, lang: f.lang, project: f.project?.dir ?? null, lines: f.src.split('\n').length, churn: churn.get(f.path) ?? 0, doc: summary(f.src, f.lang), hints: hintsOf(f.src), entryPoints: entryPointsOf(f.src, { lang: f.lang, main: mainSet.has(f.path), entry: f.lang === 'js' && jsEntries.has(f.path) }), ...(f.misses.length ? { misses: f.misses } : {}) })),
+    files: appFiles.map(f => ({ path: f.path, lang: f.lang, project: f.project?.dir ?? null, lines: lineCount(f.src), churn: churn.get(f.path) ?? 0, doc: summary(f.src, f.lang), hints: hintsOf(f.src), entryPoints: entryPointsOf(f.src, { lang: f.lang, main: mainSet.has(f.path), entry: f.lang === 'js' && jsEntries.has(f.path) }), ...(f.misses.length ? { misses: f.misses } : {}) })),
     edges: appFiles.flatMap(f => [...f.edges].map(([to, e]) => ({ from: f.path, to, names: [...e.names], lines: useLines(f.src, [...e.names], to), ...(e.types ? { types: true } : {}), ...(e.reexport ? { reexport: true } : {}) }))),
     dropped: { generated: all.filter(p => LANG[extOf(p)] && GENERATED.test(p) && !/(^|\/)vendor\//.test(p)).length, tests: tests.length + candidates.filter(p => testProjects.some(t => under(p, t.dir))).length, unreached: candidates.filter(p => !recs.has(p) && !testProjects.some(t => under(p, t.dir))).sort() },
   }

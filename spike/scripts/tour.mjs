@@ -1,6 +1,6 @@
 // Scripted screenshot tour of the Acme model, this repository imported as code, and the 10k synthetic model.
 // usage: node scripts/tour.mjs [outDir]   (dev server running; DPR env sets device pixel ratio)
-import puppeteer from 'puppeteer-core'
+import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { SELF, selfImport } from './self-import.mjs'
@@ -8,7 +8,7 @@ import { SELF, selfImport } from './self-import.mjs'
 const outDir = process.argv[2] ?? 'shots/tour'
 const base = process.env.SPIKE_URL ?? 'http://localhost:5180/'
 mkdirSync(outDir, { recursive: true })
-const browser = await puppeteer.launch({
+const browser = await launch({
   executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
   args: ['--window-size=1600,1000', '--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=d3d11'],

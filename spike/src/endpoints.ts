@@ -445,3 +445,53 @@ export function takenTypes(params: string, types: string[]): Map<string, string>
   }
   return out
 }
+
+/** One stop on a request's route, in call order: who calls it, each numbered step, what it answers. */
+export interface RouteStop {
+  /** Its element id in the Requests model; a caller's is the calling part's. */
+  id: string
+  kind: 'caller' | 'step' | 'response'
+  /** "OrderController.all", "OrderRepository", "Storefront", "Response · List<Order>" */
+  label: string
+  /** The file it stands for, and the line its step starts at (0: not known). */
+  path: string | null
+  line: number
+  /** The stores it reaches and what for: "PostgreSQL · orders". */
+  stores: string[]
+  /** What the project's own tests saw: true ran, false did not; null where the map was not traced or the trace says nothing of it (a caller, the answer). */
+  seen: boolean | null
+}
+
+/** Why an upload made before request steps were marked has no route: what is missing, and what fixes it. */
+export const UNMARKED_ROUTE = "This upload does not mark a request's steps, which its route is drawn from: it was mapped with an older version of the tool. Publishing the map again with the current tool adds them."
+
+/**
+ * A request's route through the code, from the Requests model's JSON (either view can hold it): its
+ * callers, its numbered steps in order with the line each starts at and the stores it reaches, and
+ * its answer. `gap` says why there is no route to follow when it has no steps. Null when `id` is no endpoint.
+ */
+export function requestRoute(model: ModelJson, id: string): { title: string; traced: boolean; stops: RouteStop[]; gap: string | null } | null {
+  const ep = model.elements.find(e => e.id === id)
+  const byId = new Map(model.elements.map(e => [e.id, e]))
+  const mr = ep && endpointOf(ep, ep.parent ? byId.get(ep.parent)?.title : '')
+  if (!ep || !mr) return null
+  const traced = !!model.published?.traced
+  const kids = model.elements.filter(e => e.parent === id)
+  const steps = kids.filter(e => e.metadata?.role === 'step').sort((a, b) => Number(a.metadata!.step) - Number(b.metadata!.step))
+  const inside = new Set([id, ...kids.map(e => e.id)])
+  const stores = (sid: string) => model.relations.filter(r => r.source === sid && !inside.has(r.target) && byId.get(r.target)?.kind === 'database')
+    .map(r => `${byId.get(r.target)!.title} · ${r.tables || r.title}`)
+  const callers = [...new Set(model.relations.filter(r => inside.has(r.target) && !inside.has(r.source) && (r.kind ?? (r.evidence ? 'runtime' : 'code')) === 'runtime').map(r => r.source))]
+  const seenOf = (e: ElementJson) => (traced ? Number(e.metadata?.seen ?? 0) > 0 : null)
+  const stops: RouteStop[] = [
+    ...callers.map((c): RouteStop => ({ id: c, kind: 'caller', label: byId.get(c)?.title ?? c, path: byId.get(c)?.metadata?.path ?? null, line: 0, stores: [], seen: null })),
+    ...steps.map((s): RouteStop => {
+      const name = s.title.replace(/^\d+ · /, '').replace(/\(\)$/, '')
+      return { id: s.id, kind: 'step', label: s.technology ? `${s.technology}.${name}` : name, path: s.metadata?.path ?? null, line: Number(s.metadata?.span?.split('-')[0]) || 0, stores: stores(s.id), seen: seenOf(s) }
+    }),
+    ...kids.filter(e => e.metadata?.role === 'response').map((r): RouteStop => ({ id: r.id, kind: 'response', label: r.metadata?.model ? `Response · ${r.metadata.model}` : 'Response', path: null, line: 0, stores: [], seen: null })),
+  ]
+  // Every card inside an endpoint carries a role since steps were marked: none anywhere is an older upload.
+  const gap = steps.length ? null : model.elements.some(e => e.metadata?.role) ? 'The map shows none of the code files this request runs through, so there is no route to follow.' : UNMARKED_ROUTE
+  return { title: `${mr.method} ${mr.route}`, traced, stops, gap }
+}

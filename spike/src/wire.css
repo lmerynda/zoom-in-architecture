@@ -1,0 +1,132 @@
+/* Following a wire (wire.ts): an overlay over the map's free frame, in the map's own colours. */
+.wire { position: fixed; z-index: 12; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: rgba(8, 24, 35, 0.92); backdrop-filter: blur(2px); border-radius: 12px; color: var(--text); overflow: hidden; }
+.wire[hidden] { display: none; }
+.wire.closing { pointer-events: none; }
+/* The open wire owns its rectangle: the map's legends (arrows, the lens's) explain the map it stands over. */
+body:has(.wire:not([hidden]):not(.closing)) :is(#arrows, .lens-legend) { display: none; }
+/*
+ * On a compact screen the bars beside it yield too, back once the wire has folded up: the
+ * investigation's path (a phone, 200% zoom), and the panel standing as a column beside the map on a
+ * screen short of the full layout (200% zoom). A phone's sheet stays folded to its bar.
+ */
+@media (max-width: 899px), (max-height: 520px) { body:has(.wire:not([hidden])) #journey { display: none; } }
+@media (min-width: 600px) and (max-width: 1099px) and (orientation: landscape), (min-width: 600px) and (max-height: 520px) { body:has(.wire:not([hidden])) #details { display: none; } }
+.wire .w-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.wire .w-line { fill: none; stroke: var(--faint); stroke-width: 1.5; }
+.wire .w-line.k-runtime { stroke: var(--runtime); stroke-width: 2; }
+.wire .w-line.k-types { stroke-dasharray: 2 4; }
+.wire .w-one { stroke-width: 3; }
+/* No line is established on one end: the wire only says the two are related. */
+.wire .w-loose { stroke-dasharray: 6 6; opacity: 0.6; }
+.wire .w-label { fill: var(--runtime); font: 600 13px system-ui, sans-serif; paint-order: stroke; stroke: var(--canvas); stroke-width: 4px; }
+
+.wire .w-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); min-width: 0; }
+.wire .w-head button { background: none; border: 0; color: var(--focus); font: inherit; cursor: pointer; padding: 6px 4px; white-space: nowrap; min-height: 32px; }
+.wire .w-close { margin-left: auto; font-size: 15px; }
+.wire .w-trail { display: flex; align-items: baseline; gap: 10px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 15px; }
+.wire .w-endname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wire .w-endname b { color: var(--text); font-weight: 650; }
+.wire .w-endname code { color: var(--runtime); font: 13px ui-monospace, Consolas, monospace; }
+.wire .w-via { color: var(--runtime); font: 13px ui-monospace, Consolas, monospace; flex: none; }
+
+.wire .w-body { position: relative; min-height: 0; padding: 18px; display: grid; gap: 0 56px; align-items: center; }
+.wire .w-body.split { grid-template-columns: minmax(140px, 22%) minmax(0, 1fr) minmax(140px, 22%); }
+.wire .w-body.paired { grid-template-columns: minmax(0, 1fr) 88px minmax(0, 1fr); align-items: center; gap: 0; }
+
+.wire .w-end { border: 1px solid rgba(170, 196, 208, 0.35); border-radius: 10px; padding: 14px; background: var(--menu); transform-origin: center; }
+.wire .w-kind { display: block; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+.wire .w-name { display: block; background: none; border: 0; padding: 2px 0; color: var(--text); font: 650 19px system-ui, sans-serif; cursor: pointer; text-align: left; }
+.wire .w-name:hover { text-decoration: underline; }
+.wire .w-desc { margin: 6px 0 0; color: var(--dim); font-size: 13px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+
+.wire .w-strands { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; max-height: 100%; overflow: auto; align-self: center; }
+.wire .w-strand { width: 100%; text-align: left; background: var(--menu); border: 1px solid rgba(170, 196, 208, 0.28); border-radius: 8px; padding: 9px 12px; color: var(--text); font: inherit; cursor: pointer; display: grid; gap: 3px; transform-origin: center; }
+.wire .k-runtime .w-strand { border-color: rgba(196, 181, 253, 0.55); }
+.wire .w-strand:hover, .wire .w-strand:focus-visible { border-color: var(--focus); background: rgba(30, 41, 59, 0.98); }
+.wire .w-strand b { color: var(--text); font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wire .w-pair { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wire .w-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.wire .w-tag { font-size: 11px; color: var(--runtime); border: 1px solid rgba(196, 181, 253, 0.4); border-radius: 999px; padding: 0 7px; }
+.wire .k-code .w-tag, .wire .k-types .w-tag { color: var(--syn-text); border-color: rgba(170, 196, 208, 0.4); }
+
+.wire .w-prov { font-size: 11px; border-radius: 999px; padding: 0 7px; border: 1px solid currentColor; }
+.wire .p-mapped { color: var(--runtime); }
+.wire .p-scanned { color: var(--syn-text); }
+.wire .p-authored { color: var(--dim); border-style: dashed; }
+.wire .p-trace { color: var(--in); }
+.wire .p-cited { color: var(--text); }
+.wire .p-observed { color: var(--ok); }
+.wire .p-unconfirmed, .wire .p-outside { color: var(--warn); }
+
+.wire .w-pane { min-width: 0; min-height: 0; max-height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; border: 1px solid rgba(170, 196, 208, 0.35); border-radius: 10px; background: var(--bar-bg); overflow: hidden; transform-origin: center; }
+.wire .w-pane-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; padding: 10px 12px 8px; border-bottom: 1px solid var(--line); }
+.wire .w-pane-head .w-name { font-size: 16px; }
+.wire .w-where { flex-basis: 100%; color: var(--dim); font: 12px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.wire .w-cites { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); font-size: 12px; }
+.wire .w-cites button { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); border-radius: 6px; min-width: 28px; min-height: 28px; cursor: pointer; }
+.wire .w-code { position: relative; margin: 0; padding: 10px 0; overflow: auto; font: 13px/20px ui-monospace, Consolas, monospace; color: var(--syn-text); white-space: pre; }
+/* Context rows keep to the pane, an ellipsis where they go on; Read file has them whole. */
+.wire .w-code > span { display: block; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; }
+/*
+ * The cited row is read whole: it wraps under its own text, past its number (--gut, the number's
+ * width and gap, measured by wire.ts), and each row it runs on to is marked ↪ in the number column.
+ */
+.wire .w-code > .w-at { position: relative; white-space: pre-wrap; word-break: break-all; text-overflow: clip; padding-left: calc(12px + var(--gut, 0px)); text-indent: calc(-1 * var(--gut, 0px)); }
+/* A card's prepared lines carry the reader's mark tags ("call"): the wire names its kind itself. */
+.wire .w-code > span > b { display: none; }
+.wire .w-code > .w-at::after { content: '\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪\A↪'; position: absolute; left: 12px; top: 0; bottom: 0; width: calc(var(--gut, 0px) - 12px); overflow: hidden; white-space: pre; text-indent: 0; text-align: right; color: var(--runtime); pointer-events: none; }
+.wire .w-code i { color: var(--faint); font-style: normal; margin-right: 12px; user-select: none; }
+.wire .w-code em { font-style: normal; }
+.wire .w-code .kw { color: var(--syn-kw); } .wire .w-code .str { color: var(--syn-str); } .wire .w-code .com { color: var(--faint); } .wire .w-code .num { color: var(--syn-num); } .wire .w-code .ty { color: var(--syn-ty); }
+.wire .w-code .w-at { background: rgba(196, 181, 253, 0.16); box-shadow: inset 3px 0 0 var(--runtime); }
+.wire .w-code .w-note { color: var(--dim); font: 12px/1.5 system-ui, sans-serif; white-space: normal; padding-top: 10px; }
+.wire .w-code.w-none { white-space: normal; padding: 14px; color: var(--dim); font: 13px/1.5 system-ui, sans-serif; }
+/* A far end the caller's line does not establish: a related file, and the names it may reach. */
+.wire .w-pane.w-related { border-style: dashed; }
+.wire .w-cands { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.wire .w-cand { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); font: 12px ui-monospace, Consolas, monospace; padding: 2px 8px; border-radius: 6px; cursor: pointer; min-height: 28px; }
+.wire .w-cand[aria-pressed="true"] { border-color: var(--focus); color: var(--focus); }
+/* A hand-written link: the model's own sentence, as the evidence. */
+.wire .w-said .w-rel { display: block; color: var(--text); font: 600 16px/1.4 system-ui, sans-serif; }
+.wire .w-actions { display: flex; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.wire .w-actions button { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; cursor: pointer; min-height: 32px; }
+.wire .w-actions .w-read { background: var(--act); color: var(--act-ink); border-color: var(--act); font-weight: 600; }
+
+.wire .w-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 14px; border-top: 1px solid var(--line); color: var(--dim); font-size: 13px; }
+.wire .w-count { margin-left: 4px; }
+.wire .w-step { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 6px; cursor: pointer; min-height: 28px; }
+.wire .w-step:first-of-type { margin-left: auto; }
+
+/* Narrow (a phone, 200% zoom): the two ends stack, the wire runs down between them. */
+.wire.narrow { border-radius: 0; }
+.wire.narrow .w-head { gap: 6px; padding: 6px 8px; }
+.wire.narrow .w-trail { font-size: 13px; gap: 6px; }
+.wire.narrow .w-via { display: none; }
+.wire.narrow .w-body { padding: 10px; overflow: auto; }
+.wire.narrow .w-body.split { grid-template-columns: 1fr; grid-template-rows: auto auto auto; gap: 28px 0; align-items: stretch; }
+/* Each stacked pane's row holds at least its whole cited line (--need-*, measured by wire.ts). */
+.wire.narrow .w-body.paired { grid-template-columns: 1fr; grid-template-rows: minmax(max(140px, var(--need-near, 0px)), 1fr) 44px minmax(max(140px, var(--need-far, 0px)), 1fr); }
+.wire.narrow .w-end { padding: 10px 12px; }
+.wire.narrow .w-desc { -webkit-line-clamp: 2; }
+/* Room either side of the calls for the rails their strands run down. */
+.wire.narrow .w-strands { overflow: visible; padding: 0 18px; }
+.wire.narrow .w-foot { padding: 6px 8px; font-size: 12px; }
+/* The phone's thumb Back rides over the wire's bottom left corner: the footer starts clear of it. */
+body:has(#thumb-back:not([hidden])) .wire .w-foot { padding-left: 60px; }
+/* Short (200% zoom): a pane is its head and code; Read file sits in the head, the card's name goes to the map. */
+.wire.short .w-head { padding: 4px 8px; }
+.wire.short .w-body { padding: 8px 10px; }
+.wire.short .w-body.paired { grid-template-rows: minmax(var(--need-near, 0px), 1fr) 30px minmax(var(--need-far, 0px), 1fr); }
+.wire.short .w-pane { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); }
+.wire.short .w-pane-head { grid-column: 1; grid-row: 1; padding: 6px 10px 4px; }
+.wire.short .w-pane-head .w-kind { display: none; }
+.wire.short .w-pane-head .w-name { font-size: 14px; }
+.wire.short .w-where { font-size: 11px; }
+.wire.short .w-actions { display: contents; }
+.wire.short .w-actions .w-read { grid-column: 2; grid-row: 1; align-self: center; margin-right: 8px; min-height: 28px; padding: 2px 10px; }
+.wire.short .w-actions .w-show { display: none; }
+.wire.short .w-code { grid-column: 1 / -1; grid-row: 2; padding: 4px 0; }
+.wire.short .w-foot { padding: 4px 8px; gap: 6px; }
+.wire.short .w-step { min-height: 24px; padding: 1px 8px; }
+@media (pointer: coarse) { .wire button { min-height: 44px; } .wire .w-cites button { min-width: 44px; } }
+@media (prefers-reduced-motion: reduce) { .wire { backdrop-filter: none; } }

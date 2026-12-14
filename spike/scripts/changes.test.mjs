@@ -104,6 +104,22 @@ describe('changes between two uploads', () => {
     expect(sameShape(a, b)).toBe(false)
   })
 
+  it('names parts that came or went, and files that moved between parts, in the architecture only', () => {
+    const a = v1(), b = v1()
+    // The repository moves into a store of its own; the users component goes with its controller.
+    b.model.elements.push(el('api.store', 'api', { title: 'Order store' }))
+    b.model.elements.find(e => e.id === 'api.orders.repo').parent = 'api.store'
+    b.model.elements = b.model.elements.filter(e => !e.id.startsWith('api.users'))
+    const arch = changesBetween(a, b, 'architecture')
+    expect(arch.parts).toEqual({ added: [{ id: 'api.store', title: 'Order store' }], removed: [{ id: 'api.users', title: 'users' }] })
+    expect(arch.moved).toEqual([{ path: 'api/OrderRepo.java', title: 'repo', from: 'api.orders', fromTitle: 'orders', to: 'api.store', toTitle: 'Order store' }])
+    const req = changesBetween(a, b, 'requests')
+    expect([req.parts, req.moved]).toEqual([{ added: [], removed: [] }, []])
+    // Two parts, one move, and the dependencies the move made: orders → store (new), store → db (new), orders → db (gone).
+    expect(changeCount(arch)).toBe(6)
+    expect(sameShape(a, b)).toBe(false)
+  })
+
   it('compares a map with no requests view, and one that gains it', () => {
     const a = { ...v1(), requests: null }, b = v1()
     const c = changesBetween(a, b, 'architecture')

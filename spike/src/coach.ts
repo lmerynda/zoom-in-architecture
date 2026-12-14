@@ -1,0 +1,69 @@
+import type { Tree } from './model'
+import { strands } from './wire'
+import { relationsAcross } from './details'
+
+/**
+ * The first visit as a demonstration rather than a catalogue: one connection on the map is offered
+ * to follow, the one whose calls are best backed by code on both ends, so the first thing a reader
+ * does is go from the landscape into the two lines that make a link, and back.
+ */
+
+/** The connection a first visit offers: two top-level cards and the relations between them. */
+export interface Demo { s: number; t: number; rels: number[]; calls: number; both: number; via: string }
+
+/** The top-level card holding n (n itself at the top). */
+const topOf = (tree: Tree, n: number) => { let a = n; while (tree.parent[a] > 0) a = tree.parent[a]; return a }
+
+/**
+ * The best connection to follow first: between two top-level cards, with the most runtime calls
+ * cited on both ends (a call and what answers it), then the most cited at all; null on a map with
+ * no cited runtime call (a sample, a map of one process).
+ */
+export function demoWire(tree: Tree): Demo | null {
+  const pairs = new Map<string, [number, number]>()
+  for (let k = 0; k < tree.relKind.length; k++) {
+    if (tree.relKind[k] !== 'runtime' || !(tree.relEvidence[k] ?? []).some(e => e.code != null)) continue
+    const a = topOf(tree, tree.rels[k * 2]), b = topOf(tree, tree.rels[k * 2 + 1])
+    if (a === b || a <= 0 || b <= 0) continue
+    const [s, t] = a < b ? [a, b] : [b, a]
+    pairs.set(`${s}>${t}`, [s, t])
+  }
+  let best: Demo | null = null, score = -1
+  for (const [s, t] of pairs.values()) {
+    const rels = relationsAcross(tree, s, t)
+    const list = strands(tree, s, t, rels).filter(x => x.kind === 'runtime')
+    const both = list.filter(x => x.near.length && x.far.length).length
+    const cited = list.filter(x => x.near.length || x.far.length).length
+    const sc = both * 1000 + cited * 10 + list.length
+    if (sc <= score) continue
+    score = sc
+    const vias = new Set(list.map(x => x.via).filter(Boolean))
+    // Asked from the side that calls: most calls leave it; even, the client (a web app, a UI) asks.
+    const out = list.filter(x => x.dir === 1).length * 2 - list.length
+    const client = (i: number) => /web|ui|front|client|mobile|browser/i.test(`${tree.els[i].kind} ${tree.els[i].technology}`)
+    const flip = out < 0 || (out === 0 && client(t) && !client(s))
+    best = { s: flip ? t : s, t: flip ? s : t, rels, calls: list.length, both, via: vias.size === 1 ? [...vias][0] : '' }
+  }
+  return best
+}
+
+/** The demonstration's invitation in words: the question, and what following it shows. */
+export function demoWords(tree: Tree, d: Demo): { question: string; promise: string } {
+  const S = tree.els[d.s].title, T = tree.els[d.t].title
+  const calls = `${d.calls} ${d.via ? `${d.via} ` : ''}call${d.calls === 1 ? '' : 's'}`
+  return {
+    question: `How does ${S} talk to ${T}?`,
+    promise: d.both ? `${calls}; follow one to the line that makes it and the line that answers it.` : `${calls}, each backed by the lines that make it.`,
+  }
+}
+
+/** On a map with nothing to follow, the place to start: the top-level card with parts inside that is most connected. */
+export function startPart(tree: Tree, relationsOf: (i: number) => { out: unknown[]; inn: unknown[] }): number {
+  let best = -1, n = -1
+  for (const i of tree.children[0]) {
+    if (!tree.children[i].length) continue
+    const r = relationsOf(i), k = r.out.length + r.inn.length
+    if (k > n) { n = k; best = i }
+  }
+  return best
+}

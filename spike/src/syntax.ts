@@ -6,6 +6,12 @@
 
 export type TokenKind = 'kw' | 'str' | 'com' | 'num' | 'ty' | ''
 export type Token = [TokenKind, string]
+
+/**
+ * Each token kind's colour where source is drawn as texture (a file's preview on the map), the
+ * same as the page's --syn-* variables, on the ocean palette: comments recede, keywords are lavender.
+ */
+export const INK: Record<TokenKind, string> = { '': '#aac4d0', kw: '#c5bef5', str: '#9fe3b4', com: '#4f6f80', num: '#f5c58a', ty: '#8fd3ee' }
 export type Lang = 'c' | 'py' | 'plain'
 /** What is still open at the end of a line, and the text that closes it. */
 export interface LineState { open: TokenKind; close: string }

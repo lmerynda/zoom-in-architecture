@@ -1,9 +1,19 @@
-/** A camera view to come back to; the selection is an element id, stable across model versions. */
-export interface View { x: number; y: number; z: number; selected: string | null; here?: string | null }
+import type { WireState } from '../wire'
+
+/** An open problem (problems.ts) by its words, and whether its what-if is being previewed. */
+export interface ProblemPlace { key: string; whatIf: boolean }
+
+/**
+ * A camera view to come back to; the selection is an element id, stable across model versions.
+ * `wire`: an arrow being followed (wire.ts), by its cards' ids. `problem`: the problem open in the panel.
+ */
+export interface View { x: number; y: number; z: number; selected: string | null; here?: string | null; wire?: WireState | null; problem?: ProblemPlace | null }
+
+const wireKey = (w?: WireState | null) => (w ? `${w.s}|${w.t}|${w.call ?? ''}|${w.pick.near}|${w.pick.far}` : '')
 
 /** Whether two views are the same place: one selection, about the same zoom and spot. */
 export function same(a: View, b: View, viewportW: number) {
-  return a.selected === b.selected && Math.abs(Math.log(a.z / b.z)) < 0.2 && Math.hypot(a.x - b.x, a.y - b.y) * a.z < viewportW * 0.15
+  return a.selected === b.selected && wireKey(a.wire) === wireKey(b.wire) && (a.problem?.key ?? '') === (b.problem?.key ?? '') && Math.abs(Math.log(a.z / b.z)) < 0.2 && Math.hypot(a.x - b.x, a.y - b.y) * a.z < viewportW * 0.15
 }
 
 /**
