@@ -506,6 +506,51 @@ try {
   }
   await page.setViewport({ width: 1440, height: 900 })
 
+  // A chosen name is part of the place: the address carries it, a reload and Back and Forward show it
+  // again as the reader's pick, and a link naming one the line does not leave open drops it.
+  const invModel = 'model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.investigations~viewer.model&call=viewer.investigations.investigate~viewer.model.changes~code'
+  const pickedNow = async () => ({ ...(await declShows()), url: decodeURIComponent(await page.evaluate(() => location.search)) })
+  const reloadSettled = async () => {
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await page.waitForFunction(() => document.querySelector('.wire .w-near .w-at'), { timeout: 15000 }).catch(() => {})
+    await settled()
+  }
+  await open(invModel)
+  await settled()
+  await toImportLine()
+  await page.evaluate(() => [...document.querySelectorAll('.wire .w-far .w-cand')].find(b => b.textContent === 'ChangeItem')?.click())
+  await settled()
+  const chose = await pickedNow()
+  const importCite = /[?&]cite=(\d+)~1~ChangeItem(&|$)/.exec(chose.url)?.[1]
+  check('a chosen name is in the address with the citation it was chosen on', !!importCite && /declares ChangeItem · your pick$/.test(chose.where ?? ''), JSON.stringify(chose))
+  await page.reload({ waitUntil: 'load' })
+  await reloadSettled()
+  const reloadedPick = await pickedNow()
+  check('a reload shows the chosen declaration again, still said to be your pick', /declares ChangeItem · your pick$/.test(reloadedPick.where ?? '') && reloadedPick.chip === 'ChangeItem' && reloadedPick.shows, JSON.stringify(reloadedPick))
+  await shot('18-pick-reloaded')
+  await page.keyboard.press('Escape')
+  await sleep(900)
+  await page.goBack()
+  await page.waitForFunction(() => document.querySelector('.wire .w-far .w-chip'), { timeout: 15000 }).catch(() => {})
+  await settled()
+  const backPick = await pickedNow()
+  await page.goForward()
+  await sleep(900)
+  const forwardLeft = await page.evaluate(() => !document.querySelector('.wire:not([hidden]) .w-far .w-chip'))
+  await page.goBack()
+  await page.waitForFunction(() => document.querySelector('.wire .w-far .w-chip'), { timeout: 15000 }).catch(() => {})
+  await settled()
+  const backAgain = await pickedNow()
+  check('Back to the call shows the chosen name, Forward leaves it, Back again shows it', backPick.chip === 'ChangeItem' && /declares ChangeItem · your pick$/.test(backPick.where ?? '') && forwardLeft && backAgain.chip === 'ChangeItem', JSON.stringify({ backPick, forwardLeft, backAgain }))
+  await open(`${invModel}&cite=${importCite}~1~NoSuchName`)
+  await settled()
+  const stale = await pickedNow()
+  check('a link naming a name the call does not import opens on the open choice, and the address drops it', !stale.chip && /Related file/.test(stale.where ?? '') && !/NoSuchName/.test(stale.url) && (importCite === '1' ? !/cite=/.test(stale.url) : new RegExp(`cite=${importCite}~1(&|$)`).test(stale.url)), JSON.stringify(stale))
+  await open(`${invModel}&cite=${importCite === '1' ? 2 : 1}~1~ChangeItem`)
+  await settled()
+  const settledName = await pickedNow()
+  check('a link naming a name on a line that establishes its own drops the name', !settledName.chip && !/~ChangeItem/.test(settledName.url) && / · declares \w+$/.test(settledName.where ?? ''), JSON.stringify(settledName))
+
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {
   await browser.close()

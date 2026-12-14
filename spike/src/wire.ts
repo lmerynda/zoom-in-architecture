@@ -179,20 +179,39 @@ export function declLine(source: string, name: string): number {
   return 0
 }
 
-/** Which cited line each side of an open call shows, counted from 0, where a side cites several. */
-export interface Pick { near: number; far: number }
+/**
+ * Which cited line each side of an open call shows, counted from 0, where a side cites several; and
+ * `name`, the name the reader chose for the far end to look up where the caller's line does not
+ * establish one (null: none chosen).
+ */
+export interface Pick { near: number; far: number; name: string | null }
+
+/** The first citation of each side, no name chosen. */
+export const FIRST: Readonly<Pick> = Object.freeze({ near: 0, far: 0, name: null })
+
+/**
+ * The name a far end looks up of those its caller line leaves open: the reader's choice while it is
+ * still one of them, else none (a line that establishes its name, or a choice the map no longer offers).
+ */
+export function chosenOf(r: Resolution, name: string | null): string | null {
+  return r.to === 'unknown' && name != null && r.names.includes(name) ? name : null
+}
 
 /** The wire view's state, by ids (stable across a live update), for the browser's history: the open call and the citation it shows. */
 export interface WireState { s: string; t: string; call: number | null; pick: Pick }
 
-/** A pick in the address: `near~far`, counted from 1 as the panes count them; null for the first of each. */
+/** A name as an address may carry it: an identifier, in any script. */
+const NAME = /^[\p{L}\p{N}_$]{1,120}$/u
+
+/** A pick in the address: `near~far`, counted from 1 as the panes count them, then `~name` when one is chosen; null for the first of each and no name. */
 export function citeWords(p: Pick): string | null {
-  return p.near || p.far ? `${p.near + 1}~${p.far + 1}` : null
+  return p.near || p.far || p.name ? `${p.near + 1}~${p.far + 1}${p.name ? `~${p.name}` : ''}` : null
 }
-/** The pick an address's `cite` names; the first of each for anything it cannot read. */
+/** The pick an address's `cite` names; the first of each, and no name, for anything it cannot read. */
 export function citeFromWords(w: string | null): Pick {
-  const [a, b] = (w ?? '').split('~').map(x => (/^\d{1,6}$/.test(x) ? Number(x) - 1 : 0))
-  return { near: Math.max(0, a ?? 0), far: Math.max(0, b ?? 0) }
+  const [a, b, n] = (w ?? '').split('~')
+  const at = (x?: string) => (x && /^\d{1,6}$/.test(x) ? Math.max(0, Number(x) - 1) : 0)
+  return { near: at(a), far: at(b), name: n && NAME.test(n) ? n : null }
 }
 
 export interface WireHost {
@@ -258,9 +277,7 @@ export class WireView {
   private list: Strand[] = []
   private call: number | null = null
   /** The citation shown on each side of the open call, when a side cites several lines. */
-  private pick: Pick = { near: 0, far: 0 }
-  /** The name the reader picked to look up where the cited caller line does not establish one. */
-  private chosen: string | null = null
+  private pick: Pick = { ...FIRST }
   /** The chosen name's chip was pressed: its names are open to choose another. */
   private choosing = false
   private drawn = 0
@@ -309,13 +326,13 @@ export class WireView {
   get state(): WireState | null {
     if (!this.isOpen) return null
     const tree = this.host.tree()
-    return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: this.call == null ? null : this.list[this.call]?.k ?? null, pick: this.call == null ? { near: 0, far: 0 } : { ...this.pick } }
+    return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: this.call == null ? null : this.list[this.call]?.k ?? null, pick: this.call == null ? { ...FIRST } : { ...this.pick } }
   }
   /** The two cards of the open wire. */
   get ends(): [number, number] | null { return this.isOpen ? [this.s, this.t] : null }
 
   /** Opens the wire between cards s and t, carrying `rels`, split into its calls; `call` opens one at once (a relation index), on citations `pick`. */
-  open(s: number, t: number, rels: number[], call: number | null = null, record = true, pick: Pick = { near: 0, far: 0 }) {
+  open(s: number, t: number, rels: number[], call: number | null = null, record = true, pick: Pick = FIRST) {
     const before = this.state
     const tree = this.host.tree()
     const grow = !this.isOpen
@@ -323,14 +340,14 @@ export class WireView {
     this.list = strands(tree, s, t, rels)
     this.call = call == null ? null : Math.max(0, this.list.findIndex(x => x.k === call))
     if (this.call != null && this.call < 0) this.call = null
-    this.chosen = null
     this.choosing = false
     // A wire of one call has nothing to choose between: it opens on its code.
     if (this.call == null && this.list.length === 1) this.call = 0
     // A citation the call does not have (the map changed since the link was made) shows its first.
     const x = this.call == null ? null : this.list[this.call]
     const within = (n: number, side: 'near' | 'far') => (x && n < x[side].length ? n : 0)
-    this.pick = { near: within(pick.near, 'near'), far: within(pick.far, 'far') }
+    // A chosen name the call does not import is no choice; the caller's line, once read, settles the rest (fill).
+    this.pick = { near: within(pick.near, 'near'), far: within(pick.far, 'far'), name: x && pick.name != null && x.names.includes(pick.name) ? pick.name : null }
     this.folds++
     this.root.classList.remove('closing')
     this.root.hidden = false
@@ -382,8 +399,7 @@ export class WireView {
   private pickCall(j: number) {
     const before = this.state
     this.call = j
-    this.pick = { near: 0, far: 0 }
-    this.chosen = null
+    this.pick = { ...FIRST }
     this.choosing = false
     this.render(false, 'pair')
     this.host.onChange(before, this.state)
@@ -499,7 +515,7 @@ export class WireView {
       const at = this.pick[side]
       const prev = el('button', '', '‹'), next = el('button', '', '›')
       prev.setAttribute('aria-label', 'Previous cited line'); next.setAttribute('aria-label', 'Next cited line')
-      const step = (by: number) => { this.pick[side] = (at + by + cites.length) % cites.length; this.chosen = null; this.choosing = false; this.render(false); this.host.onCite() }
+      const step = (by: number) => { this.pick[side] = (at + by + cites.length) % cites.length; this.pick.name = null; this.choosing = false; this.render(false); this.host.onCite() }
       prev.onclick = () => step(-1)
       next.onclick = () => step(1)
       nav.append(prev, el('span', '', `${at + 1} of ${cites.length}`), next)
@@ -542,7 +558,8 @@ export class WireView {
     box.setAttribute('role', 'group')
     box.setAttribute('aria-label', `Names ${file} may declare`)
     const list = el('div', 'w-choose-list')
-    const choose = (n: string) => { this.chosen = n; this.choosing = false; this.render(false) }
+    // A name chosen is part of the place: the address says it, so a reload or a shared link shows it again.
+    const choose = (n: string) => { this.pick.name = n; this.choosing = false; this.render(false); this.host.onCite() }
     const fill = (q: string) => {
       const shown = matchNames(names, q)
       list.replaceChildren(...shown.map(n => {
@@ -601,11 +618,13 @@ export class WireView {
       if (end.show === 'declaration') {
         const file = path.split('/').pop()
         const r = resolveUse(caller?.text ?? null, end.names)
+        // A chosen name this line does not leave open (a link from before the code moved) is dropped, from the address too.
+        const picked = chosenOf(r, this.pick.name)
+        if (picked !== this.pick.name) { this.pick.name = picked; this.host.onCite() }
         let name: string
         if (r.to === 'name') name = r.name
         else {
           // Not established by the caller's line: the far end is only a related file, its names to choose from.
-          const picked = this.chosen != null && r.names.includes(this.chosen) ? this.chosen : null
           pane.classList.add('w-related')
           if (!picked || this.choosing) {
             where.textContent = `${path} · Related file`
