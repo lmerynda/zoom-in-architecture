@@ -12,6 +12,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, posix, resolve } from 'node:path'
+import { analyze } from './scope.mjs'
 
 const LANG = { '.ts': 'js', '.tsx': 'js', '.mts': 'js', '.cts': 'js', '.js': 'js', '.jsx': 'js', '.mjs': 'js', '.cjs': 'js', '.cs': 'cs', '.rs': 'rs', '.java': 'java', '.py': 'py', '.go': 'go' }
 // Generated code, vendored dependencies and Java's package and module docs are not the application's own.
@@ -567,90 +568,6 @@ function readsName(code, i, len) {
   return true
 }
 
-/**
- * Where a name is bound again over the import, as [start, end) ranges of code: a declaration
- * (`const match`, `function match`, `def match`), a parameter (`(match) =>`, `function f(match)`,
- * `def f(match)`), a destructured binding, or (Python) an assignment, `for` or `as` target. Lines
- * in `skip` (the imports themselves) bind nothing.
- */
-function shadows(code, name, lang, skip) {
-  const lineOf = lineIndex(code)
-  const out = []
-  const re = new RegExp(`(?<!${ID_CHAR.source})${name.replace(/\$/g, '\\$')}(?!${ID_CHAR.source})`, 'gu')
-  if (lang === 'py') {
-    const lines = code.split('\n'), starts = [0]
-    for (const l of lines) starts.push(starts.at(-1) + l.length + 1)
-    const indent = l => l.match(/^\s*/)[0].length
-    // The def that holds line k (a def starting on k itself too, unless `outer`), as [start, end)
-    // offsets from its line; else the rest of the module from line k.
-    const body = (k, outer = false) => {
-      for (let d = outer ? k - 1 : k; d >= 0; d--) {
-        if (!/^\s*(async\s+)?def\s/.test(lines[d])) continue
-        const at = indent(lines[d])
-        let e = d + 1
-        while (e < lines.length && (!lines[e].trim() || indent(lines[e]) > at)) e++
-        if (e > k) return [starts[d], starts[e]]
-      }
-      return [starts[k], code.length]
-    }
-    for (const m of code.matchAll(re)) {
-      const k = lineOf(m.index)
-      if (skip.has(k + 1)) continue
-      const p = before(code, m.index), q = after(code, m.index + name.length), w = wordAt(code, p)
-      const assigned = code[q] === '=' && code[q + 1] !== '=' && firstOnLine(code, m.index)
-      if (w === 'def' || w === 'class') { out.push(body(k, true).with(0, m.index)); continue }
-      if (assigned || w === 'for' || w === 'as') { out.push(body(k)); continue }
-      if (w === 'lambda') { out.push([m.index, starts[k + 1] ?? code.length]); continue }
-      const o = opener(code, m.index)
-      if (o >= 0 && code[o] === '(' && /\bdef\s+[\p{L}_][\p{L}\p{N}_]*\s*$/u.test(code.slice(Math.max(0, o - 200), o)) && code[p] !== '=') out.push(body(lineOf(o)).with(0, o))
-    }
-    return out
-  }
-  // The scope a binding at `i` holds: its enclosing block, or the file.
-  const block = i => { let o = opener(code, i); while (o >= 0 && code[o] !== '{') o = opener(code, o); return o < 0 ? [0, code.length] : [o, closer(code, o)] }
-  // A function's body after the `)` (or `=>`) at `e`, or an arrow's expression, as [start, end).
-  const bodyAfter = (start, e) => {
-    const arrow = code.slice(e + 1).match(/^\s*(?::[^=;{]*?)?=>/)
-    const b = after(code, e + 1 + (arrow ? arrow[0].length : 0))
-    if (code[b] === '{') return [start, closer(code, b)]
-    let j = b, d = 0
-    for (; j < code.length; j++) { const c = code[j]; if (OPEN.includes(c)) d++; else if (CLOSE.includes(c)) { if (--d < 0) break } else if (d === 0 && (c === ',' || c === ';' || c === '\n')) break }
-    return [start, j]
-  }
-  for (const m of code.matchAll(re)) {
-    const i = m.index
-    if (skip.has(lineOf(i) + 1)) continue
-    const p = before(code, i), q = after(code, i + name.length), w = wordAt(code, p)
-    if (DECLARES.has(w)) {
-      // `for (const match of …)` holds the loop; any other declaration its block.
-      const o = opener(code, i)
-      if (o >= 0 && code[o] === '(' && wordAt(code, before(code, o)) === 'for') { const e = closer(code, o), b = after(code, e + 1); out.push([o, code[b] === '{' ? closer(code, b) : code.indexOf('\n', b) < 0 ? code.length : code.indexOf('\n', b)]) } else out.push(block(i))
-      continue
-    }
-    if (code.slice(q, q + 2) === '=>' && code[p] !== ':') { out.push(bodyAfter(i, q - 1)); continue }
-    // A binding in a parameter list or pattern stands where an element starts and ends: `(a, match)`,
-    // `{ a: match }`, `...match`, `match = 1`, `match: T`; not in a type (`(t: Tree)`, `Map<K, Tree>`).
-    let o = opener(code, i)
-    const rename = code[p] === ':' && code[o] === '{'
-    if (!('(,[{'.includes(code[p]) || rename || code.slice(p - 2, p + 1) === '...' || ['public', 'private', 'protected', 'readonly'].includes(w))) continue
-    if (!(q >= code.length || ',)]}:=?'.includes(code[q])) || (code[q] === ':' && code[o] !== '(')) continue
-    // Out through destructuring patterns to what binds them: a declaration or a parameter list.
-    while (o >= 0 && code[o] !== '(') {
-      const e = closer(code, o), b = before(code, o)
-      if (DECLARES.has(wordAt(code, b)) && /^\s*=(?!=)/.test(code.slice(e + 1))) { out.push(block(o)); o = -2; break }
-      // A pattern follows a bracket or a comma, or a key inside an outer pattern; anything else is a block, a value or a type.
-      if (!(/[,(\[{]/.test(code[b] ?? '') || (code[b] === ':' && code[opener(code, o)] === '{'))) { o = -1; break }
-      o = opener(code, o)
-    }
-    if (o < 0) continue
-    const e = closer(code, o), head = wordAt(code, before(code, o)), b = code.slice(e + 1, e + 400)
-    const arrow = /^\s*(?::[^=;{]*?)?=>/.test(b)
-    const fn = /^\s*(?::[^{};=]*)?\{/.test(b) && (head === 'function' || head === 'catch' || /\bfunction\s*\*?\s*[\p{L}_$][\p{L}\p{N}_$]*\s*$/u.test(code.slice(Math.max(0, o - 200), o)) || (head && !['if', 'for', 'while', 'switch', 'with', 'return'].includes(head) && (firstOnLine(code, before(code, o) - head.length + 1) || '{,;}'.includes(code[before(code, before(code, o) - head.length + 1)] ?? ''))))
-    if (arrow || fn) out.push(bodyAfter(o, e))
-  }
-  return out
-}
-
 /** Offset → line (0-based) of a text. */
 function lineIndex(text) {
   const starts = [0]
@@ -659,22 +576,41 @@ function lineIndex(text) {
 }
 
 /**
- * The lines (1-based, in order) where a file reads the imported binding `name`: whole-word
- * occurrences in code (not strings or comments) that read it as a bare name, outside any scope that
- * binds the name again. Import lines are left out: they say the name comes in, not that it is used.
+ * Where a file reads the imported binding `name`, each line once (1-based, in order) with whether
+ * the scan is `sure` of it: whole-word occurrences in code (not strings or comments) that read it as
+ * a bare name and reach the import, not a parameter, local, loop, catch or comprehension variable
+ * that binds the name again in an inner scope (`analyze`). A read the scope pass cannot settle is
+ * kept, not sure. Import lines are left out: they say the name comes in, not that it is used.
  */
-export function referenceLines(src, name, lang) {
+export function readsOf(src, name, lang) {
   src = src.replace(/\r/g, '')
   const code = codeOnly(src, lang), imports = importLines(src), lineOf = lineIndex(code)
-  const bound = shadows(code, name, lang, imports)
+  const { resolve } = analyze(code, lang, imports, lineOf)
   const re = new RegExp(`(?<!${ID_CHAR.source})${name.replace(/\$/g, '\\$')}(?!${ID_CHAR.source})`, 'gu')
   const out = []
   for (const m of code.matchAll(re)) {
     const l = lineOf(m.index) + 1
-    if (imports.has(l) || out.at(-1) === l || !readsName(code, m.index, name.length) || bound.some(([a, b]) => m.index >= a && m.index < b)) continue
-    out.push(l)
+    if (imports.has(l) || !readsName(code, m.index, name.length)) continue
+    const r = resolve(name, m.index)
+    if (r !== 'import' && r !== 'unsure') continue
+    const prev = out.at(-1)
+    if (prev?.line === l) { prev.sure &&= r === 'import'; continue }
+    out.push({ line: l, sure: r === 'import' })
   }
   return out
+}
+
+/** The lines where a file reads the imported binding `name` (`readsOf`), sure or not. */
+export const referenceLines = (src, name, lang) => readsOf(src, name, lang).map(r => r.line)
+
+/**
+ * Of the lines `useLines` cites for an edge, those whose read of an imported name the scan cannot
+ * settle (`readsOf`): the viewer offers their far end as a related file, never as the declaration.
+ */
+export function unsureLines(src, names, lines, lang) {
+  if (!BOUND.has(lang)) return []
+  const doubt = new Set(names.flatMap(n => (/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(n) ? readsOf(src, n, lang).filter(r => !r.sure).map(r => r.line) : [])))
+  return lines.filter(l => doubt.has(l))
 }
 
 /**
@@ -962,7 +898,10 @@ export function buildGraph(repo) {
     // Config and deploy files name the other processes: datasources, base URLs, ports, services.
     config: all.filter(p => CONFIG.test(p) && !TEST.test(p)).sort(),
     files: appFiles.map(f => ({ path: f.path, lang: f.lang, project: f.project?.dir ?? null, lines: lineCount(f.src), churn: churn.get(f.path) ?? 0, doc: summary(f.src, f.lang), hints: hintsOf(f.src), entryPoints: entryPointsOf(f.src, { lang: f.lang, main: mainSet.has(f.path), entry: f.lang === 'js' && jsEntries.has(f.path) }), ...(f.misses.length ? { misses: f.misses } : {}) })),
-    edges: appFiles.flatMap(f => [...f.edges].map(([to, e]) => ({ from: f.path, to, names: [...e.names], lines: useLines(f.src, [...e.locals], to, f.lang), ...(e.types ? { types: true } : {}), ...(e.reexport ? { reexport: true } : {}) }))),
+    edges: appFiles.flatMap(f => [...f.edges].map(([to, e]) => {
+      const lines = useLines(f.src, [...e.locals], to, f.lang), unsure = unsureLines(f.src, [...e.locals], lines, f.lang)
+      return { from: f.path, to, names: [...e.names], lines, ...(unsure.length ? { unsure } : {}), ...(e.types ? { types: true } : {}), ...(e.reexport ? { reexport: true } : {}) }
+    })),
     dropped: { generated: all.filter(p => LANG[extOf(p)] && GENERATED.test(p) && !/(^|\/)vendor\//.test(p)).length, tests: tests.length + candidates.filter(p => testProjects.some(t => under(p, t.dir))).length, unreached: candidates.filter(p => !recs.has(p) && !testProjects.some(t => under(p, t.dir))).sort() },
   }
 }

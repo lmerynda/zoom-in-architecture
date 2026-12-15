@@ -45,6 +45,12 @@ export interface RelationJson {
   through?: string
   /** Lines of the source's file that name what it uses there: why the relation exists. */
   lines?: number[]
+  /**
+   * Of `lines`, those where the scan could not settle which binding the name reaches (a scope it
+   * could not read, a name the file binds again besides importing it): they say where to look, not
+   * which declaration the line reaches.
+   */
+  unsure?: number[]
   /** On a use in code: every name it imports, all of them (its title may list only the first few). */
   names?: string[]
   /**
@@ -162,6 +168,8 @@ export class Tree {
   /** Per relation: its kind, and the lines of its source file that make it (empty for runtime links). */
   readonly relKind: RelKind[]
   readonly relLines: number[][]
+  /** Per relation: of its lines, those whose read of an imported name the scan could not settle. */
+  readonly relUnsure: number[][]
   /** Per relation: the names a use in code imports, to tell which one a cited line uses (empty for runtime links). */
   readonly relNames: string[][]
   /** Per relation: how often the project's own tests made it; 0 when not seen. */
@@ -217,6 +225,7 @@ export class Tree {
     this.relEvidence = []
     this.relKind = []
     this.relLines = []
+    this.relUnsure = []
     this.relNames = []
     this.relSeen = []
     this.relSeenOf = []
@@ -240,6 +249,7 @@ export class Tree {
       this.relEvidence.push(r.evidence)
       this.relKind.push(kind)
       this.relLines.push(r.lines ?? [])
+      this.relUnsure.push(r.unsure ?? [])
       this.relNames.push(r.names ?? [])
       this.relSeen.push(r.seen ?? 0)
       this.relSeenOf.push(r.seen ? r.seenOf ?? '' : '')

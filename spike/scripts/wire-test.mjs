@@ -11,12 +11,16 @@
 // changed. Folding a wire lands on both its cards, named, and the route between, however far apart they stand,
 // every bend and its label in view (Bigbank), and a linked relation folded on a desktop is framed again, as Changes frames it, when the window shrinks to 200%.
 // usage: node scripts/wire-test.mjs [outDir]   (dev server running)
-import { launch } from './browser.mjs'
-import { mkdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { launch } from './browser.mjs'
+import { writeIndex } from './store.mjs'
 
 const outDir = process.argv[2] ?? 'shots/wire'
 const base = process.env.SPIKE_URL ?? 'http://localhost:5180/'
+// The sixth review's shadowing fixture is published under a name no developer's map has, and removed after.
+const SHADOW = `zoom-wire-shadowing-${process.pid}`
 // The call that reads a file's source, as the served map cites it: the line in code.ts that makes it.
 const served = await (await fetch(new URL('models/zoom-in-architecture.json', base))).json()
 const near = served.relations.find(r => /uploaded source/.test(r.title)).evidence.map(e => e.at).find(at => at.startsWith('spike/src/code.ts:'))
@@ -61,21 +65,28 @@ const sameCam = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 * Math.abs(a[0] || 1) + 1
 try {
   await open('model=zoom-in-architecture')
   await landed()
-  // The arrow between Viewer and Viewer service, clicked where it is drawn.
-  const point = await page.evaluate(() => {
+  // The arrow between Viewer and Viewer service, clicked where it is drawn: the middle of its stretches,
+  // longest first, in screen px. A stretch another drawn arrow shares opens the choice of arrows; that
+  // choice is closed with Escape and the next stretch tried.
+  const points = await page.evaluate(() => {
     const s = window.__spike, a = s.id('viewer'), b = s.id('service')
     const r = s.renderer.router.route(a, b)
-    if (!r || r.length < 4) return null
-    // The middle of its longest stretch, in screen px.
-    let best = 0, at = [0, 0]
-    for (let j = 2; j < r.length; j += 2) { const d = Math.hypot(r[j] - r[j - 2], r[j + 1] - r[j - 1]); if (d > best) { best = d; at = [(r[j] + r[j - 2]) / 2, (r[j + 1] + r[j - 1]) / 2] } }
-    return s.cam.toScreen(at[0], at[1])
+    if (!r || r.length < 4) return []
+    const out = []
+    for (let j = 2; j < r.length; j += 2) out.push({ d: Math.hypot(r[j] - r[j - 2], r[j + 1] - r[j - 1]), at: s.cam.toScreen((r[j] + r[j - 2]) / 2, (r[j + 1] + r[j - 1]) / 2) })
+    return out.sort((x, y) => y.d - x.d).map(x => x.at)
   })
-  check('the viewer and its service are joined by an arrow', !!point, JSON.stringify(point))
+  check('the viewer and its service are joined by an arrow', points.length > 0, JSON.stringify(points))
   const cam0 = (await state()).cam
-  await page.mouse.click(point[0], point[1])
-  await sleep(900)
-  let st = await state()
+  let st
+  for (const point of points) {
+    await page.mouse.click(point[0], point[1])
+    await sleep(900)
+    st = await state()
+    if (st.arrow !== 'Arrows') break
+    await page.keyboard.press('Escape')
+    await sleep(500)
+  }
   check('a click on the arrow splits it into its calls', st.open && st.strands.length === 4, JSON.stringify(st))
   check('the panel still holds the arrow', st.arrow === 'Arrow', st.arrow)
   check('the camera did not move', sameCam(st.cam, cam0), JSON.stringify([st.cam, cam0]))
@@ -884,9 +895,56 @@ try {
   }
   await page.setViewport({ width: 1440, height: 900 })
 
+  // The sixth review's shadowed names (finding 3.3), on its own fixture: in ui.js the method parameter
+  // match and its call are local, line 7 calls the import; in client.py a comprehension binds its own
+  // match, line 5 calls the import. Each leads with that genuine use, wired to the declaration, and no
+  // shadowed line is cited. traced.py binds match again at module level, so its lines say the scan
+  // could not tell: a related file to pick from, no line-to-line wire. On a desktop, a phone and at 200%.
+  execFileSync(process.execPath, [join(import.meta.dirname, 'zoom.mjs'), 'publish', 'test/fixtures/shadowing', 'test/fixtures/shadowing-map.json', '--name', SHADOW, '--to', base], { encoding: 'utf8' })
+  const cycle = async () => {
+    const out = [await reach()]
+    for (let j = 1; j < 6; j++) {
+      await page.click('.wire .w-near .w-cites button:last-child'); await settled()
+      const r = await reach()
+      if (r.caller === out[0].caller) break
+      out.push(r)
+    }
+    return out
+  }
+  await open(`model=${SHADOW}&in=web&wire=web.ui~web.logic&call=web.ui~web.logic~code`)
+  await settled()
+  await shot('shadow-js')
+  const jsCites = await cycle()
+  check('ui.js leads with line 7, the one call of the imported match, wired to where logic.js declares it; the shadowed lines 3 and 4 are not cited',
+    jsCites[0].caller === 'web/ui.js:7' && jsCites[0].far === 'web/logic.js:1 · declares match' && jsCites[0].firm && JSON.stringify(jsCites.map(c => c.caller)) === '["web/ui.js:7","web/ui.js:1"]', JSON.stringify(jsCites))
+  await open(`model=${SHADOW}&in=app&wire=app.client~app.rules&call=app.client~app.rules~code`)
+  await settled()
+  await shot('shadow-py')
+  const pyCites = await cycle()
+  check('client.py leads with line 5, after the comprehension, wired to where rules.py declares match',
+    pyCites[0].caller === 'app/client.py:5' && pyCites[0].far === 'app/rules.py:1 · declares match' && pyCites[0].firm && JSON.stringify(pyCites.map(c => c.caller)) === '["app/client.py:5","app/client.py:1"]', JSON.stringify(pyCites))
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open(`model=${SHADOW}&in=app&wire=app.traced~app.rules&call=app.traced~app.rules~code`)
+    await settled()
+    const r = await reach()
+    const why = await page.evaluate(() => {
+      const far = document.querySelector('.wire .w-far'), text = far?.querySelector('.w-chooser, .w-code')
+      const t = text?.getBoundingClientRect()
+      return { text: text?.textContent ?? '', shows: !!(t && t.top >= 0 && t.left >= 0 && t.right <= innerWidth + 1 && t.top < innerHeight) }
+    })
+    await shot(`shadow-unsure-${label.replace('%', '')}`)
+    check(`at ${label} a line the scan could not settle opens as a related file that says so, with no line-to-line wire`,
+      r.caller === 'app/traced.py:4' && r.related && /Related file/.test(r.far ?? '') && !r.firm && /could not tell/.test(why.text) && why.shows, JSON.stringify({ r, why }))
+  }
+  await page.setViewport({ width: 1440, height: 900 })
+
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {
   await browser.close()
+  rmSync(join('imports', SHADOW), { recursive: true, force: true })
+  for (const f of [`${SHADOW}.json`, `${SHADOW}.requests.json`]) rmSync(join('public/models', f), { force: true })
+  writeIndex()
 }
 console.log(failed ? `${failed} failed` : 'all passed')
 process.exit(failed ? 1 : 0)

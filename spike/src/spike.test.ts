@@ -935,6 +935,8 @@ describe('relation kinds', () => {
     const t = new Tree(m)
     expect(t.relKind).toEqual(['code', 'runtime'])
     expect(t.relLines).toEqual([[3, 9], []])
+    expect(t.relUnsure).toEqual([[], []])
+    expect(new Tree({ ...m, relations: [{ source: 'a', target: 'b', title: 'load', kind: 'code', lines: [3, 9], unsure: [9] }] }).relUnsure).toEqual([[9]])
     expect(new Tree(m, { types: true }).relKind).toEqual(['types', 'code', 'runtime', 'types'])
   })
   it('marks an edge runtime if any relation is, and types-only if every one is', () => {
