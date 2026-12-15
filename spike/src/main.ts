@@ -17,7 +17,7 @@ import { describeDiff, diffModels, reuseLayouts, stableOrder, startRects } from 
 import { Tree, type ModelJson } from './model'
 import { leafRest, restsAtLeaf } from './leaf'
 import { placeUrl, Places, type PlaceWords } from './places'
-import { findProblem, findProblems, problemFromWords, problemKey, problemMarks, problemNote, problemsAt, problemsSection, problemWords, type ProblemKey, type ProblemReport } from './problems'
+import { findProblem, findProblems, problemFromWords, problemKey, problemMarks, problemNote, problemsAt, problemsSection, problemWords, strandCounts, type ProblemKey, type ProblemReport } from './problems'
 import { Investigations } from './investigate'
 import { Reader } from './reader'
 import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './render'
@@ -876,6 +876,11 @@ async function main() {
     go: j => { wire.close(false); controls.goSelect(j) },
     onChange: (from, to) => { const v = controls.view(); places.record({ ...v, wire: from }, { ...v, wire: to }); coachStep(to) },
     onCite: () => places.update(controls.view()),
+    // Followed from an open problem between the same two cards: its calls as the problem's rule counts them.
+    lens: (s, t, rels) => {
+      const p = problemShown() ? problems!.list[problemAt] : null
+      return p && ((p.a === s && p.b === t) || (p.a === t && p.b === s)) ? strandCounts(tree, p, rels) : null
+    },
     // Folded up: the arrow stays in the panel, where Esc puts it down, and on the map in view.
     onClose: (s, t) => { if (document.activeElement === document.body || !document.activeElement) focusHeading(); showRelation(s, t) },
   })
@@ -1424,17 +1429,22 @@ async function main() {
   /** Problem k in the panel: its arrow (every relation between its two cards, with their lines), why it is listed above, its flagged uses first. */
   const showProblem = (k: number) => {
     const p = problems!.list[k]
-    pickEdge({ s: p.a, t: p.b }, { rels: relationsAcross(tree, p.a, p.b) })
+    const across = relationsAcross(tree, p.a, p.b)
+    pickEdge({ s: p.a, t: p.b }, { rels: across })
     // Named by the cards themselves: the frame flown to shows them, whatever stood for them before.
     renderer.edge = { s: p.a, t: p.b }
-    details.querySelector('.d-head')?.after(problemNote(tree, p, k, problems!.list.length, { step: d => void stepProblem(d), list: backToProblems, whatIf: on => inv.whatIf(k, on) }, inv.previewing(k)))
-    const flagged = new Set(p.kind === 'coupling' ? [] : p.rels)
+    details.querySelector('.d-head')?.after(problemNote(tree, p, k, problems!.list.length, { step: d => void stepProblem(d), list: backToProblems, whatIf: on => inv.whatIf(k, on) }, inv.previewing(k), across))
+    // Each relation as the problem's rule counts it: flagged ones first in their list, those it leaves out said so.
+    const counts = strandCounts(tree, p, across)
     for (const li of [...details.querySelectorAll<HTMLElement>('.d-edge li[data-rel]')].reverse()) {
-      if (!flagged.has(Number(li.dataset.rel))) continue
-      li.classList.add('d-flagged')
-      li.querySelector('.d-why')?.prepend(Object.assign(document.createElement('em'), { className: 'd-flag', textContent: 'flagged' }))
-      li.parentElement!.prepend(li)
+      const c = counts.get(Number(li.dataset.rel))
+      if (!c || c.role === 'counted') continue
+      li.classList.add(c.role === 'flagged' ? 'd-flagged' : 'd-uncounted')
+      li.querySelector('.d-why')?.prepend(Object.assign(document.createElement('em'), { className: 'd-flag', textContent: c.role === 'flagged' ? 'flagged' : 'not counted', title: c.why }))
+      if (c.role === 'flagged') li.parentElement!.prepend(li)
     }
+    // A wire followed from here (or set back before the problem) reads its calls the same way.
+    wire.relens()
   }
   /**
    * Opens problem k: its arrow in the panel, and its two cards framed together in the space the
@@ -1478,7 +1488,7 @@ async function main() {
    */
   const restoreProblem = (s: ProblemPlace | null, frame: boolean) => {
     const k = s && problems ? problemFromWords(tree, problems, s.key) : -1
-    if (!s || k < 0) return
+    if (!s || k < 0) return void wire.relens()
     const p = problems!.list[k]
     listHome = { id: tree.els[p.level].id, view: { ...controls.view(), selected: null, problem: null }, version: -1, size: '' }
     originKey = problemKey(tree, p)

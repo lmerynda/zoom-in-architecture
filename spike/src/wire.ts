@@ -1,5 +1,6 @@
 import { relationsAcross } from './details'
 import { relWord, type RelKind, type RelOrigin, type Tree } from './model'
+import type { StrandCount, StrandRole } from './problems'
 
 /**
  * Following a wire: an arrow is a place you can go into. Picked, it splits into the calls it
@@ -164,6 +165,8 @@ export interface Strand {
   /** Names a use in code imports, to find where the far file declares them. */
   names: string[]
   provenance: Provenance[]
+  /** Followed from an open problem: how its rule counts this call (flagged, counted, left out); null otherwise. */
+  count: StrandCount | null
 }
 
 const pathOf = (at: string) => at.replace(/:\d+(-\d+)?$/, '')
@@ -190,8 +193,9 @@ export function provenanceOf(tree: Tree, k: number): Provenance[] {
  * ones a reviewer checks), then uses in code, heaviest file first; each with its cited lines split
  * by the end they are in. A runtime link cites both ends where its evidence does (the fetch and the
  * route it reaches); a use cites its own lines, and its far end is where the names it imports live.
+ * Followed from a problem (`counts`), its flagged calls lead, then those its rule counts, then those it leaves out.
  */
-export function strands(tree: Tree, s: number, t: number, rels: number[]): Strand[] {
+export function strands(tree: Tree, s: number, t: number, rels: number[], counts: ReadonlyMap<number, StrandCount> | null = null): Strand[] {
   const inside = (root: number, n: number) => n === root || tree.isAncestor(root, n)
   const order = { runtime: 0, code: 1, types: 2 }
   const out = rels.map((k): Strand => {
@@ -212,12 +216,34 @@ export function strands(tree: Tree, s: number, t: number, rels: number[]): Stran
     // A line in a file the map shows nowhere (the dev server's route, a config): a link's evidence
     // names the call and then what answers it, so it is the far end's while that end cites nothing.
     for (const c of loose) (kind === 'runtime' && !far.length && near.length ? far : near).push(c)
-    return { k, from: a, to: b, dir, kind, origin: tree.relOrigin[k], word: relWord(tree, k), via: tree.relVia[k], through: tree.relThrough[k], title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, names: tree.relNames[k], provenance: provenanceOf(tree, k) }
+    return { k, from: a, to: b, dir, kind, origin: tree.relOrigin[k], word: relWord(tree, k), via: tree.relVia[k], through: tree.relThrough[k], title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, names: tree.relNames[k], provenance: provenanceOf(tree, k), count: counts?.get(k) ?? null }
   })
+  const role = (x: Strand) => (x.count ? ROLE_ORDER[x.count.role] : 0)
   // A call cited on both ends (what calls and what answers) is the best evidence: it leads its kind.
   // A hand-off comes after the calls: a file written then read is not a request and its answer.
   const both = (x: Strand) => (x.near.length && x.far.length ? 0 : 1)
-  return out.sort((x, y) => order[x.kind] - order[y.kind] || Number(!!x.through) - Number(!!y.through) || both(x) - both(y) || (y.near.length + y.far.length) - (x.near.length + x.far.length) || tree.els[x.from].title.localeCompare(tree.els[y.from].title))
+  return out.sort((x, y) => role(x) - role(y) || order[x.kind] - order[y.kind] || Number(!!x.through) - Number(!!y.through) || both(x) - both(y) || (y.near.length + y.far.length) - (x.near.length + x.far.length) || tree.els[x.from].title.localeCompare(tree.els[y.from].title))
+}
+
+const ROLE_ORDER: Record<StrandRole, number> = { flagged: 0, counted: 1, excluded: 2 }
+
+/**
+ * Of a use's cited lines in its own file, the one that best shows the dependency is real: the first
+ * that uses a name imported as a value, not one imported as `type` only, the import line itself
+ * aside (counted from 0). 0 when no line says more, or the source names no type-only import.
+ */
+export function telling(source: string, cites: readonly Cite[], names: readonly string[]): number {
+  const lines = source.replace(/\r/g, '').split('\n')
+  const esc = (n: string) => n.replace(/[$]/g, '\\$')
+  const typeOnly = new Set(names.filter(n => new RegExp(`[{,]\\s*type\\s+${esc(n)}(?![\\p{L}\\p{N}_$])`, 'u').test(source)))
+  if (!typeOnly.size) return 0
+  for (const [j, c] of cites.entries()) {
+    const text = lines[c.line - 1]
+    if (text == null || /^\s*import\b/.test(text)) continue
+    const r = resolveUse(text, [...names], c.path)
+    if (r.to === 'name' && !typeOnly.has(r.name)) return j
+  }
+  return 0
 }
 
 /**
@@ -287,6 +313,8 @@ export interface WireHost {
   onCite: () => void
   /** Folded all the way back: the arrow on the map, between cards s and t, is the selection again. */
   onClose: (s: number, t: number) => void
+  /** How an open problem between cards s and t counts each of `rels`, when the wire is that problem's; null otherwise. */
+  lens?: (s: number, t: number, rels: number[]) => ReadonlyMap<number, StrandCount> | null
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
@@ -394,7 +422,7 @@ export class WireView {
     const tree = this.host.tree()
     const grow = !this.isOpen
     this.s = s; this.t = t
-    this.list = strands(tree, s, t, rels)
+    this.list = strands(tree, s, t, rels, this.host.lens?.(s, t, rels) ?? null)
     this.call = call == null ? null : Math.max(0, this.list.findIndex(x => x.k === call))
     if (this.call != null && this.call < 0) this.call = null
     this.choosing = false
@@ -410,6 +438,20 @@ export class WireView {
     this.root.hidden = false
     this.render(grow)
     if (record) this.host.onChange(before, this.state)
+  }
+
+  /**
+   * The open wire's calls read again through the page's problem lens (a problem set back after its
+   * wire, or put away): the same calls, ordered and marked as the problem counts them, the open one kept.
+   */
+  relens() {
+    if (!this.isOpen) return
+    const rels = this.list.map(x => x.k), counts = this.host.lens?.(this.s, this.t, rels) ?? null
+    if (this.list.every(x => (x.count?.role ?? null) === (counts?.get(x.k)?.role ?? null))) return
+    const k = this.call == null ? null : this.list[this.call].k
+    this.list = strands(this.host.tree(), this.s, this.t, rels, counts)
+    if (k != null) this.call = this.list.findIndex(x => x.k === k)
+    this.render(false)
   }
 
   /** One step back: a call to the list of calls (when there is a choice), the list to the map. False when closed. */
@@ -455,11 +497,18 @@ export class WireView {
 
   private pickCall(j: number) {
     const before = this.state
-    this.call = j
-    this.pick = { ...FIRST }
-    this.choosing = false
-    this.render(false, 'pair')
-    this.host.onChange(before, this.state)
+    const x = this.list[j]
+    const settle = (near: number) => {
+      this.call = j
+      this.pick = { ...FIRST, near }
+      this.choosing = false
+      this.render(false, 'pair')
+      this.host.onChange(before, this.state)
+    }
+    // A flagged use opens on the line that makes it real (a value it calls, not a type it names).
+    if (x.count?.role !== 'flagged' || x.near.length < 2) return settle(0)
+    const list = this.list, path = x.near[0].path
+    void this.host.lines(path).then(src => { if (this.list === list && this.isOpen) settle(src ? telling(src.text, x.near, x.names) : 0) })
   }
 
   private render(grow: boolean, step: 'pair' | 'unpair' | null = null) {
@@ -493,6 +542,7 @@ export class WireView {
     } else {
       const [nearCard, farCard] = open.dir === 1 ? [this.s, this.t] : [this.t, this.s]
       body.append(this.pane(open, 'near', nearCard, ends!.near), el('div', 'w-mid'), this.pane(open, 'far', farCard, ends!.far))
+      if (open.count) foot.append(el('span', `w-role r-${open.count.role}`, open.count.why))
       foot.append(...open.provenance.map(badge))
       const n = open.near.length + open.far.length
       foot.append(el('span', 'w-count', `${n} citation${n === 1 ? '' : 's'}${this.list.length > 1 ? ` · call ${this.call! + 1} of ${this.list.length}` : ''}`))
@@ -534,12 +584,14 @@ export class WireView {
   private strandList() {
     const ol = el('ol', 'w-mid w-strands')
     this.list.forEach((x, j) => {
-      const li = el('li', `k-${x.kind}`)
+      const li = el('li', `k-${x.kind}${x.count ? ` r-${x.count.role}` : ''}`)
       const b = el('button', 'w-strand')
       b.dataset.dir = String(x.dir)
+      if (x.count) b.dataset.role = x.count.role
       const tree = this.host.tree()
       b.append(el('b', '', x.title), el('span', 'w-pair', `${tree.els[x.from].title} → ${tree.els[x.to].title}`))
       const tags = el('span', 'w-tags')
+      if (x.count) tags.append(el('span', `w-role r-${x.count.role}`, x.count.why))
       tags.append(el('span', 'w-tag', x.via || x.word), ...(x.through ? [handTag(x)] : []), ...x.provenance.filter(p => p.key !== 'cited').map(badge))
       const n = x.near.length + x.far.length
       if (n) tags.append(el('span', 'w-tag', `${n} line${n === 1 ? '' : 's'}`))
@@ -799,9 +851,9 @@ export class WireView {
     if (sBox && tBox) {
       const sr = rel(sBox.getBoundingClientRect()), tr = rel(tBox.getBoundingClientRect())
       for (const b of body.querySelectorAll<HTMLElement>('.w-strand')) {
-        const r = rel(b.getBoundingClientRect()), kind = b.parentElement!.className.replace('k-', '')
+        const r = rel(b.getBoundingClientRect()), kind = [...b.parentElement!.classList].find(c => c.startsWith('k-'))!.slice(2)
         const forward = b.dataset.dir === '1'
-        const cls = `w-line k-${kind}`
+        const cls = `w-line k-${kind}${b.dataset.role ? ` r-${b.dataset.role}` : ''}`
         // Each strand leaves one card and reaches the other through its label; the arrowhead says which way.
         if (narrow) {
           // Stacked, a strand runs down a rail beside the list and turns into its label's side, never through the labels above it.

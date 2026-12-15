@@ -58,7 +58,7 @@ export function whyRank(tree: Tree, i: number, w: Float64Array, key: Float64Arra
   const words = rankWords(tree, p)
   const top = p.partners[0]
   const lines: HTMLElement[] = [
-    el('p', '', `Ranked by connection among its ${plural(p.peers, 'sibling')}: breadth first, then volume.`),
+    el('p', '', `Ranked by connection among its ${plural(p.peers, 'sibling')}: breadth weighs most and volume adds to it; equal scores keep the map's order.`),
     el('p', 'd-rank-part', words.breadth),
     el('p', 'd-rank-part', words.volume),
     el('p', 'd-rank-sum', words.score),
@@ -146,7 +146,34 @@ function compareTable(tree: Tree, a: RankParts, i: number, b: RankParts, j: numb
   row('Volume', a.volume, b.volume, pct(a.volume), pct(b.volume))
   row('Score', a.score, b.score, pct(a.score), pct(b.score))
   const wrap = el('div')
-  const lead = a.breadth !== b.breadth ? (a.breadth > b.breadth ? 'reaches more of its siblings' : 'reaches fewer of its siblings') : 'reaches as many siblings'
-  wrap.append(t, el('p', 'd-hint', `#${a.rank} ${lead}${a.breadth === b.breadth ? `; volume decides (${a.relations} relations against ${b.relations})` : ''}.`))
+  wrap.append(t, el('p', 'd-hint', compareWords(tree, a, i, b, j)))
   return wrap
+}
+
+/**
+ * Why the higher ranked of two siblings stands first, as their parts say it: by breadth (and whether
+ * volume agreed or was outweighed), by volume when they reach as many siblings, or, when their
+ * scores are equal, that nothing in the rank tells them apart and the map's order puts one first.
+ * A difference that shows only past the two decimals the table prints is said too.
+ */
+export function compareWords(tree: Tree, a: RankParts, i: number, b: RankParts, j: number): string {
+  const [hi, h, lo, l] = a.rank <= b.rank ? [a, i, b, j] : [b, j, a, i]
+  const name = (p: RankParts, k: number) => `#${p.rank} ${tree.els[k].title}`
+  const reach = (p: RankParts) => `${p.partners.length} of ${plural(p.peers - 1, 'sibling')}`
+  const rels = `${plural(hi.relations, 'relation')} against ${lo.relations}`
+  if (hi.score === lo.score) {
+    // Volume grows with relations, so equal breadth and an equal score mean equal relations too.
+    const same = hi.partners.length === lo.partners.length
+      ? `Both reach ${reach(hi)} and have ${plural(hi.relations, 'relation')}`
+      : `${tree.els[h].title} reaches ${reach(hi)} and ${tree.els[l].title} ${reach(lo)}, with ${rels}, and they weigh the same`
+    return `${same}. Their coupling scores are equal; original map order puts ${tree.els[h].title} first.`
+  }
+  const close = pct(hi.score) === pct(lo.score) ? ` Their scores differ only past two decimals: ${hi.score.toFixed(3)} against ${lo.score.toFixed(3)}.` : ''
+  if (hi.partners.length === lo.partners.length) return `Both reach ${reach(hi)}; volume decides: ${rels}.${close}`
+  const wider = `${reach(hi)} against ${lo.partners.length}`
+  if (hi.breadth > lo.breadth) {
+    const vol = hi.relations === lo.relations ? `, with ${plural(hi.relations, 'relation')} each` : hi.relations > lo.relations ? ` and has more relations (${rels})` : `, which outweighs ${name(lo, l)}'s larger volume (${rels})`
+    return `${name(hi, h)} reaches more of its siblings (${wider})${vol}.${close}`
+  }
+  return `${name(hi, h)} reaches fewer of its siblings (${wider}), but its larger volume outweighs that (${rels}).${close}`
 }
