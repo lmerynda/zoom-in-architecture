@@ -1040,6 +1040,33 @@ try {
   check('the place you are in has a tab, not a band, its name at the place size', !inside.band && inside.placeShown && inside.place >= 24 && inside.place <= 28, JSON.stringify(inside))
   check('the container around the place is framed in view, its name held on the screen', inside.outerShown && inside.outerY >= inside.safeTop - 12 && inside.outerRight <= inside.w, JSON.stringify(inside))
   check('a store is drawn as a drum of layers, not a card', inside.stores.every(Boolean), JSON.stringify(inside))
+  // A file found by search, from the keyboard alone: ? and Esc, /, its name, Enter selects it with
+  // focus on the panel's heading, which says Enter reads it; the second Enter opens its code, as the
+  // controls sheet promises. On a desktop and at 200%.
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture')
+    await landed()
+    await focusMap()
+    await page.keyboard.press('?'); await sleep(300)
+    await page.keyboard.press('Escape'); await sleep(200)
+    await page.keyboard.press('/'); await sleep(200)
+    await page.keyboard.type('install.ts'); await sleep(400)
+    await page.keyboard.press('Enter'); await sleep(600)
+    await landed()
+    const picked = await page.evaluate(() => {
+      const a = document.activeElement, primary = [...document.querySelectorAll('#details > .d-actions > .primary, #details .d-grip-act')].find(b => b.offsetParent)
+      return { heading: a?.tagName === 'H2' && !!a.closest('#details .d-head'), title: a?.textContent, ring: getComputedStyle(a).outlineStyle !== 'none', hint: primary ? getComputedStyle(primary, '::after').content : null, label: primary?.textContent }
+    })
+    await shot(`17-file-found-${label.replace('%', '')}`)
+    check(`at ${label} a file picked in search has focus on its heading, a ring on it, and its Read code says Enter`, picked.heading && picked.title === 'install' && picked.ring && picked.hint === '"Enter"' && picked.label === 'Read code', JSON.stringify(picked))
+    await page.keyboard.press('Enter'); await sleep(900)
+    const read = await page.evaluate(() => ({ reader: !!document.querySelector('.reader') && !document.querySelector('.reader').hidden, file: document.querySelector('.reader')?.textContent.includes('controls/install.ts'), focus: !!document.activeElement?.closest('.reader') }))
+    await shot(`17-file-read-${label.replace('%', '')}`)
+    check(`at ${label} Enter on the found file's heading reads its code, focus in the reader`, read.reader && read.file && read.focus, JSON.stringify(read))
+    await page.keyboard.press('Escape'); await sleep(400)
+  }
+  await page.setViewport({ width: 1600, height: 1000 })
 } catch (e) {
   failed++
   console.log('FAIL', e.stack ?? e)

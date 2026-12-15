@@ -455,6 +455,9 @@ export function installControls(c: Ctx) {
       // The selection's heading (after a search or a pick in the panel) steps its relations too: the
       // map takes focus, so the Enter that follows goes to the card stepped to.
       const stepping = (k === ']' || k === '[') && renderer.selected > 0 && !control && t.tagName === 'H2'
+      // Enter on it goes into the selection, as on the map: a file found by search opens its code.
+      const entering = k === 'enter' && renderer.selected > 0 && !control && t.tagName === 'H2' && !!t.closest('#details > .d-head') && !c.edgeOpen()
+      if (entering) { e.preventDefault(); return enter(renderer.selected) }
       if (stepping) canvas.focus({ preventScroll: true })
       else if (!problems && (control || !opener)) return
     }

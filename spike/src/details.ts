@@ -166,6 +166,7 @@ export function renderDetails(panel: HTMLElement, tree: Tree, relationsOf: (i: n
   const actions = el('div', 'd-actions')
   if (file) {
     const read = el('button', 'primary', 'Read code')
+    read.setAttribute('aria-keyshortcuts', 'Enter')
     read.onclick = () => act.read(i)
     const start = Number(e.metadata?.span?.split('-')[0]) || 0
     const copy = el('button', '', 'Copy path')
@@ -176,6 +177,7 @@ export function renderDetails(panel: HTMLElement, tree: Tree, relationsOf: (i: n
     actions.append(read, copy)
   } else if (tree.children[i].length) {
     const inBtn = el('button', 'primary', `Enter ${kindName(e) || 'it'}`)
+    inBtn.setAttribute('aria-keyshortcuts', 'Enter')
     inBtn.onclick = () => act.enter(i)
     actions.append(inBtn)
   }
