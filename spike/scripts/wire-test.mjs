@@ -790,7 +790,7 @@ try {
     check(`at ${label} a folded Bigbank wire shows its route's every bend and its ×7 label`, !!bank && !bank.out.length && (bent ? bank.bends >= 3 && bank.labIn : bank.bends >= 2 && (bank.label == null || bank.labIn)), JSON.stringify(bank))
   }
 
-  // Back from a call deep in a long list (the cycle's seventh, stepRole) returns focus to its own
+  // Back from a call deep in a long list (the cycle's seventh, whichever call the code ranks there) returns focus to its own
   // strand, the list scrolled where it was left (or, where the frame came back shorter, just enough to
   // show it), not to the first at the top. At 200% and on a desktop.
   for (const [label, vp] of [['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['desktop', { width: 1440, height: 900 }]]) {
@@ -812,7 +812,7 @@ try {
     const after = await where()
     await shot(`strand-back-${label.replace('%', '')}`)
     check(`at ${label} Esc from the seventh call returns focus to its strand, in view, the list scrolled as it was or just enough to show it`,
-      before.at === 6 && before.title === 'stepRole' && after.at === 6 && after.title === 'stepRole' && after.shown && after.scroll.every((y, k) => Math.abs(y - before.scroll[k]) <= 2 || after.room[k] < before.room[k]), JSON.stringify({ before, after }))
+      before.at === 6 && !!before.title && after.at === 6 && after.title === before.title && after.shown && after.scroll.every((y, k) => Math.abs(y - before.scroll[k]) <= 2 || after.room[k] < before.room[k]), JSON.stringify({ before, after }))
   }
   await page.setViewport({ width: 1440, height: 900 })
 
