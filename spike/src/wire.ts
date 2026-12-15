@@ -59,12 +59,63 @@ export type Resolution =
   | { to: 'name'; name: string }
   | { to: 'unknown'; why: 'none' | 'several' | 'unread'; names: string[] }
 
-/** The names among `names` that caller line `line` uses (null: the line could not be read). */
-export function resolveUse(line: string | null, names: string[]): Resolution {
-  // A use that imports one name reaches it from every line it cites.
-  if (names.length === 1) return { to: 'name', name: names[0] }
-  if (line == null) return { to: 'unknown', why: 'unread', names }
-  const used = names.filter(n => new RegExp(`(?<![\\p{L}\\p{N}_$])${n.replace(/[$]/g, '\\$')}(?![\\p{L}\\p{N}_$])`, 'u').test(line))
+/** Files whose imported names are bindings: there `x.match` or `{ match: 1 }` is not the import. */
+const BOUND = /\.([cm]?[jt]sx?|vue|svelte|py)$/
+
+/**
+ * Caller line `line` of file `path` with what is not code blanked: in JS and Python its strings,
+ * template text (its `${…}` kept) and comments, so a name standing in them is not read as used.
+ */
+function codeOfLine(line: string, path: string): string {
+  const py = path.endsWith('.py'), out = [...line]
+  const blank = (a: number, b: number) => { for (let k = a; k < Math.min(b, out.length); k++) out[k] = ' ' }
+  for (let i = 0; i < line.length;) {
+    const c = line[i]
+    if (py ? c === '#' : c === '/' && line[i + 1] === '/') { blank(i, line.length); break }
+    if (!py && c === '/' && line[i + 1] === '*') { const e = line.indexOf('*/', i + 2); const j = e < 0 ? line.length : e + 2; blank(i, j); i = j; continue }
+    if (c === '"' || c === "'" || (!py && c === '`')) {
+      let j = i + 1, from = i
+      while (j < line.length && line[j] !== c) {
+        if (line[j] === '\\') { j += 2; continue }
+        // A template's `${…}` is code: blank up to it, skip over it, carry on through the text.
+        if (c === '`' && line[j] === '$' && line[j + 1] === '{') { blank(from, j + 2); let d = 1; j += 2; while (j < line.length && d) { if (line[j] === '{') d++; else if (line[j] === '}') d--; j++ } from = j - 1; continue }
+        j++
+      }
+      blank(from, j + 1); i = j + 1; continue
+    }
+    i++
+  }
+  return out.join('')
+}
+
+/**
+ * Whether caller line `line` of file `path` reads `name` as the bare name a file imports: in JS and
+ * Python not a member (`text.match(`, `x?.match`), a key or label (`{ match: 1 }`), a target
+ * (`match = 1`, `match =>`), nor in a string or comment. Elsewhere (Go's `store.Open`, a C# type) a
+ * whole word is a use.
+ */
+export function readsName(line: string, name: string, path: string): boolean {
+  const bound = BOUND.test(path), code = bound ? codeOfLine(line, path) : line
+  for (const m of code.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_$])${name.replace(/[$]/g, '\\$')}(?![\\p{L}\\p{N}_$])`, 'gu'))) {
+    if (!bound) return true
+    const pre = code.slice(0, m.index).trimEnd(), post = code.slice(m.index + name.length).trimStart()
+    if (pre.endsWith('.') && !pre.endsWith('...')) continue
+    if (/(?:^|[{,;])$/.test(pre) && /^\??:(?!:)/.test(post)) continue
+    if (/^=(?!=)/.test(post)) continue
+    return true
+  }
+  return false
+}
+
+/**
+ * The names among `names` that caller line `line` of file `path` reads (null: the line could not be
+ * read). A line that reads none of them as the bare name (a string's `.match(`, a key) establishes
+ * none, even where the use imports one name: the scan's citation is lexical, and a declaration the
+ * line does not reach is offered to pick, never wired as its destination.
+ */
+export function resolveUse(line: string | null, names: string[], path: string): Resolution {
+  if (line == null) return names.length === 1 ? { to: 'name', name: names[0] } : { to: 'unknown', why: 'unread', names }
+  const used = names.filter(n => readsName(line, n, path))
   if (used.length === 1) return { to: 'name', name: used[0] }
   return used.length ? { to: 'unknown', why: 'several', names: used } : { to: 'unknown', why: 'none', names }
 }
@@ -598,7 +649,7 @@ export class WireView {
   /** Settles each pane on what its end shows, read from the uploaded source: the code around its line, or why there is none. */
   private async fill(x: Strand, ends: { near: End; far: End }, gen: number) {
     // The caller's cited line as written, read with the near end: it says which name a use reaches.
-    let caller: { line: number; text: string | null } | null = null
+    let caller: { line: number; text: string | null; path: string } | null = null
     for (const side of ['near', 'far'] as const) {
       const end = ends[side]
       const pane = this.root.querySelector<HTMLElement>(`.w-${side}`)
@@ -617,7 +668,7 @@ export class WireView {
       }
       if (end.show === 'declaration') {
         const file = path.split('/').pop()
-        const r = resolveUse(caller?.text ?? null, end.names)
+        const r = resolveUse(caller?.text ?? null, end.names, caller?.path ?? '')
         // A chosen name this line does not leave open (a link from before the code moved) is dropped, from the address too.
         const picked = chosenOf(r, this.pick.name)
         if (picked !== this.pick.name) { this.pick.name = picked; this.host.onCite() }
@@ -655,7 +706,7 @@ export class WireView {
         cite = { path, line }
         where.textContent = `${path}:${line} · declares ${name}${r.to === 'unknown' ? ' · your pick' : ''}`
       } else cite = end.cite
-      if (side === 'near') caller = { line: cite.line, text: cite.code ?? src?.text.replace(/\r/g, '').split('\n')[cite.line - 1] ?? null }
+      if (side === 'near') caller = { line: cite.line, path: cite.path, text: cite.code ?? src?.text.replace(/\r/g, '').split('\n')[cite.line - 1] ?? null }
       // Not uploaded (a file the map shows nowhere): the line the map copied when it was published, and nothing to open.
       if (!src) {
         pre.classList.remove('w-none')

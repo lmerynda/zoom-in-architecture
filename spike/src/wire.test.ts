@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
-import { chosenOf, citeFromWords, citeWords, declLine, endOf, matchNames, nameList, provenanceOf, provenanceWords, resolveUse, strands } from './wire'
+import { chosenOf, citeFromWords, citeWords, declLine, endOf, matchNames, nameList, provenanceOf, provenanceWords, readsName, resolveUse, strands } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -114,27 +114,47 @@ describe('endOf', () => {
 describe('resolveUse', () => {
   const names = ['changeItems', 'ghostPairs', 'sinceText', 'ChangeItem']
   it('reaches the one name a caller line uses, telling names apart by case and by length', () => {
-    expect(resolveUse('function row(c: ChangeItem) {', names)).toEqual({ to: 'name', name: 'ChangeItem' })
-    expect(resolveUse('  const items = changeItems(tree)', names)).toEqual({ to: 'name', name: 'changeItems' })
-    expect(resolveUse('  pairs = ghostPairs(a, b)', names)).toEqual({ to: 'name', name: 'ghostPairs' })
+    expect(resolveUse('function row(c: ChangeItem) {', names, 'a.ts')).toEqual({ to: 'name', name: 'ChangeItem' })
+    expect(resolveUse('  const items = changeItems(tree)', names, 'a.ts')).toEqual({ to: 'name', name: 'changeItems' })
+    expect(resolveUse('  pairs = ghostPairs(a, b)', names, 'a.ts')).toEqual({ to: 'name', name: 'ghostPairs' })
   })
   it('establishes nothing for a line that uses several of the names, and offers those', () => {
-    expect(resolveUse("import { ChangeItem, changeItems, ghostPairs } from './changes'", names)).toEqual({ to: 'unknown', why: 'several', names: ['changeItems', 'ghostPairs', 'ChangeItem'] })
+    expect(resolveUse("import { ChangeItem, changeItems, ghostPairs } from './changes'", names, 'a.ts')).toEqual({ to: 'unknown', why: 'several', names: ['changeItems', 'ghostPairs', 'ChangeItem'] })
   })
   it('establishes nothing for a line that uses none of them, nor for a longer name that starts with one, and offers them all', () => {
-    expect(resolveUse('const changeItemsCount = 0', names)).toEqual({ to: 'unknown', why: 'none', names })
-    expect(resolveUse('', names)).toEqual({ to: 'unknown', why: 'none', names })
+    expect(resolveUse('const changeItemsCount = 0', names, 'a.ts')).toEqual({ to: 'unknown', why: 'none', names })
+    expect(resolveUse('', names, 'a.ts')).toEqual({ to: 'unknown', why: 'none', names })
   })
   it('establishes nothing for a line it could not read, unless the use imports one name only', () => {
-    expect(resolveUse(null, names)).toEqual({ to: 'unknown', why: 'unread', names })
-    expect(resolveUse(null, ['View'])).toEqual({ to: 'name', name: 'View' })
+    expect(resolveUse(null, names, 'a.ts')).toEqual({ to: 'unknown', why: 'unread', names })
+    expect(resolveUse(null, ['View'], 'a.ts')).toEqual({ to: 'name', name: 'View' })
   })
   it('offers nothing to choose for a use that names nothing', () => {
-    expect(resolveUse('x()', [])).toEqual({ to: 'unknown', why: 'none', names: [] })
+    expect(resolveUse('x()', [], 'a.ts')).toEqual({ to: 'unknown', why: 'none', names: [] })
   })
   it('reads non-ASCII names and $ as part of a name', () => {
-    expect(resolveUse('let a = Ünïcodeß + Ünïcode', ['Ünïcode', 'Model'])).toEqual({ to: 'name', name: 'Ünïcode' })
-    expect(resolveUse('read($state)', ['$state', 'state'])).toEqual({ to: 'name', name: '$state' })
+    expect(resolveUse('let a = Ünïcodeß + Ünïcode', ['Ünïcode', 'Model'], 'a.ts')).toEqual({ to: 'name', name: 'Ünïcode' })
+    expect(resolveUse('read($state)', ['$state', 'state'], 'a.ts')).toEqual({ to: 'name', name: '$state' })
+  })
+  // The false citation the fifth review found: ui.ts's String.prototype.match tied to logic.ts's match.
+  it('establishes no name from a line that only calls a string’s own match, even where the use imports one name', () => {
+    const line = '    const number = e.metadata?.step ?? e.title.match(/^(\\d+) · /)?.[1]'
+    expect(resolveUse(line, ['fuzzy', 'match', 'searchMap'], 'spike/src/controls/ui.ts')).toEqual({ to: 'unknown', why: 'none', names: ['fuzzy', 'match', 'searchMap'] })
+    expect(resolveUse(line, ['match'], 'spike/src/controls/ui.ts')).toEqual({ to: 'unknown', why: 'none', names: ['match'] })
+    expect(resolveUse('    const s = Math.max(match(q, ep.title), match(q, ep.route))', ['fuzzy', 'match', 'searchMap'], 'ui.ts')).toEqual({ to: 'name', name: 'match' })
+  })
+  it('reads no name that is a member, a key, a target, or in a string or comment; reads a spread, a shorthand and a bare call', () => {
+    const no = ['x.match(y)', 'x?.match(y)', 'x\n.match', '{ match: 1 }', 'a, match: 1', 'match: 1,', 'match?: Ref', 'match = 1', 'match => 1', "'match'", '"use match here"', '`match`', 'f() // match', '/* match */ f()', 'matchéd()', 'ématch()']
+    for (const line of no) expect(readsName(line, 'match', 'a.ts'), line).toBe(false)
+    const yes = ['match(q, w)', 'match(q)?.x', '[...match]', '{ match }', 'c ? match : b', 'a = match', '`${match(q)} found`', "f('x', match)", 'return match', 'x: Match', 'match == 1']
+    for (const line of yes) expect(readsName(line, line.includes('Match') ? 'Match' : 'match', 'a.ts'), line).toBe(true)
+  })
+  it('reads Python the same way, and any other language’s whole word as a use (Go’s store.Open, a C# type)', () => {
+    expect(readsName('m = re.match(p, s)', 'match', 'a.py')).toBe(false)
+    expect(readsName('f(match=1)  # match', 'match', 'a.py')).toBe(false)
+    expect(readsName('return match(p, s)', 'match', 'a.py')).toBe(true)
+    expect(readsName('store.Open(path)', 'Open', 'a.go')).toBe(true)
+    expect(readsName('var c = new Shop.Cart();', 'Cart', 'A.cs')).toBe(true)
   })
 })
 
@@ -196,11 +216,11 @@ describe('the citation in the address', () => {
 })
 
 describe('a chosen name, against what the caller line leaves open', () => {
-  const open = resolveUse("import { ChangeItem, changeItems, sinceText, ghostPairs } from '../changes'", ['ChangeItem', 'changeItems', 'sinceText', 'ghostPairs'])
+  const open = resolveUse("import { ChangeItem, changeItems, sinceText, ghostPairs } from '../changes'", ['ChangeItem', 'changeItems', 'sinceText', 'ghostPairs'], 'a.ts')
   it('keeps a choice that is one of the names left open', () => {
     expect(chosenOf(open, 'ChangeItem')).toBe('ChangeItem')
-    expect(chosenOf(resolveUse(null, ['a', 'b']), 'b')).toBe('b')
-    expect(chosenOf(resolveUse('nothing here', ['a', 'b']), 'a')).toBe('a')
+    expect(chosenOf(resolveUse(null, ['a', 'b'], 'a.ts'), 'b')).toBe('b')
+    expect(chosenOf(resolveUse('nothing here', ['a', 'b'], 'a.ts'), 'a')).toBe('a')
   })
   it('drops a choice the line no longer offers, one of another case, or none at all', () => {
     expect(chosenOf(open, 'Gone')).toBeNull()
@@ -209,11 +229,11 @@ describe('a chosen name, against what the caller line leaves open', () => {
     expect(chosenOf(open, '')).toBeNull()
   })
   it('drops a choice where the line establishes its name itself', () => {
-    expect(chosenOf(resolveUse('const xs: ChangeItem[] = []', ['ChangeItem', 'changeItems']), 'changeItems')).toBeNull()
-    expect(chosenOf(resolveUse('anything', ['only']), 'only')).toBeNull()
+    expect(chosenOf(resolveUse('const xs: ChangeItem[] = []', ['ChangeItem', 'changeItems'], 'a.ts'), 'changeItems')).toBeNull()
+    expect(chosenOf(resolveUse('only()', ['only'], 'a.ts'), 'only')).toBeNull()
   })
   it('keeps only one of the several a line uses', () => {
-    const several = resolveUse('a(b)', ['a', 'b', 'c'])
+    const several = resolveUse('a(b)', ['a', 'b', 'c'], 'a.ts')
     expect(chosenOf(several, 'b')).toBe('b')
     expect(chosenOf(several, 'c')).toBeNull()
   })

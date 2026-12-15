@@ -462,6 +462,26 @@ try {
   const at31 = viewUse.find(u => u.caller === `spike/src/places.ts:${entryLine}`), viewAt = await declared('spike/src/controls/logic.ts', 'View')
   check(`places.ts:${entryLine} uses View: its far end is controls/logic.ts:${viewAt}, not same`, !!at31 && viewAt > 0 && at31.far === `spike/src/controls/logic.ts:${viewAt} · declares View` && at31.firm, JSON.stringify(viewUse))
 
+  // The fifth review's false citation: ui.ts's `e.title.match(` (a string's own method) was cited first as
+  // a use of logic.ts's match and wired to its declaration. The first citation is now a real call of the
+  // imported match, wired to where logic.ts declares it, and no citation is a string's .match.
+  await open('model=zoom-in-architecture&in=viewer.controls&wire=viewer.controls.ui~viewer.controls.logic&call=viewer.controls.ui~viewer.controls.logic~code')
+  await settled()
+  const uiSrc = (await (await fetch(new URL(`source/zoom-in-architecture?path=${encodeURIComponent('spike/src/controls/ui.ts')}`, base))).text()).replace(/\r/g, '').split('\n')
+  const uiLine = w => uiSrc[Number(w?.match(/^spike\/src\/controls\/ui\.ts:(\d+)$/)?.[1]) - 1] ?? ''
+  const matchAt = await declared('spike/src/controls/logic.ts', 'match')
+  const uiCites = [await reach()]
+  await shot('16-ui-logic-first')
+  for (let j = 1; j < 8; j++) {
+    await page.click('.wire .w-near .w-cites button:last-child'); await settled()
+    const r = await reach()
+    if (r.caller === uiCites[0].caller) break
+    uiCites.push(r)
+  }
+  const first = uiCites[0], firstText = uiLine(first.caller)
+  check('UI → Logic leads with a real call of the imported match, wired to where logic.ts declares it', /(^|[^.\w$])match\(/.test(firstText) && matchAt > 0 && first.far === `spike/src/controls/logic.ts:${matchAt} · declares match` && first.firm, JSON.stringify({ first, firstText }))
+  check('no UI → Logic citation is a string’s own .match', uiCites.length > 1 && uiCites.every(u => uiLine(u.caller) && !/\.match\(/.test(uiLine(u.caller))), JSON.stringify(uiCites.map(u => [u.caller, uiLine(u.caller).trim()])))
+
   // A line that imports many names: its far end's names are a choice of their own, in the room the
   // code would take, every name reachable by scrolling or a filter; chosen, they fold to one chip
   // and the declaration's line shows whole. On a desktop, a phone and at 200%.
