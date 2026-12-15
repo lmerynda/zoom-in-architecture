@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
 import { relWord } from './model'
-import { chosenOf, citeFromWords, citeKey, citeWords, declLine, endOf, endWord, findCite, lineMark, matchNames, nameList, provenanceOf, provenanceWords, publishedRows, readsName, resolveUse, returnStrand, strands, strandsWord, telling, travel, type CiteKey } from './wire'
+import { chosenOf, citeFromWords, findStrand, goneNote, strandWords, citeKey, citeWords, declLine, endOf, endWord, findCite, lineMark, matchNames, nameList, provenanceOf, provenanceWords, publishedRows, readsName, resolveUse, returnStrand, strands, strandsWord, telling, travel, type CiteKey } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -432,5 +432,76 @@ describe('returnStrand', () => {
   it('has no strand to return to while a call is open', () => {
     expect(returnStrand({ s: 3, t: 9, call: null }, { s: 3, t: 9, call: 6 })).toBeNull()
     expect(returnStrand({ s: 3, t: 9, call: 5 }, { s: 3, t: 9, call: 6 })).toBeNull()
+  })
+})
+
+describe('strand words', () => {
+  // Between one pair: two calls made for different reasons, a use in code, and twelve twins (one title, one kind).
+  const rel = (source: string, target: string, title: string, kind: 'code' | 'runtime' = 'runtime') => ({ source, target, title, kind, ...(kind === 'runtime' ? { evidence: [{ at: `${source}.ts:1`, line: 1, code: "call()" }] } : {}) })
+  const pairModel = (titles: string[], twins = 12): ModelJson => ({
+    name: 'p',
+    elements: [el('a', null), el('b', null), el('c', null)],
+    relations: [
+      ...titles.map(t => rel('a', 'b', t)),
+      rel('a', 'b', 'imports Thing', 'code'),
+      ...Array.from({ length: twins }, () => rel('b', 'c', 'polls')),
+      rel('c', 'a', 'Grüße ~ 100% ✓'),
+    ],
+  })
+  const titles = ['sign in, register', 'renew a trial session, refresh the token', 'Grüße ~ 100% ✓ 東京']
+  const t1 = new Tree(pairModel(titles))
+  const ks = (t: Tree) => Array.from({ length: t.rels.length / 2 }, (_, k) => k)
+
+  it('names a strand by its ends and kind alone while that is unique', () => {
+    const k = ks(t1).find(k => t1.relTitles[k] === 'imports Thing')!
+    expect(strandWords(t1, k)).toBe('a~b~code')
+    const c = ks(t1).find(k => t1.relTitles[k] === 'Grüße ~ 100% ✓')!
+    expect(strandWords(t1, c)).toBe('c~a~runtime')
+    expect(findStrand(t1, 'c~a~runtime')).toEqual({ k: c })
+  })
+
+  it('tells calls between the same pair apart by their title, in any script, tildes and percents kept', () => {
+    const words = titles.map(t => strandWords(t1, ks(t1).find(k => t1.relTitles[k] === t)!))
+    expect(words).toEqual(['a~b~runtime~sign in, register', 'a~b~runtime~renew a trial session, refresh the token', 'a~b~runtime~Grüße %7E 100%25 ✓ 東京'])
+    expect(new Set(words).size).toBe(3)
+    for (const [j, w] of words.entries()) expect(t1.relTitles[(findStrand(t1, w) as { k: number }).k]).toBe(titles[j])
+  })
+
+  it('finds the same strand in another version of the map, wherever it now stands in the list', () => {
+    const t2 = new Tree(pairModel([titles[2], titles[0], titles[1]]))
+    const w = strandWords(t1, ks(t1).find(k => t1.relTitles[k] === titles[1])!)
+    const k2 = (findStrand(t2, w) as { k: number }).k
+    expect(t2.relTitles[k2]).toBe(titles[1])
+    expect(k2).not.toBe(ks(t1).find(k => t1.relTitles[k] === titles[1]))
+  })
+
+  it('numbers true twins only, from 1, in the map order: the tenth and later after the ninth', () => {
+    const twins = ks(t1).filter(k => t1.relTitles[k] === 'polls')
+    const words = twins.map(k => strandWords(t1, k))
+    expect(words.slice(0, 3)).toEqual(['b~c~runtime~polls~1', 'b~c~runtime~polls~2', 'b~c~runtime~polls~3'])
+    expect(words[9]).toBe('b~c~runtime~polls~10')
+    expect(words[11]).toBe('b~c~runtime~polls~12')
+    expect(words.map(w => (findStrand(t1, w) as { k: number }).k)).toEqual(twins)
+  })
+
+  it('says a strand that is gone, and one its words no longer tell apart, never another in its place', () => {
+    const t2 = new Tree(pairModel(['sign in, register', 'renew a trial session, refresh the token'], 3))
+    expect(findStrand(t2, 'a~b~runtime~Grüße %7E 100%25 ✓ 東京')).toEqual({ missing: 'gone', title: 'Grüße ~ 100% ✓ 東京' })
+    expect(findStrand(t2, 'b~c~runtime~polls~10')).toEqual({ missing: 'unclear', title: 'polls' })
+    expect(findStrand(t2, 'b~c~runtime~polls~0')).toEqual({ missing: 'unclear', title: 'polls' })
+    expect(findStrand(t2, 'b~c~runtime~polls~x')).toEqual({ missing: 'unclear', title: 'polls' })
+    // Words made while a pair had one call, read once it has several: which one is not known.
+    expect(findStrand(t2, 'a~b~runtime')).toEqual({ missing: 'unclear', title: null })
+    expect(findStrand(t2, 'a~b~types')).toEqual({ missing: 'gone', title: null })
+    expect(findStrand(t2, 'a~nowhere~runtime')).toEqual({ missing: 'gone', title: null })
+    expect(findStrand(t2, '')).toEqual({ missing: 'gone', title: null })
+  })
+
+  it('says which strand is missing, separately from changed evidence', () => {
+    const g = { words: 'a~b~runtime~x', missing: 'gone' as const, title: 'renew a trial session' }
+    expect(goneNote(g, 'Browser', 'Auth', 2)).toBe('The strand this link named, “renew a trial session”, is no longer between Browser and Auth. No other strand was opened in its place: pick one of the 2 here.')
+    expect(goneNote({ ...g, title: null }, 'A', 'B', 1)).toBe('The strand this link named is no longer between A and B. No other strand was opened in its place: the one here is another.')
+    expect(goneNote({ ...g, missing: 'unclear', title: 'polls' }, 'B', 'C', 3)).toBe('The strand this link named, “polls”, can no longer be told apart: several strands between B and C match it now. No other strand was opened in its place: pick one of the 3 here.')
+    expect(goneNote(g, 'A', 'B', 0)).not.toMatch(/pick|changed/)
   })
 })

@@ -22,7 +22,7 @@ import { Investigations } from './investigate'
 import { Reader } from './reader'
 import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './render'
 import { synthetic } from './synthetic'
-import { citeFromWords, citeWords, WireView, type WireState } from './wire'
+import { citeFromWords, citeWords, findStrand, WireView, type WireState } from './wire'
 import { sameWire, type ProblemPlace, type RankPlace, type ReadPlace, type View } from './controls/logic'
 import { demoWire, demoWords, startPart, wentOn, type Bearing, type Demo } from './coach'
 import './endpoints.css'
@@ -1000,21 +1000,15 @@ async function main() {
     pickEdge({ s, t }, { rels: relationsAcross(tree, s, t) })
     wire.restore(w)
   }
-  /** A followed arrow in the address: its cards by id, its open call by its two ends and kind, the citations it shows. */
-  const wireWords = (st: WireState | null) => {
-    if (!st) return { wire: null, call: null, cite: null }
-    const k = st.call
-    return { wire: `${st.s}~${st.t}`, call: k == null || k >= tree.relKind.length ? null : `${tree.els[tree.rels[k * 2]].id}~${tree.els[tree.rels[k * 2 + 1]].id}~${tree.relKind[k]}`, cite: citeWords(st.pick) }
-  }
+  /**
+   * A followed arrow in the address: its cards by id, its open strand by its words (strandWords:
+   * found again by what it is when the wire opens, said when it is gone), the citations it shows.
+   */
+  const wireWords = (st: WireState | null) => st ? { wire: `${st.s}~${st.t}`, call: st.call, cite: citeWords(st.pick) } : { wire: null, call: null, cite: null }
   const wireFromWords = (w: string | null, c: string | null, cite: string | null): WireState | null => {
     const [s, t] = (w ?? '').split('~')
     if (!s || !t || !tree.byId.has(s) || !tree.byId.has(t)) return null
-    let call: number | null = null
-    if (c) {
-      const [a, b, kind] = c.split('~')
-      for (let k = 0; k < tree.relKind.length && call == null; k++) if (tree.els[tree.rels[k * 2]].id === a && tree.els[tree.rels[k * 2 + 1]].id === b && tree.relKind[k] === kind) call = k
-    }
-    return { s, t, call, pick: citeFromWords(call == null ? null : cite) }
+    return { s, t, call: c || null, pick: citeFromWords(c ? cite : null) }
   }
   /** Reads card i's file: in place when the map offers it now, else from where its part starts. */
   const read = (i: number) => {
@@ -1776,8 +1770,10 @@ async function main() {
   const coachStep = (to: WireState | null) => {
     if (!guiding) return
     // A hand-off is no call: one side writes what the other reads later, and the coach says so.
-    const through = to?.call != null ? tree.relThrough[to.call] : ''
-    if (to && to.call == null) controls.toast.show(`Each strand is one call${guiding.handoffs ? ' or hand-off' : ''}: pick one to see the code on both ends`)
+    const found = to?.call != null ? findStrand(tree, to.call) : null
+    const k = found && 'k' in found ? found.k : null
+    const through = k != null ? tree.relThrough[k] : ''
+    if (to && k == null) controls.toast.show(`Each strand is one call${guiding.handoffs ? ' or hand-off' : ''}: pick one to see the code on both ends`)
     else if (to && through) controls.toast.show(`What one side writes, and where the other reads it (${through}) · back a step at a time`, 'Esc')
     else if (to) controls.toast.show('The call, and what answers it · back a step at a time', 'Esc')
     else { guiding = null; controls.toast.show('Back where you started: scroll for depth, click an arrow to follow it · every control', '?') }
