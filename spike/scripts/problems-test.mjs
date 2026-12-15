@@ -181,9 +181,79 @@ async function previewDrawnAfterBack() {
   await page.setViewport({ width: 1600, height: 1000 })
 }
 
+const SIZES = [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]
+
+/**
+ * A cycle's What-if explains its counting beside the preview (all, left out, counted, after, way
+ * by way), and following its link leads with the flagged use, open on the line that makes it real;
+ * the calls counted as context and those left out read apart. The self-map's App shell → Controls,
+ * whose entry file main.ts wires Controls three times, on a desktop, a phone and at 200%.
+ */
+async function cycleCounting() {
+  for (const [name, vp] of SIZES) {
+    await page.setViewport(vp)
+    await page.goto(`${base}?model=zoom-in-architecture&in=viewer&problem=cycle~viewer.controls~viewer.shell&whatif=1`, { waitUntil: 'load' })
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await landed()
+    const counted = await page.evaluate(() => {
+      const s = window.__spike, p = s.problems.list[s.problemAt], t = s.tree, d = document.getElementById('details')
+      const table = d.querySelector('.d-whatif .d-count-table'), box = d.querySelector('.d-whatif')
+      const rows = table ? [...table.querySelectorAll('tr')].map(tr => [...tr.children].map(c => c.textContent)) : []
+      const num = label => rows.find(r => r[0].startsWith(label))?.slice(1).map(Number) ?? null
+      const out = rows.filter(r => r[0].startsWith('Not counted')).reduce((acc, r) => acc.map((v, k) => v + Number(r[k + 1])), [0, 0])
+      const tr = table?.getBoundingClientRect(), dr = d.getBoundingClientRect()
+      return {
+        head: rows[0]?.slice(1) ?? null, want: [`${t.els[p.a].title} → ${t.els[p.b].title}`, `${t.els[p.b].title} → ${t.els[p.a].title}`], flagged: p.rels.length,
+        all: num('All uses'), entry: num('Not counted: main.ts'), out, counted: num('Counted by'), after: num('After the preview'),
+        hint: [...box.querySelectorAll('.d-hint')].map(h => h.textContent).find(h => h.startsWith('An entry file')) ?? null,
+        fits: !!tr && tr.left >= dr.left - 1 && tr.right <= dr.right + 1 && box.scrollWidth <= box.clientWidth + 1,
+        uncounted: [...d.querySelectorAll('.d-edge li.d-uncounted')].map(li => li.querySelector('.d-flag')?.textContent),
+        flaggedRows: d.querySelectorAll('.d-edge li.d-flagged').length,
+      }
+    })
+    await shot(`cycle-count-${name}`)
+    check(`${name}: the What-if counts each way beside its verdict, the flagged way first`, JSON.stringify(counted.head) === JSON.stringify(counted.want), JSON.stringify(counted))
+    check(`${name}: all = left out + counted, the flagged way's counted uses are the ones cut and none are left`,
+      !!counted.all && counted.all.every((v, k) => v === counted.out[k] + counted.counted[k]) && counted.counted[0] === counted.flagged && counted.after[0] === 0 && counted.after[1] === counted.counted[1] && counted.counted[1] > 0, JSON.stringify(counted))
+    check(`${name}: main.ts's wiring is named as left out, and why`, !!counted.entry && counted.entry[0] > 0 && /^An entry file wires every part by design, so this rule leaves out main\.ts’s \d+ uses? here\.$/.test(counted.hint ?? ''), JSON.stringify(counted))
+    check(`${name}: the table fits the panel`, counted.fits, JSON.stringify(counted))
+    check(`${name}: the panel marks each use left out as not counted, apart from the flagged one`, counted.uncounted.length === counted.out[0] + counted.out[1] && counted.uncounted.every(x => x === 'not counted') && counted.flaggedRows === counted.flagged, JSON.stringify(counted))
+    // Follow this link: the flagged call leads, focused, then the calls counted, then those left out.
+    await page.evaluate(() => [...document.querySelectorAll('#details button')].find(b => b.textContent.startsWith('Follow this link')).click())
+    await sleep(900)
+    await landed()
+    const strands = await page.evaluate(() => {
+      const list = [...document.querySelectorAll('.wire:not([hidden]) .w-strand')]
+      const style = b => { const c = getComputedStyle(b); return { style: c.borderTopStyle, left: parseFloat(c.borderLeftWidth), color: c.borderLeftColor } }
+      return {
+        roles: list.map(b => b.dataset.role ?? null), first: list[0]?.querySelector('.w-pair')?.textContent ?? null, focused: document.activeElement === list[0],
+        tags: list.map(b => b.querySelector('.w-role')?.textContent ?? null), looks: list.map(style),
+      }
+    })
+    await shot(`cycle-strands-${name}`)
+    const rank = { flagged: 0, counted: 1, excluded: 2 }
+    check(`${name}: following the link leads with the flagged use, focused`, strands.roles[0] === 'flagged' && strands.first === 'places → logic' && strands.focused && strands.roles.filter(r => r === 'flagged').length === counted.flagged, JSON.stringify(strands))
+    check(`${name}: then the uses counted as context, then those left out, each saying so`, strands.roles.every((r, k) => k === 0 || rank[r] >= rank[strands.roles[k - 1]]) && strands.roles.filter(r => r === 'excluded').length === counted.out[0] + counted.out[1] && strands.tags.every((x, k) => x?.startsWith({ flagged: 'Flagged', counted: 'Counted', excluded: 'Not counted' }[strands.roles[k]])), JSON.stringify(strands))
+    const ex = strands.roles.indexOf('excluded'), co = strands.roles.indexOf('counted')
+    check(`${name}: the flagged, counted and left-out calls look apart`, strands.looks[0].left >= 3 && strands.looks[ex].style === 'dashed' && strands.looks[co].style === 'solid' && strands.looks[0].color !== strands.looks[co].color, JSON.stringify(strands.looks))
+    // Enter on it opens the flagged use on the line that calls a value, not one naming a type.
+    await page.keyboard.press('Enter')
+    await sleep(900)
+    await landed()
+    const call = await page.evaluate(() => ({
+      far: document.querySelector('.wire:not([hidden]) .w-far .w-where')?.textContent ?? null, near: document.querySelector('.wire:not([hidden]) .w-near .w-where')?.textContent ?? null,
+      at: document.querySelector('.wire:not([hidden]) .w-near .w-at')?.textContent ?? null, role: document.querySelector('.wire:not([hidden]) .w-foot .w-role')?.textContent ?? null,
+    }))
+    await shot(`cycle-flagged-call-${name}`)
+    check(`${name}: Enter opens the flagged use on its call of a value, and its declaration`, /places\.ts:\d+$/.test(call.near ?? '') && /same\(/.test(call.at ?? '') && /declares same$/.test(call.far ?? '') && call.role === 'Flagged: the use to cut', JSON.stringify(call))
+  }
+  await page.setViewport({ width: 1600, height: 1000 })
+}
+
 try {
   await problemInAddress()
   await previewDrawnAfterBack()
+  await cycleCounting()
   // Knights of Darkness: a game server whose parts use each other.
   // Not asked for, no panel takes room; the bar's problems button opens the outline on the list.
   await page.goto(`${base}?model=knights-of-darkness`, { waitUntil: 'load' })

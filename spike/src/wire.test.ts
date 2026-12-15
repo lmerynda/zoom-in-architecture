@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
-import { chosenOf, citeFromWords, citeWords, declLine, endOf, matchNames, nameList, provenanceOf, provenanceWords, resolveUse, strands } from './wire'
+import { chosenOf, citeFromWords, citeWords, declLine, endOf, matchNames, nameList, provenanceOf, provenanceWords, resolveUse, strands, telling } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -241,5 +241,49 @@ describe('a far end’s names to choose from', () => {
     expect(nameList(['a', 'b', 'c', 'd'])).toBe('a, b, c, d')
     expect(nameList(names)).toBe('9 of the names it imports')
     expect(nameList(Array.from({ length: 18 }, (_, j) => `n${j}`))).toBe('18 of the names it imports')
+  })
+})
+
+describe('a wire followed from a problem', () => {
+  const k = (title: string) => all.find(j => tree.relTitles[j] === title)!
+  it('leads with the flagged call, then those counted, then those left out, each saying so', () => {
+    const counts = new Map([
+      [k('reads source (/source)'), { role: 'excluded' as const, why: 'Not counted: a call at runtime' }],
+      [k('keeps models'), { role: 'counted' as const, why: 'Counted: the way back' }],
+      [k('Model, Ünïcode, Kind +1'), { role: 'flagged' as const, why: 'Flagged: the use to cut' }],
+    ])
+    const list = strands(tree, id('web'), id('api'), all, counts)
+    expect(list.map(x => x.count?.role)).toEqual(['flagged', 'counted', 'excluded'])
+    expect(list[0].title).toBe('Model, Ünïcode, Kind +1')
+    // Without a problem the order is the wire's own, and nothing is marked.
+    expect(strands(tree, id('web'), id('api'), all).map(x => [x.kind, x.count])).toEqual([['runtime', null], ['runtime', null], ['code', null]])
+  })
+})
+
+describe('telling: the cited line that makes a use real', () => {
+  const src = [
+    "import { same, type RankPlace, type View } from './controls/logic'",
+    'export interface Words { rank?: RankPlace | null }',
+    'interface Entry extends View { k: number }',
+    '    if (this.fresh && same(this.fresh, from)) return',
+  ].join('\r\n')
+  const cites = (...lines: number[]) => lines.map(line => ({ path: 'src/places.ts', line }))
+  const names = ['same', 'RankPlace', 'View']
+
+  it('passes over lines naming types only, and the import itself, for the value it calls', () => {
+    expect(telling(src, cites(2, 3, 4, 1), names)).toBe(2)
+    expect(telling(src, cites(1, 2, 4), names)).toBe(2)
+  })
+
+  it('keeps the first line when no import is marked type-only, or no line uses a value', () => {
+    expect(telling(src.replace(/type /g, ''), cites(2, 3, 4), names)).toBe(0)
+    expect(telling(src, cites(2, 3), names)).toBe(0)
+    expect(telling(src, [], names)).toBe(0)
+    expect(telling('', cites(5), names)).toBe(0)
+  })
+
+  it('reads names in any script, and a line past the end of the file is passed over', () => {
+    const u = "import { Ünïcode, type Kïnd } from './k'\nlet a: Kïnd\nÜnïcode()"
+    expect(telling(u, cites(99, 2, 3), ['Ünïcode', 'Kïnd'])).toBe(2)
   })
 })
