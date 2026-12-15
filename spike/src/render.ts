@@ -262,6 +262,7 @@ export class Renderer {
   private pillRing!: Texture
   private chips: Chip[] = []
   private labels: Chip[] = []
+  private tags: Chip[] = []
   private round!: Texture
   private ring!: Texture
   private soft!: Texture
@@ -403,7 +404,7 @@ export class Renderer {
   open(i: number): number {
     if (i === 0) return 1
     if (this.openStamp[i] === this.frameNo) return this.openMemo[i]
-    const v = this.tree.children[i].length ? smooth(OPEN_A, OPEN_B, CARD_W * openScale(this.world, i) * this.cam.z) : 0
+    const v = this.tree.children[i].length ? smooth(OPEN_A, OPEN_B, CARD_W * openScale(this.world, i) * this.cam.z * this.holdOf(i)) : 0
     this.openMemo[i] = v
     this.openStamp[i] = this.frameNo
     return v
@@ -505,6 +506,7 @@ export class Renderer {
     const t0 = performance.now()
     this.time = now
     this.frameNo++
+    this.easeHold()
     const st: FrameStats = { nodes: 0, texts: 0, edges: 0, chips: 0, fresh: 0, inView: 0, cpuMs: 0 }
     this.hover = this.pointer ? this.hoverAt(this.pointer[0], this.pointer[1]) : -1
     this.here = this.breadcrumb()
@@ -562,6 +564,7 @@ export class Renderer {
     }
     this.drawEdges(edges, focus, st)
     this.drawOutlines()
+    this.drawHoldTags()
     st.cpuMs = performance.now() - t0
     return st
   }
@@ -889,10 +892,17 @@ export class Renderer {
 
     // Too small for its whole name: a short landmark label at a size that is still read, then nothing.
     if (level < LEGIBLE) {
-      const lp = Math.min(LEGIBLE, h * 0.3)
+      let lp = Math.min(LEGIBLE, h * 0.3)
       if (lp < MIN_TEXT) return
       const land = landmark(full)
       if (v.landFull !== land) { title.text = land; v.landEm = em(title); v.landFull = land }
+      // An end of the relation held open (hold) is what the view is about: its name comes down to
+      // the smallest size still read before it is cut to a landmark, never to nothing.
+      if (this.holdK > 1 && this.holdEnds.includes(i)) {
+        // A hair under the size that fills the room exactly, so it is not lost to rounding.
+        const whole = (0.999 * inner) / (v.titleEm + lead)
+        lp = Math.min(lp, whole >= MIN_TEXT ? whole : Math.max(MIN_TEXT, (0.999 * inner) / (v.landEm! + lead)))
+      }
       const room = inner - lead * lp
       const shown = v.titleEm * lp <= room ? full : v.landEm! * lp <= room ? land : ''
       if (!shown) return
@@ -1620,6 +1630,46 @@ export class Renderer {
   /** The line picked for the details panel (clicked), by the two cards it joins. */
   edge: { s: number; t: number } | null = null
 
+  /**
+   * Cards framed together as the view's subject (a relation's two ends) on a screen too small to
+   * show them all at the zoom their containers open at: the containers holding them open as if
+   * the view were `k` times closer (camera.ts frameAll's hold), so each is drawn as itself, named,
+   * with the route between, and nothing else on the map opens sooner. It lasts while the subject
+   * does (the same arrow picked, the same card selected) and eases back to nothing after.
+   */
+  set hold(h: { ends: number[]; k: number } | null) {
+    this.held = h && h.k > 1 ? { ...h, edge: this.edgeKey(), selected: this.selected } : null
+    if (this.held) this.holdEnds = this.held.ends
+  }
+  get hold(): { ends: number[]; k: number } | null { return this.held && { ends: this.held.ends, k: this.held.k } }
+  private held: { ends: number[]; k: number; edge: string; selected: number } | null = null
+  /** The hold as drawn: eased toward the hold's k, and back to 1 once it is let go. */
+  private holdK = 1
+  private holdEnds: number[] = []
+  private holdAt = 0
+  private edgeKey() { return this.edge ? `${this.edge.s}>${this.edge.t}` : '' }
+  private easeHold() {
+    const h = this.held
+    if (h && (h.edge !== this.edgeKey() || h.selected !== this.selected || h.ends.some(e => e >= this.tree.parent.length))) this.held = null
+    const want = this.held?.k ?? 1, dt = this.time - this.holdAt
+    this.holdAt = this.time
+    // In log steps, so opening as if twice as close takes as long as half as close again.
+    this.holdK = still() || dt > 250 || dt < 0 ? want : Math.exp(Math.log(this.holdK) + (Math.log(want) - Math.log(this.holdK)) * (1 - Math.exp(-dt / REVEAL_TAU)))
+    if (Math.abs(this.holdK / want - 1) < 1e-3) this.holdK = want
+    if (this.holdK === 1 && !this.held) this.holdEnds = []
+  }
+  /** Where card i's name is drawn this frame, as a screen rect x, y, w, h: null when it carries none. */
+  nameRect(i: number): [number, number, number, number] | null {
+    const v = this.views[i], t = v?.title2?.visible ? v.title2 : v?.title?.visible ? v.title : null
+    return t && this.stamp[i] === this.frameNo ? [t.x, t.y, t.width, t.height] : null
+  }
+  /** How much sooner container i opens: the hold's, for one holding a held card; 1 for the rest. */
+  private holdOf(i: number): number {
+    if (this.holdK === 1) return 1
+    for (const e of this.holdEnds) if (this.tree.isAncestor(i, e)) return this.holdK
+    return 1
+  }
+
   /** Every relation a line between cards s and t carries, both directions, as relation indices. */
   relationsBetween(s: number, t: number): number[] {
     const out: number[] = []
@@ -1771,6 +1821,39 @@ export class Renderer {
       k++
     }
     for (let j = k; j < this.labels.length; j++) this.labels[j].bg.visible = this.labels[j].text.visible = false
+  }
+
+  /**
+   * An end of a held relation drawn too small to carry its name (cards far apart, a deep file on a
+   * phone) is outlined and named on a tag beside it, above it where there is room, so the view
+   * still says which two cards the arrow joins.
+   */
+  private drawHoldTags() {
+    let k = 0
+    if (this.holdK > 1) for (const e of this.holdEnds) {
+      const v = this.views[e]
+      if (this.stamp[e] !== this.frameNo || v?.title?.visible || v?.title2?.visible) continue
+      const [x, y, w, h] = this.screenRect(e)
+      if (x + w < 0 || y + h < 0 || x > this.cam.w || y > this.cam.h) continue
+      this.fxG.roundRect(x - 2, y - 2, w + 4, h + 4, 4).stroke({ width: 1.5, color: 0xffffff, alpha: 0.9 })
+      const tag = (this.tags[k] ??= this.makeChip())
+      const name = this.tree.els[e].title
+      if (tag.text.text !== name) tag.text.text = name
+      const px = 12, tw = tag.text.width / (tag.text.scale.x || 1) * (px / FONT_PX), cw = tw + 12, ch = px * 1.25 + 6
+      tag.text.scale.set(px / FONT_PX)
+      const above = y - ch - 4 >= SAFE.top
+      const tx = Math.max(SAFE.left, Math.min(this.cam.w - SAFE.right - cw, x + w / 2 - cw / 2)), ty = above ? y - ch - 4 : y + h + 4
+      tag.bg.position.set(tx, ty)
+      tag.bg.width = cw; tag.bg.height = ch
+      tag.bg.tint = 0x0f2533
+      tag.bg.alpha = 0.95
+      tag.text.tint = ICE
+      tag.text.position.set(tx + 6, ty + 3)
+      tag.text.alpha = 1
+      tag.bg.visible = tag.text.visible = true
+      k++
+    }
+    for (let j = k; j < this.tags.length; j++) this.tags[j].bg.visible = this.tags[j].text.visible = false
   }
 
   private makeChip(): Chip {

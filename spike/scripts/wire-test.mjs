@@ -6,7 +6,7 @@
 // line reads whole, and with the Changed lens and an investigation up the open wire keeps its
 // rectangle; the citation shown survives a reload and Back. A line importing many names offers them
 // as a choice of their own, scrolling and filtered, that folds to one chip once one is chosen; a use
-// opens on a line that uses its name, its import a later citation.
+// opens on a line that uses its name, its import a later citation. Folding a wire lands on both its cards, named, and the route between, however far apart they stand.
 // usage: node scripts/wire-test.mjs [outDir]   (dev server running)
 import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
@@ -572,7 +572,9 @@ try {
   const relationShown = (a = 'viewer.controls', b = 'viewer.investigations') => page.evaluate((a, b) => {
     const s = window.__spike, rd = s.renderer, f = s.freeFrames()[0]
     const share = r => { const iw = Math.max(0, Math.min(r[0] + r[2], f[2]) - Math.max(r[0], f[0])), ih = Math.max(0, Math.min(r[1] + r[3], f[3]) - Math.max(r[1], f[1])); return r[2] > 0 && r[3] > 0 ? (iw * ih) / (r[2] * r[3]) : 0 }
-    const ends = [a, b].map(id => { const i = s.id(id); return { id, itself: rd.rep(i) === i, share: +share(rd.screenRectOf(i)).toFixed(2) } })
+    // Named: its own title drawn on it, or a tag beside it with its name.
+    const named = i => !!(rd.views[i]?.title?.visible || rd.views[i]?.title2?.visible || rd.tags?.some(t => t.text.visible && t.text.text === s.tree.els[i].title))
+    const ends = [a, b].map(id => { const i = s.id(id); return { id, itself: rd.rep(i) === i, named: named(i), share: +share(rd.screenRectOf(i)).toFixed(2) } })
     const route = rd.router.route(s.id(a), s.id(b)) ?? []
     let routeIn = route.length > 0
     for (let j = 0; j < route.length; j += 2) { const [x, y] = s.cam.toScreen(route[j], route[j + 1]); if (x < f[0] - 2 || x > f[2] + 2 || y < f[1] - 2 || y > f[3] + 2) routeIn = false }
@@ -580,7 +582,7 @@ try {
     const title = id => s.tree.els[s.id(id)]?.title ?? id
     return { ends, routeIn, open: !!w && !w.hidden, arrow: document.querySelector('#details h2')?.textContent ?? '', titles: [title(a), title(b)] }
   }, a, b)
-  const shown = r => !r.open && r.routeIn && r.ends.every(e => e.itself && e.share >= 0.9) && r.titles.every(t => r.arrow.includes(t))
+  const shown = r => !r.open && r.routeIn && r.ends.every(e => e.itself && e.named && e.share >= 0.9) && r.titles.every(t => r.arrow.includes(t))
   for (const [label, vp] of [['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['desktop', { width: 1440, height: 900 }]]) {
     await page.setViewport(vp)
     await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.controls~viewer.investigations&call=viewer.controls.install~viewer.investigations.rank~code&cite=2~1')
@@ -590,6 +592,24 @@ try {
     const linked = await relationShown()
     await shot(`closed-relation-${label.replace('%', '')}`)
     check(`at ${label} closing a linked wire lands on both its cards and the route between`, shown(linked), JSON.stringify(linked))
+    // Cards at opposite corners of Viewer, too far apart for it to be open on a phone or at 200%: held open, both named.
+    await open('model=zoom-in-architecture&in=viewer&wire=viewer.controls~viewer.rendering')
+    await page.waitForFunction(() => { const w = document.querySelector('.wire'); return w && !w.hidden }, { timeout: 15000 })
+    await sleep(500); await landed()
+    await page.click('.wire .w-close')
+    await sleep(700); await landed()
+    const corners = await relationShown('viewer.controls', 'viewer.rendering')
+    await shot(`closed-corners-${label.replace('%', '')}`)
+    check(`at ${label} closing a wire between opposite corners of a part lands on both cards, named, and the route`, shown(corners), JSON.stringify(corners))
+    // A file in Mapper and one in Viewer: too small to carry their names where both fit, so each is outlined and tagged.
+    await open('model=zoom-in-architecture&in=mapper&wire=mapper.publish.extractLikec4~viewer.shell.main')
+    await page.waitForFunction(() => { const w = document.querySelector('.wire'); return w && !w.hidden }, { timeout: 15000 })
+    await sleep(500); await landed()
+    await page.click('.wire .w-close')
+    await sleep(700); await landed()
+    const apart = await relationShown('mapper.publish.extractLikec4', 'viewer.shell.main')
+    await shot(`closed-apart-${label.replace('%', '')}`)
+    check(`at ${label} closing a wire between files of two apps lands on both, named, and the route`, shown(apart), JSON.stringify(apart))
     if (label === 'desktop') continue
     await open('model=zoom-in-architecture')
     await landed()

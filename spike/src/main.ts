@@ -304,7 +304,15 @@ async function main() {
     const over = mini && mini.left < W && !whole ? mini : null
     const frames: [number, number, number, number][] = [[0, t, right, over ? over.top - 8 : bottom]]
     if (over) frames.push([0, t, Math.min(right, over.left - 8), bottom])
-    return frames
+    // The lens legend stands over the map at the top right: a frame it reaches into steps below it or
+    // left of it, whichever leaves more room (a phone: below; a wide window: left).
+    const lg = document.querySelector<HTMLElement>('.lens-legend'), g = lg && !lg.hidden && lg.getClientRects().length ? lg.getBoundingClientRect() : null
+    return g ? frames.map(([l, tt, r, b]): [number, number, number, number] => {
+      if (g.left >= r || g.right <= l || g.top >= b || g.bottom <= tt) return [l, tt, r, b]
+      const under: [number, number, number, number] = [l, Math.max(tt, g.bottom + 8), r, b], beside: [number, number, number, number] = [l, tt, Math.min(r, g.left - 8), b]
+      const area = (f: number[]) => Math.max(0, f[2] - f[0]) * Math.max(0, f[3] - f[1])
+      return area(under) >= area(beside) ? under : beside
+    }) : frames
   }
   // `m`: a live update moving `w0` into place. A container that was open before it has a scale of
   // its own all the way; one opening from nothing (a card becoming a container) has a near-zero one
@@ -377,64 +385,30 @@ async function main() {
   /** The card the reader asked to see, in the current tree: 0 for the whole map, -1 for none. */
   const intended = () => (intent.kind === 'whole' ? 0 : intent.kind === 'card' ? tree.byId.get(intent.id) ?? -1 : -1)
   cam.onHand = () => { intent = { kind: 'free' }; if (morph) morph.handsOff = true }
+  /** A camera to fly to or set: its centre and zoom, and for cards framed together the hold that keeps them drawn there. */
+  type Framing = { x: number; y: number; z: number; hold?: { ends: number[]; k: number } }
   /**
-   * The camera that frames several cards together in the largest free frame, no closer than any one
-   * of them alone, and close enough that every container they sit in is open, so each is drawn as
-   * itself: on a narrow screen that can leave them past its edges, centred on the space between.
+   * The camera that frames several cards together in the largest free frame below the place's held
+   * tab, no closer than any one of them alone: all of them, and the route between two, whole inside
+   * it, however far apart they stand. Where that is further out than their containers open (a phone,
+   * 200%, cards at opposite corners), the framing holds those containers open (render.ts hold), so
+   * each card is still drawn as itself and named, rather than favouring one and losing the other.
    */
   const frameCards = (nodes: number[]) => {
-    const r = world.rect
-    const box = (ns: number[]) => {
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-      for (const n of ns) { x0 = Math.min(x0, r[n * 4]); y0 = Math.min(y0, r[n * 4 + 1]); x1 = Math.max(x1, r[n * 4] + r[n * 4 + 2]); y1 = Math.max(y1, r[n * 4 + 1] + r[n * 4 + 3]) }
-      return { x0, y0, x1, y1 }
-    }
+    const r = world.rect, box = (n: number) => [r[n * 4], r[n * 4 + 1], r[n * 4] + r[n * 4 + 2], r[n * 4 + 1] + r[n * 4 + 3]]
     const most = Math.min(...nodes.map(n => frameFor(n).z))
     // A card is drawn as itself, its arrows ending at it, once its parent is half open (render.ts rep()).
-    let opens = 0
-    for (const n of nodes) for (let c = tree.parent[n]; c > 0; c = tree.parent[c]) opens = Math.max(opens, ((OPEN_A + OPEN_B) / 2 + 6) / (CARD_W * openScale(world, c)))
-    let best = { z: 0, x: 0, y: 0 }
-    // Cards, not the whole map: the minimap shows once the view lands, so they keep clear of it.
-    for (const [l, t, rr, b] of freeFrames(false)) {
-      const all = box(nodes), fw = Math.max(40, rr - l) - 32, fh = Math.max(40, b - t) - 32
-      const fits = Math.min(most, fw / Math.max(1e-9, all.x1 - all.x0), fh / Math.max(1e-9, all.y1 - all.y0))
-      // Too far apart to show both open: the first (a problem's flagged side) is framed in half the
-      // space, so its arrow has room to leave it toward the other.
-      const on = fits >= opens ? all : box(nodes.slice(0, 1))
-      const room = on === all ? 1 : 2
-      const z = Math.max(opens, Math.min(most, fw / room / Math.max(1e-9, on.x1 - on.x0), fh / room / Math.max(1e-9, on.y1 - on.y0)))
-      if (z <= best.z) continue
-      // Only the flagged card shows open: the view is centred a third of the frame along its arrow's
-      // own route from it, so the card and where the arrow leaves it are both in view.
-      let cx = (on.x0 + on.x1) / 2, cy = (on.y0 + on.y1) / 2
-      const route = on !== all && nodes.length > 1 ? renderer.router.route(nodes[0], nodes[1]) : null
-      if (route && route.length >= 4) {
-        let left = Math.min(fw, fh) / 3 / z
-        cx = route[0]; cy = route[1]
-        for (let j = 2; j < route.length && left > 0; j += 2) {
-          const dx = route[j] - cx, dy = route[j + 1] - cy, d = Math.hypot(dx, dy), u = Math.min(1, left / Math.max(1e-9, d))
-          cx += dx * u; cy += dy * u; left -= d
-        }
-        // Not so far that the card's name leaves the view: its top-left corner, and its heading's
-        // first stretch, stay inside the frame. The arrow's first 24 px come first, though: on a
-        // narrow screen a wide card may lose the start of its name rather than its arrow.
-        const hw = (fw + 32) / 2 / z, hh = (fh + 32) / 2 / z, m = 12 / z
-        // On a screen narrower than the card open, its name and the arrow's far end cannot both show: the name does.
-        cx = Math.min(on.x0 + hw - m, Math.max(on.x0 + Math.min(on.x1 - on.x0, 160 / z) - hw + m, cx))
-        cy = Math.min(on.y0 + hh - m, Math.max(on.y0 + Math.min(on.y1 - on.y0, 40 / z) - hh + m, cy))
-        let px = route[0], py = route[1], need = 24 / z
-        for (let j = 2; j < route.length && need > 0; j += 2) {
-          const dx = route[j] - px, dy = route[j + 1] - py, d = Math.hypot(dx, dy), u = Math.min(1, need / Math.max(1e-9, d))
-          px += dx * u; py += dy * u; need -= d
-        }
-        for (const [x, y] of [[route[0], route[1]], [px, py]]) {
-          cx = Math.min(x + hw - m, Math.max(x - hw + m, cx))
-          cy = Math.min(y + hh - m, Math.max(y - hh + m, cy))
-        }
-      }
-      best = { z, x: cx - ((l + rr) / 2 - cam.w / 2) / z, y: cy - ((t + b) / 2 - cam.h / 2) / z }
-    }
-    return best
+    let least = 0
+    for (const n of nodes) for (let c = tree.parent[n]; c > 0; c = tree.parent[c]) least = Math.max(least, ((OPEN_A + OPEN_B) / 2 + 6) / (CARD_W * openScale(world, c)))
+    const route = nodes.length === 2 ? renderer.router.route(nodes[0], nodes[1]) ?? [] : []
+    // The part they share keeps its top-left corner, where its name is, in view: past it, its name
+    // would be held over the top of the frame, on the cards themselves.
+    const home = nodes.reduce((a, n) => tree.lca(a, n))
+    const at = home > 0 && !nodes.includes(home) ? [r[home * 4], r[home * 4 + 1]] : []
+    // Clear of the minimap, which shows once the view lands. Worked out from the map and the panels
+    // alone, so a resize and back frames them as before.
+    const f = freeFrames(false).map(fr => frameAll(nodes.map(box), [...route, ...at], fr, cam.w, cam.h, most, least)).reduce((a, c) => (c.z > a.z ? c : a))
+    return { x: f.x, y: f.y, z: f.z, hold: { ends: nodes, k: f.hold } }
   }
   /**
    * Flies to cards framed together, each drawn as itself (frameCards), once the panel has settled
@@ -445,8 +419,9 @@ async function main() {
     intent = asked
     queueMicrotask(() => { const f = intent === asked && framed(); if (f) flyFrame(f) })
   }
-  /** Flies to a framing (centre and zoom), as the page steering the camera. */
-  const flyFrame = (f: { x: number; y: number; z: number }) => {
+  /** Flies to a framing (centre and zoom, and cards framed together's hold), as the page steering the camera. */
+  const flyFrame = (f: Framing) => {
+    renderer.hold = f.hold ?? null
     const vw = cam.w / f.z, vh = cam.h / f.z
     cam.steer(() => cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1))
   }
@@ -486,7 +461,7 @@ async function main() {
    * The framing of what the reader asked to see, for the map and the screen as they are now: null
    * when nothing is framed (the camera is the reader's) or every card asked for is gone.
    */
-  const framed = () => {
+  const framed = (): Framing | null => {
     if (intent.kind !== 'cards') { const i = intended(); return i < 0 ? null : frameNow(i) }
     const nodes = intent.ids.map(id => tree.byId.get(id) ?? -1).filter(n => n > 0)
     return nodes.length ? frameCards(nodes) : null
@@ -499,6 +474,7 @@ async function main() {
   const reframe = () => {
     const f = framed()
     if (!f) return false
+    renderer.hold = f.hold ?? null
     const i = intended()
     if (i === 0) renderer.wholeZ = f.z
     cam.steer(() => {
@@ -904,34 +880,27 @@ async function main() {
     onClose: (s, t) => { if (document.activeElement === document.body || !document.activeElement) focusHeading(); showRelation(s, t) },
   })
   /**
-   * A folded wire lands on a map that can show the relation it was about: both cards, each drawn
-   * as itself, and the route between them in the free frame. The map does not move when it already
-   * shows them, each at least half in view (folding up lands where the wire opened); when it does not (a link opened inside a
-   * part, a phone, 200%) the camera takes in both and the route, going out as far as that needs.
+   * A folded wire lands on a map that shows the relation it was about: both cards, each drawn as
+   * itself and named, and the route between them whole in the free frame. The map does not move when
+   * it already shows both, each nine tenths in view with its name (folding up lands where the wire opened); when it does not (a link
+   * opened inside a part, a phone, 200%) the two cards are framed together (frameCards), held open
+   * however far apart they stand, and stay framed through a resize or a panel moving.
    * Not when the fold made way for something else: a card gone to, another arrow, a flight.
    */
   const showRelation = (s: number, t: number) => {
     const e = renderer.edge
     if (wire.isOpen || cam.flying || renderer.selected > 0 || !e || s <= 0 || t <= 0) return
-    if (!(e.s === s || e.s === renderer.rep(s)) || !(e.t === t || e.t === renderer.rep(t))) return
-    // Below the place's tab, held at the top while inside it: a card under it is not named.
-    const below = ([l, top, r, b]: Frame): Frame => [l, Math.max(top, renderer.clipTop), r, b]
-    // Judged in the frame as it is now (the minimap waits while the whole map shows); framed clear of it, as it shows once the view lands.
-    if ([s, t].every(i => renderer.rep(i) === i && shareIn(renderer.screenRectOf(i), below(freeFrames()[0])) >= 0.5)) return
-    const frames = freeFrames(false).map(below)
-    const r = world.rect, box = (i: number) => [r[i * 4], r[i * 4 + 1], r[i * 4 + 0] + r[i * 4 + 2], r[i * 4 + 1] + r[i * 4 + 3]]
-    const route = renderer.router.route(s, t) ?? []
-    const most = Math.min(frameFor(s).z, frameFor(t).z)
-    // No further out than where they are still drawn as themselves (render.ts rep()): their own
-    // container open at all (it fills the view, so it is a place you are in), the ones round it
-    // half open. Past that they are drawn as those containers, and the relation is gone.
-    let least = 0
-    for (const n of [s, t]) for (let c = tree.parent[n]; c > 0; c = tree.parent[c]) least = Math.max(least, (c === tree.parent[n] ? OPEN_A + 8 : (OPEN_A + OPEN_B) / 2 + 6) / (CARD_W * openScale(world, c)))
-    const f = frames.map(fr => frameAll([box(s), box(t)], route, fr, cam.w, cam.h, Math.max(most, least), least)).reduce((a, b) => (b.z > a.z ? b : a))
+    // The arrow in the panel is this one, or one rolled up from it (its ends stood for by cards holding them when it was picked).
+    if (!(e.s === s || tree.isAncestor(e.s, s)) || !(e.t === t || tree.isAncestor(e.t, t))) return
+    // Judged below the bars and the place's held tab and clear of the panels; the minimap, a corner
+    // over the map, does not move a map that shows the relation round it.
+    const frames = freeFrames(true).map(([l, top, r, b]): Frame => [l, Math.max(top, renderer.clipTop), r, b])
+    // Each drawn as itself, nine tenths in view, and its name on it in view: what the reader saw when they opened the wire still says it.
+    const seen = (r: [number, number, number, number] | null, k: number) => !!r && Math.max(...frames.map(f => shareIn(r, f))) >= k
+    if ([s, t].every(i => renderer.rep(i) === i && seen(renderer.screenRectOf(i), 0.9) && seen(renderer.nameRect(i), 0.99))) return
     // The arrow is named by the cards themselves, as an opened change's: whatever stood for them before.
     renderer.edge = { s, t }
-    const vw = cam.w / f.z, vh = cam.h / f.z
-    cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1)
+    flyToCards([s, t])
   }
   const followWire = (s: number, t: number, rels: number[]) => {
     // A phone's sheet folds to its bar, so the wire has the screen.

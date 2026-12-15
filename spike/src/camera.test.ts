@@ -44,13 +44,29 @@ describe('frameAll: a closed wire lands on both its cards and the route between'
     expect(c.z).toBe(2)
   })
 
-  it('never goes out past where the cards stop being drawn as themselves: it overflows evenly round the centre instead', () => {
-    const c = frameAll([controls, investigations], route, f, W, H, 10, 0.6)
-    expect(c.z).toBe(0.6)
-    const top = toScreen(c, W, H, 150, 0), bottom = toScreen(c, W, H, 150, 1600)
-    // Both ends cut by the same amount: the first card is not favoured.
-    expect(f[1] - top[1]).toBeCloseTo(bottom[1] - f[3])
-    expect((top[1] + bottom[1]) / 2).toBeCloseTo((f[1] + f[3]) / 2)
+  it('past where the cards stop being drawn as themselves it still shows both whole, and asks their containers to open sooner by as much', () => {
+    const c = frameAll([controls, investigations], route, f, W, H, 10, 0.6, 16)
+    const fits = (750 - 110 - 32) / 1600
+    expect(c.z).toBeCloseTo(fits)
+    // At this zoom the containers open as they would at 0.6: the hold is exactly what is missing.
+    expect(c.hold).toBeCloseTo(0.6 / fits)
+    expect(c.z * c.hold).toBeCloseTo(0.6)
+    for (const b of [controls, investigations]) for (const p of [[b[0], b[1]], [b[2], b[3]]]) expect(inside(toScreen(c, W, H, p[0], p[1]), f)).toBe(true)
+  })
+
+  it('opposite corners of a wide container on a phone: both cards and the route inside, neither favoured', () => {
+    // Controls bottom-left, Rendering top-right of a container four cards wide and three tall.
+    const ctl = [0, 900, 240, 1050], ren = [1100, 0, 1340, 150], path = [240, 975, 1220, 975, 1220, 150]
+    const c = frameAll([ctl, ren], path, f, W, H, 3, 1.14, 16)
+    expect(c.hold).toBeGreaterThan(1)
+    for (const b of [ctl, ren]) for (const p of [[b[0], b[1]], [b[2], b[3]]]) expect(inside(toScreen(c, W, H, p[0], p[1]), [f[0] + 16, f[1] + 16, f[2] - 16, f[3] - 16])).toBe(true)
+    const a = toScreen(c, W, H, 0, 900), b = toScreen(c, W, H, 1340, 0)
+    expect(a[0] - f[0]).toBeCloseTo(f[2] - b[0])
+  })
+
+  it('needs no hold where the composition fits at or above where its cards are drawn', () => {
+    expect(frameAll([[0, 0, 10, 10], [20, 0, 30, 10]], [], f, W, H, 2, 1).hold).toBe(1)
+    expect(frameAll([controls, investigations], route, f, W, H, 10, 0).hold).toBe(1)
   })
 
   it('a route that strays past the cards widens the frame to keep it', () => {
