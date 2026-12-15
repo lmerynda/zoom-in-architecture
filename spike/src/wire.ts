@@ -539,10 +539,10 @@ export class WireView {
     const from = returnStrand(this.shown, now)
     this.shown = { ...now, scroll }
     const ends = open && { near: endOf(tree, open, 'near', this.pick.near), far: endOf(tree, open, 'far', this.pick.far) }
-    this.root.setAttribute('aria-label', open ? `${open.title}: the code on both ends` : `The calls between ${S.title} and ${T.title}`)
+    this.root.setAttribute('aria-label', open ? `${open.title}: the code on both ends` : `The ${strandsWord(this.list)} between ${S.title} and ${T.title}`)
 
     const head = el('header', 'w-head')
-    const backBtn = el('button', 'w-back', open && this.list.length > 1 ? `← All ${this.list.length} calls` : '← Back to the map')
+    const backBtn = el('button', 'w-back', open && this.list.length > 1 ? `← All ${this.list.length} strands` : '← Back to the map')
     backBtn.onclick = () => this.back()
     const trail = el('div', 'w-trail')
     // The journey across the boundary, as a place: where it leaves, how it travels, where it lands.
@@ -560,16 +560,16 @@ export class WireView {
     const foot = el('footer', 'w-foot')
     if (!open) {
       body.append(this.endBox(S, this.s, 'w-s'), this.strandList(), this.endBox(T, this.t, 'w-t'))
-      foot.textContent = narrow ? 'Tap a call for the code on both ends' : 'Pick a call to see the code on both ends · Esc goes back'
+      foot.textContent = narrow ? 'Tap a strand for the code on both ends' : 'Pick a strand to see the code on both ends · Esc goes back'
     } else {
       const [nearCard, farCard] = open.dir === 1 ? [this.s, this.t] : [this.t, this.s]
       body.append(this.pane(open, 'near', nearCard, ends!.near), el('div', 'w-mid'), this.pane(open, 'far', farCard, ends!.far))
       if (open.count) foot.append(el('span', `w-role r-${open.count.role}`, open.count.why))
       foot.append(...open.provenance.map(badge))
       const n = open.near.length + open.far.length
-      foot.append(el('span', 'w-count', `${n} citation${n === 1 ? '' : 's'}${this.list.length > 1 ? ` · call ${this.call! + 1} of ${this.list.length}` : ''}`))
+      foot.append(el('span', 'w-count', `${n} citation${n === 1 ? '' : 's'}${this.list.length > 1 ? ` · strand ${this.call! + 1} of ${this.list.length}` : ''}`))
       if (this.list.length > 1) {
-        const prev = el('button', 'w-step', '‹ Previous call'), next = el('button', 'w-step', 'Next call ›')
+        const prev = el('button', 'w-step', '‹ Previous strand'), next = el('button', 'w-step', 'Next strand ›')
         prev.onclick = () => this.pickCall((this.call! - 1 + this.list.length) % this.list.length)
         next.onclick = () => this.pickCall((this.call! + 1) % this.list.length)
         foot.append(prev, next)
@@ -1011,5 +1011,16 @@ function handTag(x: Strand) {
 /** How an arrow travels, said once: its one transport ("HTTP ×4"), else its kinds. */
 function summaryVia(list: Strand[]) {
   const vias = new Set(list.map(x => x.via || x.word))
-  return vias.size === 1 ? `${[...vias][0]} ×${list.length}` : `${list.length} calls`
+  return vias.size === 1 ? `${[...vias][0]} ×${list.length}` : strandsWord(list)
+}
+
+/**
+ * What an arrow's strands are, counted by what each is: calls at runtime, hand-offs (written, then
+ * read), uses in code (type-only imports among them), in that order, the empty kinds left out.
+ */
+export function strandsWord(list: Strand[]): string {
+  const n = (k: number, one: string, many: string) => (k ? [`${k} ${k === 1 ? one : many}`] : [])
+  const calls = list.filter(x => x.kind === 'runtime' && !x.through).length, hands = list.filter(x => x.kind === 'runtime' && x.through).length
+  const words = [...n(calls, 'call', 'calls'), ...n(hands, 'hand-off', 'hand-offs'), ...n(list.length - calls - hands, 'use in code', 'uses in code')]
+  return words.length ? words.length === 1 ? words[0] : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : 'no strands'
 }

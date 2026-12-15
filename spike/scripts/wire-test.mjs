@@ -278,8 +278,10 @@ try {
     await page.evaluate(k => document.querySelectorAll('.wire .w-strand')[k].click(), k)
     await page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length === 2, { timeout: 15000 }).catch(() => {})
     await sleep(900)
-    const hand = await page.evaluate(() => ({ trail: document.querySelector('.wire .w-trail')?.textContent, heads: [...document.querySelectorAll('.wire .w-pane-head .w-kind')].map(e => e.textContent), label: document.querySelector('.wire .w-label')?.textContent }))
+    const hand = await page.evaluate(() => ({ back: document.querySelector('.wire .w-back')?.textContent, count: document.querySelector('.wire .w-count')?.textContent, steps: [...document.querySelectorAll('.wire .w-step')].map(b => b.textContent), trail: document.querySelector('.wire .w-trail')?.textContent, heads: [...document.querySelectorAll('.wire .w-pane-head .w-kind')].map(e => e.textContent), label: document.querySelector('.wire .w-label')?.textContent }))
     check(`on ${label}, the store's models read as a hand-off: written by the service, read by the viewer, over HTTP`, tag === 'Hand-off · models/*.json' && /^Viewer service store\.mjs:\d+── models\/\*\.json, read over HTTP ──►Viewer main\.ts:\d+$/.test(hand.trail) && hand.heads.join() === 'Writes,Reads' && hand.label === 'models/*.json', JSON.stringify({ tag, ...hand }))
+    // Its place among the arrow's strands is counted as a strand, never as a call.
+    check(`on ${label}, an open hand-off counts and steps strands, not calls`, hand.back === '← All 4 strands' && / · strand 3 of 4$/.test(hand.count) && hand.steps.join() === '‹ Previous strand,Next strand ›' && ![hand.back, hand.count, ...hand.steps].some(t => /\bcalls?\b/i.test(t)), JSON.stringify(hand))
     await shot(`09-handoff-${label.replace('%', 'pct')}`)
   }
 

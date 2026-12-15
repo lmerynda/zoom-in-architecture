@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
 import { relWord } from './model'
-import { chosenOf, citeFromWords, citeWords, declLine, endOf, endWord, matchNames, nameList, provenanceOf, provenanceWords, publishedRows, readsName, resolveUse, returnStrand, strands, telling, travel } from './wire'
+import { chosenOf, citeFromWords, citeWords, declLine, endOf, endWord, matchNames, nameList, provenanceOf, provenanceWords, publishedRows, readsName, resolveUse, returnStrand, strands, strandsWord, telling, travel } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -88,6 +88,24 @@ describe('a hand-off is not a call', () => {
   it('is no hand-off on a use in code, whatever the model says', () => {
     const t = new Tree({ ...model, relations: [{ source: 'web.main', target: 'api.types', title: 'Model', kind: 'code', through: 'x.json', names: ['Model'] }] })
     expect(t.relThrough).toEqual([''])
+  })
+})
+
+describe('strandsWord', () => {
+  const list = strands(tree, id('web'), id('api'), all)
+  const call = list.find(x => x.title.startsWith('reads'))!, keeps = list.find(x => x.title === 'keeps models')!, use = list.find(x => x.kind === 'code')!
+
+  it('counts an arrow’s strands by what each is: calls, hand-offs, uses in code, in that order', () => {
+    expect(strandsWord(list)).toBe('1 call, 1 hand-off and 1 use in code')
+    expect(strandsWord([keeps, call])).toBe('1 call and 1 hand-off')
+    expect(strandsWord([use, keeps, keeps])).toBe('2 hand-offs and 1 use in code')
+  })
+
+  it('says one kind alone, plural past one, multi-digit counts whole; and nothing as no strands', () => {
+    expect(strandsWord([call])).toBe('1 call')
+    expect(strandsWord(Array(12).fill(call))).toBe('12 calls')
+    expect(strandsWord(Array(10).fill(use))).toBe('10 uses in code')
+    expect(strandsWord([])).toBe('no strands')
   })
 })
 
