@@ -9,16 +9,23 @@ export type RankPlace = 'why' | 'compare'
 /**
  * A camera view to come back to; the selection is an element id, stable across model versions.
  * `wire`: an arrow being followed (wire.ts), by its cards' ids. `problem`: the problem open in the panel.
- * `rank`: the selected card's Why open, or its comparison.
+ * `rank`: the selected card's Why open, or its comparison. `read`: the file open in the reader over it all, and
+ * its line: the reader is a place of its own, so Back closes it and Forward opens it again.
  */
-export interface View { x: number; y: number; z: number; selected: string | null; here?: string | null; wire?: WireState | null; problem?: ProblemPlace | null; rank?: RankPlace | null }
+export interface View { x: number; y: number; z: number; selected: string | null; here?: string | null; wire?: WireState | null; problem?: ProblemPlace | null; rank?: RankPlace | null; read?: ReadPlace | null }
+
+/** A file open in the reader, by its path, at the line it was left on. */
+export interface ReadPlace { path: string; line: number }
 
 const lineKey = (k: { line: number; mark: string | null } | null) => (k ? `${k.line}.${k.mark ?? ''}` : '')
 const wireKey = (w?: WireState | null) => (w ? `${w.s}|${w.t}|${w.call ?? ''}|${lineKey(w.pick.near)}|${lineKey(w.pick.far)}|${w.pick.name ?? ''}` : '')
 
+/** Whether two followed wires are the same: one arrow, one call open, the same citations shown. */
+export const sameWire = (a?: WireState | null, b?: WireState | null) => wireKey(a) === wireKey(b)
+
 /** Whether two views are the same place: one selection, about the same zoom and spot. */
 export function same(a: View, b: View, viewportW: number) {
-  return a.selected === b.selected && wireKey(a.wire) === wireKey(b.wire) && (a.problem?.key ?? '') === (b.problem?.key ?? '') && (a.rank ?? null) === (b.rank ?? null) && Math.abs(Math.log(a.z / b.z)) < 0.2 && Math.hypot(a.x - b.x, a.y - b.y) * a.z < viewportW * 0.15
+  return a.selected === b.selected && sameWire(a.wire, b.wire) && (a.problem?.key ?? '') === (b.problem?.key ?? '') && (a.rank ?? null) === (b.rank ?? null) && (a.read?.path ?? '') === (b.read?.path ?? '') && Math.abs(Math.log(a.z / b.z)) < 0.2 && Math.hypot(a.x - b.x, a.y - b.y) * a.z < viewportW * 0.15
 }
 
 /**

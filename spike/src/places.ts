@@ -55,7 +55,8 @@ export class Places {
     addEventListener('popstate', e => { const s = e.state as Entry | null; if (s && typeof s.z === 'number') this.onGo(s) })
   }
 
-  private get k() { return (history.state as Entry | null)?.k ?? 0 }
+  /** Which entry of the visit is the current one: 0 for the first. */
+  get k() { return (history.state as Entry | null)?.k ?? 0 }
 
   /** The current entry becomes this view, without adding one. */
   update(v: View) {

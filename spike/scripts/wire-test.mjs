@@ -748,6 +748,65 @@ try {
     await shot(`closed-change-${label.replace('%', '')}`)
     check(`at ${label} Changes, the change, its link followed and folded lands on both cards and the route`, !!picked && shown(changed), JSON.stringify({ picked, ...changed }))
   }
+
+  // The reader is a place, and it owns the room it stands in. Read file on a call's far end, scroll:
+  // the address names the file and line. Back closes the reader onto the same call, focus on the
+  // Read file that opened it; Forward opens it again at the line left; Esc puts it down the way Back
+  // does, so Back after it does not open it again. Short of the full layout (a phone, 200%) the
+  // reader takes the width and nothing of the evidence behind it shows or takes Tab.
+  const readerState = () => page.evaluate(() => {
+    const R = document.querySelector('.reader'), r = R.getBoundingClientRect(), shown = e => e.checkVisibility({ visibilityProperty: true })
+    return {
+      open: !R.hidden, width: Math.round(r.width), vw: innerWidth, line: Number(document.querySelector('.reader-where .rw-line')?.textContent.slice(1)), k: history.state?.k,
+      file: new URLSearchParams(location.search).get('file'), call: new URLSearchParams(location.search).get('call'),
+      reads: [...document.querySelectorAll('.w-read')].filter(shown).length, details: shown(document.getElementById('details')), journey: shown(document.getElementById('journey')),
+      focus: document.activeElement?.closest('.w-pane')?.classList.contains('w-far') && document.activeElement.classList.contains('w-read') ? 'far read' : document.activeElement?.className,
+    }
+  })
+  for (const [label, vp] of [['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['desktop', { width: 1440, height: 900 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.controls~viewer.rendering&call=viewer.controls.install~viewer.rendering.leaf~code')
+    await page.waitForFunction(() => { const b = document.querySelector('.wire .w-far .w-read'); return b && !b.hidden }, { timeout: 15000 })
+    await sleep(500)
+    const k0 = await page.evaluate(() => history.state?.k ?? 0)
+    await page.click('.wire .w-far .w-read')
+    await page.waitForFunction(() => !document.querySelector('.reader').hidden, { timeout: 15000 })
+    await sleep(400)
+    await page.evaluate(() => { document.querySelector('.reader-scroll').scrollTop += 440 })
+    await sleep(600)
+    const read = await readerState()
+    const narrow = vp.width < 1100
+    check(`at ${label} Read file opens the reader as a place: the address names the file and its line, the call stays`, read.open && read.file === 'spike/src/leaf.ts' && read.line > 24 && read.k === k0 + 1 && !!read.call, JSON.stringify(read))
+    check(`at ${label} the reader owns its room: ${narrow ? 'the whole width, nothing of the evidence or the inspector behind it shown' : 'nothing of the wire behind it shown'}`, read.reads === 0 && !read.journey && (narrow ? read.width >= read.vw - 24 && !read.details : true), JSON.stringify(read))
+    await shot(`reader-place-${label.replace('%', '')}`)
+    await page.evaluate(() => history.back())
+    await page.waitForFunction(() => document.querySelector('.reader').hidden, { timeout: 5000 }).catch(() => {})
+    await sleep(600)
+    const back = await readerState(), wired = await state()
+    check(`at ${label} Back closes the reader onto the same call, focus on the Read file that opened it`, !back.open && back.file === null && back.call === read.call && wired.open && wired.panes.length === 2 && back.focus === 'far read' && back.reads === 2, JSON.stringify({ back, wired }))
+    await shot(`reader-back-${label.replace('%', '')}`)
+    await page.evaluate(() => history.forward())
+    await page.waitForFunction(() => !document.querySelector('.reader').hidden, { timeout: 10000 }).catch(() => {})
+    await sleep(600)
+    const fwd = await readerState()
+    check(`at ${label} Forward opens the reader again at the line it was left on`, fwd.open && fwd.file === 'spike/src/leaf.ts' && Math.abs(fwd.line - read.line) <= 1, JSON.stringify({ fwd, left: read.line }))
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => document.querySelector('.reader').hidden, { timeout: 5000 }).catch(() => {})
+    await sleep(700)
+    const esc = await readerState()
+    check(`at ${label} Esc puts the reader down the way Back does: the entry it opened is left, focus on its Read file`, !esc.open && esc.k === k0 && esc.file === null && esc.focus === 'far read', JSON.stringify({ esc, k0 }))
+  }
+  // At 200% the reader opened from a declaration's citation replaces the evidence: no second Read file beside it.
+  await page.setViewport({ width: 720, height: 450, deviceScaleFactor: 2 })
+  await open('model=zoom-in-architecture&in=viewer.shell&wire=viewer.shell.details~viewer.shell.endpoints&call=viewer.shell.details~viewer.shell.endpoints~code&cite=6~1~clientParts')
+  await page.waitForFunction(() => { const b = document.querySelector('.wire .w-far .w-read'); return b && !b.hidden }, { timeout: 15000 })
+  await sleep(500)
+  await page.click('.wire .w-far .w-read')
+  await page.waitForFunction(() => !document.querySelector('.reader').hidden, { timeout: 15000 })
+  await sleep(500)
+  const far = await readerState()
+  await shot('reader-far-200')
+  check('at 200% the reader of a cited declaration takes the width and no Read file or inspector shows beside it', far.width >= far.vw - 24 && far.reads === 0 && !far.details, JSON.stringify(far))
   await page.setViewport({ width: 1440, height: 900 })
 
   // A link's relation folded where the map already shows it stays the camera's subject: the window
@@ -799,7 +858,7 @@ try {
     check(`at ${label} a folded Bigbank wire shows its route's every bend and its ×7 label`, !!bank && !bank.out.length && (bent ? bank.bends >= 3 && bank.labIn : bank.bends >= 2 && (bank.label == null || bank.labIn)), JSON.stringify(bank))
   }
 
-  // Back from a call deep in a long list (the cycle's seventh, stepRole) returns focus to its own
+  // Back from a call deep in a long list (the cycle's seventh, whichever call the code ranks there) returns focus to its own
   // strand, the list scrolled where it was left (or, where the frame came back shorter, just enough to
   // show it), not to the first at the top. At 200% and on a desktop.
   for (const [label, vp] of [['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['desktop', { width: 1440, height: 900 }]]) {
@@ -821,7 +880,7 @@ try {
     const after = await where()
     await shot(`strand-back-${label.replace('%', '')}`)
     check(`at ${label} Esc from the seventh call returns focus to its strand, in view, the list scrolled as it was or just enough to show it`,
-      before.at === 6 && before.title === 'stepRole' && after.at === 6 && after.title === 'stepRole' && after.shown && after.scroll.every((y, k) => Math.abs(y - before.scroll[k]) <= 2 || after.room[k] < before.room[k]), JSON.stringify({ before, after }))
+      before.at === 6 && !!before.title && after.at === 6 && after.title === before.title && after.shown && after.scroll.every((y, k) => Math.abs(y - before.scroll[k]) <= 2 || after.room[k] < before.room[k]), JSON.stringify({ before, after }))
   }
   await page.setViewport({ width: 1440, height: 900 })
 

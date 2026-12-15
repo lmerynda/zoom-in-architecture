@@ -466,6 +466,15 @@ describe('placeUrl', () => {
     expect(placeUrl('?model=m&wire=a~b&call=a~b~code&cite=52.k3f9~-', { at: null, wire: 'a~b', call: 'a~b~code', cite: null })).toBe('?model=m&wire=a~b&call=a~b~code')
   })
 
+  it('names the file read with a followed call, and drops it once the reader is put down', () => {
+    expect(placeUrl('?model=m', { at: null, wire: 'a~b', call: 'a~b~code', file: 'src/leaf.ts', line: 37 })).toBe('?model=m&file=src/leaf.ts&line=37&wire=a~b&call=a~b~code')
+    expect(placeUrl('?model=m&file=src/leaf.ts&line=37&wire=a~b', { at: null, wire: 'a~b', file: null, line: null })).toBe('?model=m&wire=a~b')
+    // Line 0 or below is no line; line 10 sorts as itself, not after 9.
+    expect(placeUrl('?model=m', { at: null, file: 'src/a.ts', line: 0 })).toBe('?model=m&file=src/a.ts')
+    expect(placeUrl('?model=m', { at: null, file: 'src/a.ts', line: -3 })).toBe('?model=m&file=src/a.ts')
+    expect(placeUrl('?model=m', { at: null, file: 'src/a.ts', line: 10 })).toBe('?model=m&file=src/a.ts&line=10')
+  })
+
   it('names an open problem, its what-if only with it, and drops both once it is put down', () => {
     expect(placeUrl('?model=m', { at: null, in: 'app', problem: 'cycle~app.a~app.b', whatif: true })).toBe('?model=m&in=app&problem=cycle~app.a~app.b&whatif=1')
     expect(placeUrl('?model=m', { at: null, problem: 'cycle~app.a~app.b', whatif: false })).toBe('?model=m&problem=cycle~app.a~app.b')

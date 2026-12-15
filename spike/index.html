@@ -526,7 +526,18 @@
       .reader .reader-copy.copied::before { content: '✓' / ''; color: var(--ok); }
       .reader .reader-close::before { content: 'Map' / ''; font-size: 13px; padding: 0 8px; }
     }
-    @media (max-width: 599px), (max-width: 1099px) and (orientation: portrait) { body.reading #details { display: none; } }
+    /*
+     * The reader owns the room it stands in until it is put down. What it covers is hidden, not only
+     * covered, so no Tab lands behind it: a followed wire, the investigation's path. Short of the full
+     * layout (a phone, 200% zoom) it replaces the evidence workspace whole: the inspector, a pinned
+     * column and the lens legend step aside and the reader takes the width.
+     */
+    body.reading :is(.wire, #journey, .compare-banner) { visibility: hidden; }
+    @media (max-width: 1099px) {
+      body.reading :is(#details, #pinned, .lens-legend) { visibility: hidden; }
+      .reader { right: 12px !important; }
+    }
+    @media (max-width: 899px) { .reader { right: 0 !important; } }
     .reader-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
     .reader-names { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
     .reader-title { font-weight: 650; color: var(--text); font-size: 15px; white-space: nowrap; }

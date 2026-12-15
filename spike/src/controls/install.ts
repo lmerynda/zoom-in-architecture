@@ -12,7 +12,7 @@ import { endpointOf, type Api, type ApiFilter } from '../endpoints'
 import type { Renderer } from '../render'
 import type { Places } from '../places'
 import { rival } from '../rank'
-import { same, type ProblemPlace, type RankPlace, type View } from './logic'
+import { same, sameWire, type ProblemPlace, type RankPlace, type ReadPlace, type View } from './logic'
 import { Help, Menu, Palette, Toast, Tooltip, type Command } from './ui'
 import type { WireState } from '../wire'
 
@@ -66,6 +66,9 @@ export interface Ctx {
   restoreRank: (r: RankPlace | null) => void
   /** Moves keyboard focus to the panel's heading. */
   focusPanel: () => void
+  /** The file open in the reader, for the place; and opening or closing it from a place (history), recording nothing. */
+  readState: () => ReadPlace | null
+  restoreRead: (r: ReadPlace | null) => void
   /** Closes the top layer the page holds over the map (the code reader); false when there is none. */
   closeTop: () => boolean
   /** Esc with nothing else open: leaves the investigation on the journey bar. */
@@ -103,7 +106,7 @@ export function installControls(c: Ctx) {
 
   const view = (): View => {
     const path = renderer.breadcrumb(), here = path[path.length - 1] ?? 0
-    return { x: cam.x, y: cam.y, z: cam.z, selected: renderer.selected > 0 ? tree.els[renderer.selected].id : null, here: here > 0 ? tree.els[here].id : null, wire: c.wireState(), problem: c.problemState(), rank: c.rankState() }
+    return { x: cam.x, y: cam.y, z: cam.z, selected: renderer.selected > 0 ? tree.els[renderer.selected].id : null, here: here > 0 ? tree.els[here].id : null, wire: c.wireState(), problem: c.problemState(), rank: c.rankState(), read: c.readState() }
   }
   /**
    * Moving by hand (wheel, drag, arrow keys) is a trip too: where it started is recorded once the
@@ -141,11 +144,15 @@ export function installControls(c: Ctx) {
   }
   const goView = (v: View) => {
     cam.flyTo(v.x - cam.w / v.z / 2, v.y - cam.h / v.z / 2, cam.w / v.z, cam.h / v.z, c.now(), 1)
-    c.select(v.selected ? tree.byId.get(v.selected) ?? -1 : -1)
+    // Selecting puts a followed wire down: kept as it stands when the place goes back to the same selection and the same wire (Back off the reader over it).
+    const was = view()
+    if (was.selected !== v.selected || !was.wire || !sameWire(was.wire, v.wire)) c.select(v.selected ? tree.byId.get(v.selected) ?? -1 : -1)
     // An arrow followed there comes back with its call open; one followed here and not there folds up.
     c.restoreWire(v.wire ?? null)
     c.restoreProblem(v.problem ?? null)
     c.restoreRank(v.rank ?? null)
+    // A file read there opens again over it, where it was left; one read here and not there closes.
+    c.restoreRead(v.read ?? null)
   }
   const back = () => { settle(true); if (!c.places.back()) toast.show('No earlier place') }
   const forward = () => c.places.forward()

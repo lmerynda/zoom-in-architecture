@@ -4,7 +4,15 @@
 @media (min-width: 1100px) { #journey { right: calc(var(--pw) + 36px); } }
 /* Under the journey, the lens legend keeps clear of it on a narrow screen. */
 @media (max-width: 1099px) { body.journeying .lens-legend { top: calc(var(--bar, 52px) + var(--journey, 0px) + 12px); } }
-/* And the inspector under the legend steps down with it: a column held sideways (200% zoom), a sheet raised full. */
+/*
+ * Short of the full layout the path keeps its own row, the whole width: the inspector stands under it,
+ * never over its stops, Previous, Next or Leave (a column held sideways, 200% zoom), and a sheet raised
+ * full stops below it. Under the lens legend too, which steps down with the path.
+ */
+@media (min-width: 600px) and (max-width: 1099px) and (orientation: landscape) { body.journeying #details { top: calc(var(--bar, 52px) + var(--journey, 0px) + 14px); } }
+@media (max-width: 599px), (max-width: 1099px) and (orientation: portrait) { body.journeying #details.full { max-height: calc(100dvh - var(--bar, 52px) - var(--journey, 0px) - 16px); } }
+/* Wide, a column pinned beside the inspector moves the path's right end too. */
+@media (min-width: 1100px) { body:has(#pinned:not([hidden])) #journey { right: calc(2 * var(--pw) + 48px); } }
 @media (min-width: 600px) and (max-width: 1099px) and (orientation: landscape) { body.journeying:has(.lens-legend:not([hidden])) #details { top: calc(var(--bar, 52px) + var(--journey, 0px) + var(--legend-h, 0px) + 20px); } }
 @media (max-width: 599px), (max-width: 1099px) and (orientation: portrait) { body.journeying:has(.lens-legend:not([hidden])) #details.full { max-height: calc(100dvh - var(--bar, 52px) - var(--journey, 0px) - var(--legend-h, 0px) - 28px); } }
 
