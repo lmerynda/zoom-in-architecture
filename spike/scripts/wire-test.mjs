@@ -192,13 +192,15 @@ try {
     return page.evaluate(() => {
       const w = document.getElementById('welcome'), r = w.getBoundingClientRect(), b = w.querySelector('.follow')?.getBoundingClientRect()
       const hit = b && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)
-      return { shown: !w.hidden, q: w.querySelector('.w-question')?.textContent, inside: r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1, reachable: !!hit && hit.closest('.follow') !== null }
+      return { shown: !w.hidden, q: w.querySelector('.w-question')?.textContent, promise: w.querySelector('.w-promise')?.textContent, inside: r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1, reachable: !!hit && hit.closest('.follow') !== null }
     })
   }
   for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
     await page.setViewport(vp)
     const w = await firstVisit()
     check(`on ${label}, a first visit asks how the viewer talks to its service, inside the screen, Follow in reach`, w.shown && w.q === 'How does Viewer talk to Viewer service?' && w.inside && w.reachable, JSON.stringify(w))
+    // Only calls are promised an answer: the files the service writes for the viewer are counted apart.
+    check(`on ${label}, the welcome promises an answer only for its calls, the hand-offs counted apart`, w.promise === '2 HTTP calls and 2 hand-offs; follow a call to the line that makes it and the line that answers it.', w.promise)
     await shot(`05-first-${label.replace('%', 'pct')}`)
     await page.click('#welcome .follow')
     await sleep(1500)
@@ -209,6 +211,9 @@ try {
       return { welcome: !document.getElementById('welcome').hidden, seen: localStorage.getItem('zoom.introSeen'), firstCallInReach: !!hit && hit.closest('.w-strand') !== null }
     })
     check(`on ${label}, the first call is in reach, not under the panel`, after.firstCallInReach, JSON.stringify(after))
+    // The demonstration opens on a genuine request and its handler: the /source call leads, the hand-offs after the calls.
+    const lead = await page.evaluate(() => [...document.querySelectorAll('.wire .w-strand')].map(b => ({ title: b.querySelector('b')?.textContent, pair: b.querySelector('.w-pair')?.textContent, hand: !!b.querySelector('.w-hand') })))
+    check(`on ${label}, the first strand is the /source call from the code view to the service, both ends named, the hand-offs last`, lead[0]?.title === "reads a file's uploaded source (/source)" && lead[0].pair === 'code → store' && !lead[0].hand && !lead[1]?.hand && lead.slice(2).every(x => x.hand), JSON.stringify(lead))
     check(`on ${label}, Follow opens the link's 4 calls and puts the welcome away for good`, followed.open && followed.strands.length === 4 && !after.welcome && after.seen === '1', JSON.stringify({ strands: followed.strands, ...after }))
     await shot(`06-followed-${label.replace('%', 'pct')}`)
   }
@@ -257,6 +262,24 @@ try {
     const seen = await citedInView()
     check(`on ${label}, both cited lines of the source call are in view without scrolling`, seen.length === 2 && seen.every(x => x.at && x.inCode && x.onScreen && x.hit), JSON.stringify(seen))
     await shot(`08-cited-${label.replace('%', 'pct')}`)
+    // Both ends named on the trail, the caller and the handler; the handler's answer published whole, not one line.
+    const said = await page.evaluate(() => ({ trail: document.querySelector('.wire .w-trail')?.textContent, heads: [...document.querySelectorAll('.wire .w-pane-head .w-kind')].map(e => e.textContent), handler: [...document.querySelectorAll('.wire .w-far .w-code > span')].map(e => e.querySelector('i')?.textContent.trim()).filter(Boolean) }))
+    check(`on ${label}, the source call names its caller and its handler, and shows the handler's answer`, said.trail === 'Viewer code.ts:336── HTTP ──►Viewer service vite.config.ts:107'.replace('336', nearLine) && said.heads.join() === 'Calls from,Reaches' && said.handler.join() === '107,108,109,110,111,112,113,114', JSON.stringify(said))
+  }
+
+  // The store's models, written then fetched, read as a hand-off: a writer and a reader, never a call and its answer.
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&wire=viewer~service')
+    await sleep(800)
+    const k = await page.evaluate(() => [...document.querySelectorAll('.wire .w-strand b')].findIndex(b => b.textContent.startsWith('keeps models')))
+    const tag = await page.evaluate(k => document.querySelectorAll('.wire .w-strand')[k]?.querySelector('.w-hand')?.textContent, k)
+    await page.evaluate(k => document.querySelectorAll('.wire .w-strand')[k].click(), k)
+    await page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length === 2, { timeout: 15000 }).catch(() => {})
+    await sleep(900)
+    const hand = await page.evaluate(() => ({ trail: document.querySelector('.wire .w-trail')?.textContent, heads: [...document.querySelectorAll('.wire .w-pane-head .w-kind')].map(e => e.textContent), label: document.querySelector('.wire .w-label')?.textContent }))
+    check(`on ${label}, the store's models read as a hand-off: written by the service, read by the viewer, over HTTP`, tag === 'Hand-off · models/*.json' && /^Viewer service store\.mjs:\d+── models\/\*\.json, read over HTTP ──►Viewer main\.ts:\d+$/.test(hand.trail) && hand.heads.join() === 'Writes,Reads' && hand.label === 'models/*.json', JSON.stringify({ tag, ...hand }))
+    await shot(`09-handoff-${label.replace('%', 'pct')}`)
   }
 
   // A phone: the wire's frame is the same however it is reached, and no strand runs through a label.

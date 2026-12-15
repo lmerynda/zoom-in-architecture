@@ -108,6 +108,44 @@ describe('buildModel', () => {
     ])
   })
 
+  it('carries what a hand-off passes on, and warns when a request link cites a file written instead of a request and its handler', () => {
+    // main.ts line 1 marked as the scanner marks a file write; a link from it over HTTP to the controller.
+    const g = structuredClone(graph)
+    g.files.find(f => f.path === 'web/src/main.ts').hints.push({ line: 1, kind: 'file', text: "writeFileSync('orders.json', text)" })
+    const link = extra => edit(m => { m.links.push({ from: 'web/src/main.ts', to: 'server/src/main/java/com/shop/orders/OrderController.java', title: 'orders.json', via: 'HTTP', evidence: ['web/src/main.ts:1', 'server/src/main/java/com/shop/orders/OrderController.java:11'], ...extra }) })
+    const run = m => buildModel(g, m, { name: 'shop' })
+    const call = run(link({}))
+    expect(call.errors).toEqual([])
+    expect(call.warnings).toEqual(['link web/src/main.ts → server/src/main/java/com/shop/orders/OrderController.java over HTTP: evidence "web/src/main.ts:1" touches a file, not a request or the handler that answers it; if one end writes what the other reads later, name it with through'])
+    expect(call.model.relations.find(x => x.title === 'orders.json').through).toBeUndefined()
+    // Named as a hand-off, it is one: no warning, and the model carries it, trimmed, in any script.
+    const hand = run(link({ through: ' bestellungen/*.json ' }))
+    expect([hand.errors, hand.warnings]).toEqual([[], []])
+    expect(hand.model.relations.find(x => x.title === 'orders.json').through).toBe('bestellungen/*.json')
+    // Not a request transport: a file line is what a File or a store link cites.
+    expect(run(link({ via: 'File' })).warnings).toEqual([])
+    // A through that names nothing is refused.
+    for (const bad of ['', '  ', 3]) expect(run(link({ through: bad })).errors).toEqual([`link web/src/main.ts → server/src/main/java/com/shop/orders/OrderController.java has through ${JSON.stringify(bad)}; name what one end writes and the other reads ("models/*.json")`])
+    // The polyglot map's real call cites its request and handler: never warned.
+    expect(build().warnings).toEqual([])
+  })
+
+  it('warns when a request link cites a process or store line, and not when the same line also makes the request', () => {
+    // As zoom.mjs:247 was: a `git show` cited on the HTTP link that uploads bundles.
+    const g = structuredClone(graph), hints = g.files.find(f => f.path === 'web/src/main.ts').hints
+    hints.push({ line: 1, kind: 'process', text: "execFileSync('git', ['show'])" }, { line: 2, kind: 'store', text: 'db.query(x)' })
+    const link = (evidence, via = 'HTTP') => buildModel(g, edit(m => { m.links.push({ from: 'web/src/main.ts', to: 'server/src/main/java/com/shop/orders/OrderController.java', title: 'orders', via, evidence }) }), { name: 'shop' }).warnings
+    const to = 'server/src/main/java/com/shop/orders/OrderController.java:11'
+    expect(link(['web/src/main.ts:1', 'web/src/main.ts:2', to])).toEqual([
+      'link web/src/main.ts → server/src/main/java/com/shop/orders/OrderController.java over HTTP: evidence "web/src/main.ts:1" is a process line, not a request or the handler that answers it',
+      'link web/src/main.ts → server/src/main/java/com/shop/orders/OrderController.java over HTTP: evidence "web/src/main.ts:2" is a store line, not a request or the handler that answers it',
+    ])
+    expect(link(['web/src/main.ts:1', to], 'Process')).toEqual([])
+    // A range that also holds the call is the request: not warned.
+    hints.push({ line: 3, kind: 'call', text: "fetch('/api/orders')" })
+    expect(link(['web/src/main.ts:2-3', to], 'gRPC')).toEqual([])
+  })
+
   it('reads the via a marked line suggests, through the scanner’s own marks, and says nothing when the line does not tell', () => {
     // Each line as the scanner marks it, then what it reads like.
     const v = line => { const [h] = hintsOf(line); return h ? `${h.kind} ${viaOf(h)}` : 'unmarked' }
@@ -349,6 +387,18 @@ describe('followEvidence', () => {
     // A line added to the link since was written against today's code: it stays, and no line pairs by place.
     edit(['new', ...then])
     expect(followEvidence(dir, { links: [{ from: 'a', to: 'b', evidence: ['a.ts:3', 'a.ts:5', 'a.ts:1'] }] }, () => then, since).moved).toEqual([])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('keeps a citation changed by hand in a file unchanged since --since, in the place of the one it replaced', () => {
+    // At --since the link cited x (line 1); today it cites y (line 3) in its place, the file untouched.
+    const dir = mkdtempSync(join(tmpdir(), 'zoom-follow-'))
+    const then = ['x', 'é', 'y', '']
+    writeFileSync(join(dir, 'a.ts'), then.join('\n'))
+    const since = { links: [{ from: 'a', to: 'b', evidence: ['a.ts:1', 'a.ts:2'] }] }
+    const r = followEvidence(dir, { links: [{ from: 'a', to: 'b', evidence: ['a.ts:3', 'a.ts:2'] }] }, () => then, since)
+    expect(r.moved).toEqual([])
+    expect(r.map.links[0].evidence).toEqual(['a.ts:3', 'a.ts:2'])
     rmSync(dir, { recursive: true, force: true })
   })
 

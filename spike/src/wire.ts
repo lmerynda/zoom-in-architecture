@@ -151,6 +151,11 @@ export interface Strand {
   origin: RelOrigin
   word: string
   via: string
+  /**
+   * What a hand-off passes on ("models/*.json"): the near end writes it and the far end reads it
+   * later, so its ends are a writer and a reader, not a call and what answers it. '' for a call.
+   */
+  through: string
   /** What it names or says: the map link's title, or the names a use imports. */
   title: string
   /** Lines cited in the card the call leaves, and in the card it reaches. */
@@ -207,11 +212,12 @@ export function strands(tree: Tree, s: number, t: number, rels: number[]): Stran
     // A line in a file the map shows nowhere (the dev server's route, a config): a link's evidence
     // names the call and then what answers it, so it is the far end's while that end cites nothing.
     for (const c of loose) (kind === 'runtime' && !far.length && near.length ? far : near).push(c)
-    return { k, from: a, to: b, dir, kind, origin: tree.relOrigin[k], word: relWord(tree, k), via: tree.relVia[k], title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, names: tree.relNames[k], provenance: provenanceOf(tree, k) }
+    return { k, from: a, to: b, dir, kind, origin: tree.relOrigin[k], word: relWord(tree, k), via: tree.relVia[k], through: tree.relThrough[k], title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, names: tree.relNames[k], provenance: provenanceOf(tree, k) }
   })
   // A call cited on both ends (what calls and what answers) is the best evidence: it leads its kind.
+  // A hand-off comes after the calls: a file written then read is not a request and its answer.
   const both = (x: Strand) => (x.near.length && x.far.length ? 0 : 1)
-  return out.sort((x, y) => order[x.kind] - order[y.kind] || both(x) - both(y) || (y.near.length + y.far.length) - (x.near.length + x.far.length) || tree.els[x.from].title.localeCompare(tree.els[y.from].title))
+  return out.sort((x, y) => order[x.kind] - order[y.kind] || Number(!!x.through) - Number(!!y.through) || both(x) - both(y) || (y.near.length + y.far.length) - (x.near.length + x.far.length) || tree.els[x.from].title.localeCompare(tree.els[y.from].title))
 }
 
 /**
@@ -471,7 +477,7 @@ export class WireView {
     // The journey across the boundary, as a place: where it leaves, how it travels, where it lands.
     // A hand-written link names its own two ends (the ATM, not the bank that holds it): the trail says those.
     const lead = !open ? [S, T] : open.origin === 'authored' ? [tree.els[open.from], tree.els[open.to]] : open.dir === 1 ? [S, T] : [T, S]
-    const via = open ? (open.via || open.word) : summaryVia(this.list)
+    const via = open ? travel(open) : summaryVia(this.list)
     trail.append(endName(lead[0].title, open?.near[this.pick.near]), el('span', 'w-via', `── ${via} ──►`), endName(lead[1].title, open?.far[this.pick.far]))
     const close = el('button', 'w-close', '✕')
     close.title = 'Back to the map (Esc until the map)'
@@ -534,7 +540,7 @@ export class WireView {
       const tree = this.host.tree()
       b.append(el('b', '', x.title), el('span', 'w-pair', `${tree.els[x.from].title} → ${tree.els[x.to].title}`))
       const tags = el('span', 'w-tags')
-      tags.append(el('span', 'w-tag', x.via || x.word), ...x.provenance.filter(p => p.key !== 'cited').map(badge))
+      tags.append(el('span', 'w-tag', x.via || x.word), ...(x.through ? [handTag(x)] : []), ...x.provenance.filter(p => p.key !== 'cited').map(badge))
       const n = x.near.length + x.far.length
       if (n) tags.append(el('span', 'w-tag', `${n} line${n === 1 ? '' : 's'}`))
       b.append(tags)
@@ -558,7 +564,7 @@ export class WireView {
     const name = el('button', 'w-name', tree.els[card].title)
     name.title = `Go to ${tree.els[card].title} on the map`
     name.onclick = () => this.host.go(card)
-    head.append(el('span', 'w-kind', side === 'near' ? 'Calls from' : 'Reaches'), name)
+    head.append(el('span', 'w-kind', endWord(x, side)), name)
     const where = el('code', 'w-where')
     head.append(where)
     if (cites.length > 1) {
@@ -710,9 +716,13 @@ export class WireView {
       // Not uploaded (a file the map shows nowhere): the line the map copied when it was published, and nothing to open.
       if (!src) {
         pre.classList.remove('w-none')
-        const at = el('span', 'w-at')
-        at.append(el('i', '', String(cite.line)), cite.code ?? '')
-        pre.replaceChildren(at, el('span', 'w-note', cite.code == null ? 'The file was not uploaded with the map: only its line number is known.' : 'Only this line was published with the map: the file itself was not uploaded.'))
+        const rows = publishedRows(cite)
+        pre.replaceChildren(...rows.map(r => {
+          const row = el('span', r.at ? 'w-at' : '')
+          row.append(el('i', '', r.n ? String(r.n).padStart(String(rows.at(-1)!.n || cite.line).length) : ''), r.text)
+          return row
+        }), el('span', 'w-note', cite.code == null ? 'The file was not uploaded with the map: only its line number is known.'
+          : rows.length > 1 ? 'Only these lines were published with the map: the file itself was not uploaded.' : 'Only this line was published with the map: the file itself was not uploaded.'))
         continue
       }
       offer(cite.line)
@@ -828,7 +838,7 @@ export class WireView {
     svgEl.append(line)
     const mid = narrow ? { x: (np.cx + fp.cx) / 2, y: (np.b + fp.t) / 2 } : { x: (np.r + fp.l) / 2, y: (a.cy + b.cy) / 2 }
     const label = svg('text', { class: 'w-label', x: mid.x, y: mid.y - 8, 'text-anchor': 'middle' })
-    label.textContent = x.via || x.word
+    label.textContent = x.through || x.via || x.word
     svgEl.append(label)
     // One pulse along it, from the call to what it reaches: the direction, said once.
     if (!this.reduced.matches) {
@@ -880,6 +890,32 @@ function endName(title: string, cite?: Cite) {
   s.append(el('b', '', title))
   if (cite) s.append(el('code', '', ` ${cite.path.split('/').pop()}:${cite.line}`))
   return s
+}
+
+/**
+ * The rows a cite shows when its file was not uploaded: the lines the map published with it, the
+ * cited one first and marked, each numbered from it; a cut-off note ("… 4 more lines") unnumbered.
+ */
+export function publishedRows(cite: Cite): { n: number; text: string; at: boolean }[] {
+  const lines = (cite.code ?? '').split('\n')
+  return lines.map((text, j) => (j && j === lines.length - 1 && /^… \d+ more lines?$/.test(text) ? { n: 0, text, at: false } : { n: cite.line + j, text, at: j === 0 }))
+}
+
+/** What one end of an open strand is: a call's caller and what it reaches, or a hand-off's writer and reader. */
+export function endWord(x: Strand, side: 'near' | 'far'): string {
+  return x.through ? (side === 'near' ? 'Writes' : 'Reads') : side === 'near' ? 'Calls from' : 'Reaches'
+}
+
+/** How an open strand travels, on its trail: a call's transport; a hand-off's artifact, then how it is read. */
+export function travel(x: Strand): string {
+  return x.through ? `${x.through}${x.via ? `, read over ${x.via}` : ''}` : x.via || x.word
+}
+
+/** A hand-off's tag in the list of strands: what passes, and that it is no request. */
+function handTag(x: Strand) {
+  const t = el('span', 'w-tag w-hand', `Hand-off · ${x.through}`)
+  t.title = `One end writes ${x.through}, the other reads it later: a hand-off, not a request and its answer`
+  return t
 }
 
 /** How an arrow travels, said once: its one transport ("HTTP ×4"), else its kinds. */

@@ -1644,8 +1644,8 @@ async function main() {
   })
   resize()
   // See the API on a narrow screen puts the welcome away: there it would stand over the list it opened.
-  /** The connection the first visit offers to follow (coach.ts), while the invitation is up; and whether the reader took it. */
-  let demo: Demo | null = null, guiding = false
+  /** The connection the first visit offers to follow (coach.ts), while the invitation is up; and the one the reader took, while the coach walks it. */
+  let demo: Demo | null = null, guiding: Demo | null = null
   const intro = (again = false) => {
     demo = demoWire(tree)
     const d = demo, words = d ? demoWords(tree, d) : null
@@ -1658,7 +1658,7 @@ async function main() {
       requestAnimationFrame(refit)
     }
     showIntro(tree, surface, {
-      demo: d && words ? { ...words, follow: () => { guiding = true; pickEdge({ s: d.s, t: d.t }, { rels: d.rels, follow: true }) } } : null,
+      demo: d && words ? { ...words, follow: () => { guiding = d; pickEdge({ s: d.s, t: d.t }, { rels: d.rels, follow: true }) } } : null,
       start: start > 0 ? { title: tree.els[start].title, go: () => controls.enterPlace(start) } : null,
       // See the API on a narrow screen puts the welcome away: there it would stand over the list it opened.
       seeApi: () => { if (narrowIntro()) done(); showApi({}); focusHeading() },
@@ -1687,9 +1687,12 @@ async function main() {
   /** The steps of a followed first link, said as they are taken. */
   const coachStep = (to: WireState | null) => {
     if (!guiding) return
-    if (to && to.call == null) controls.toast.show('Each strand is one call: pick one to see the code on both ends')
+    // A hand-off is no call: one side writes what the other reads later, and the coach says so.
+    const through = to?.call != null ? tree.relThrough[to.call] : ''
+    if (to && to.call == null) controls.toast.show(`Each strand is one call${guiding.handoffs ? ' or hand-off' : ''}: pick one to see the code on both ends`)
+    else if (to && through) controls.toast.show(`What one side writes, and where the other reads it (${through}) · back a step at a time`, 'Esc')
     else if (to) controls.toast.show('The call, and what answers it · back a step at a time', 'Esc')
-    else { guiding = false; controls.toast.show('Back where you started: scroll for depth, click an arrow to follow it · every control', '?') }
+    else { guiding = null; controls.toast.show('Back where you started: scroll for depth, click an arrow to follow it · every control', '?') }
   }
   refreshSurface()
   // A link that names where to open is its own introduction: the welcome stays away on that visit,
