@@ -92,6 +92,30 @@ describe('the change list as one sequence, and the ghosts it draws', () => {
     expect(c[t.byId.get('api.orders')!]).toBe(4)
   })
 
+  it('names each change by words that stay the same in any tree, each one its own', () => {
+    const items = changeItems(new Tree(model(moved)), moved)
+    expect(items.map(c => c.key)).toEqual([
+      'endpoint~DELETE /orders/{id}',
+      'endpoint~GET /old',
+      'part~api.store',
+      'part~api.gone',
+      'moved~api/Repo.java',
+      'crossing~web~db',
+      'dependency~api.orders~api.store',
+      'dependency~api.orders~db',
+      'dependency~api.gone~db',
+    ])
+    expect(new Set(items.map(c => c.key)).size).toBe(items.length)
+    // The list moving on (fewer changes before it) leaves a change's words, and so finds it at its new place; a gone one is found nowhere.
+    const fewer: Changes = { ...moved, endpoints: { added: [], removed: [] } }
+    const again = changeItems(new Tree(model(fewer)), fewer)
+    expect(again.findIndex(c => c.key === 'dependency~api.orders~api.store')).toBe(4)
+    expect(again.findIndex(c => c.key === 'endpoint~GET /old')).toBe(-1)
+    // Non-ASCII words are kept as they are.
+    const named: Changes = { ...moved, parts: { added: [{ id: 'api.größe', title: '名前' }], removed: [] } }
+    expect(changeItems(new Tree(model(named)), named).some(c => c.key === 'part~api.größe')).toBe(true)
+  })
+
   it('refuses a change list from a store that did not tell parts and moved files, whole', () => {
     const { parts: _, moved: __, ...old } = changed
     expect(parseChanges(old)).toBe(null)

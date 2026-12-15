@@ -90,7 +90,12 @@ export class JourneyBar {
     const fresh = key !== this.key || !this.journey
     this.journey = j
     if (fresh) { this.key = key; this.draw(j) }
-    else this.mark(j.at)
+    else {
+      this.mark(j.at)
+      // A link out (Resume in Requests) names the stop current now, not the one it was drawn at.
+      const a = this.el.querySelector<HTMLAnchorElement>('a.j-extra')
+      if (a && j.extra?.href && a.getAttribute('href') !== j.extra.href) a.href = j.extra.href
+    }
   }
 
   private draw(j: Journey) {

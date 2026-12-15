@@ -3,17 +3,19 @@ import { same, type RankPlace, type View } from './controls/logic'
 /**
  * What a place is in words, for its address: the card you are in (`in`) and the selected card
  * (`at`), both when both are set, so a link reopens the view and not only the selection; a file and
- * line when reading code; the lens. `req` is the request last looked at in the Requests view: it
- * rides along in the other views so that switching back returns to it (undefined: keep the
- * address's own, null: drop it). `problem`: the problem open in the panel (problems.ts), and
+ * line when reading code; the lens, and `change`, the change gone to under the Changed lens (its
+ * words: ChangeItem.key). `req` is the request last looked at in the Requests view: it rides along
+ * in the other views so that switching back returns to it, and in the Requests view it is the
+ * request being followed while the selection is a stop outside it (undefined: keep the address's
+ * own, null: drop it). `problem`: the problem open in the panel (problems.ts), and
  * `whatif` while its what-if is previewed. `rank`: the selected card's Why open, or its comparison.
  */
-export interface PlaceWords { at: string | null; in?: string | null; file?: string | null; line?: number | null; lens?: string | null; req?: string | null; wire?: string | null; call?: string | null; cite?: string | null; problem?: string | null; whatif?: boolean; rank?: RankPlace | null }
+export interface PlaceWords { at: string | null; in?: string | null; file?: string | null; line?: number | null; lens?: string | null; change?: string | null; req?: string | null; wire?: string | null; call?: string | null; cite?: string | null; problem?: string | null; whatif?: boolean; rank?: RankPlace | null }
 
 /** The address of a place: the page's model and view, then the place's own words. */
 export function placeUrl(search: string, w: PlaceWords): string {
   const q = new URLSearchParams(search)
-  for (const k of ['at', 'in', 'file', 'line', 'lens', 'wire', 'call', 'cite', 'problem', 'whatif', 'rank']) q.delete(k)
+  for (const k of ['at', 'in', 'file', 'line', 'lens', 'change', 'wire', 'call', 'cite', 'problem', 'whatif', 'rank']) q.delete(k)
   if (w.req !== undefined) q.delete('req')
   // The place first, then the selection in it; a selection that is the place itself is said once.
   if (w.in && w.in !== w.at) q.set('in', w.in)
@@ -22,6 +24,7 @@ export function placeUrl(search: string, w: PlaceWords): string {
   // Line 1 too: a file being read at its top is still being read.
   if (w.line && w.line >= 1) q.set('line', String(w.line))
   if (w.lens && w.lens !== 'structure') q.set('lens', w.lens)
+  if (w.lens === 'changed' && w.change) q.set('change', w.change)
   if (w.req) q.set('req', w.req)
   // An arrow being followed: its two cards, the call open on it, and which of its cited lines show.
   if (w.wire) q.set('wire', w.wire)

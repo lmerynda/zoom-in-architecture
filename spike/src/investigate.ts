@@ -43,8 +43,8 @@ export interface Host {
   requests(): ModelJson | null
   /** A file's card nearest `near`, or -1. */
   cardOf(path: string, near: number): number
-  /** The address of a Requests card. */
-  requestsHref(id: string): string
+  /** The address of a Requests card, `at`, on the route of the request `req` (its endpoint's id). */
+  requestsHref(at: string, req: string): string
   toast(text: string, hint?: string): void
   announce(text: string): void
 }
@@ -116,6 +116,17 @@ export class Investigations {
     this.dismissed = null
   }
 
+  /**
+   * The request being followed, by its endpoint's Requests id, for the address of the Requests view
+   * while the place's selection `at` (a Requests id) does not name it already: a stop outside the
+   * endpoint, its caller.
+   */
+  routeWord(at: string | null): string | null {
+    const r = this.route, m = this.host.requests()
+    if (!r || !m || this.host.view !== 'requests') return null
+    return at && endpointIn(m, at) === r.endpoint ? null : r.endpoint
+  }
+
   /** The card a route's stop is in this view: the Requests card itself, or in Architecture the file (a caller's part, the answer at its handler). */
   private stopCard(s: RouteStop): number {
     const t = this.host.tree()
@@ -141,7 +152,7 @@ export class Investigations {
         else this.host.toast(`${r.stops[k].label} has no card in this view`)
       },
       leave: () => { this.dismissed = r.endpoint; this.route = null; this.host.announce(`Left the route of ${r.title}`) },
-      ...(arch ? { extra: { text: 'Resume in Requests', label: `Resume ${r.title} in the Requests view`, href: this.host.requestsHref(sel > 0 && at >= 0 ? r.stops[at].id : r.endpoint) } } : {}),
+      ...(arch ? { extra: { text: 'Resume in Requests', label: `Resume ${r.title} in the Requests view`, href: this.host.requestsHref(sel > 0 && at >= 0 ? r.stops[at].id : r.endpoint, r.endpoint) } } : {}),
     }
   }
 
@@ -219,6 +230,8 @@ export class Investigations {
     const c = changeItems(t, t.changed)[k]
     if (!c) return
     this.changeAt = k
+    // Gone to under the lens as it is: the lens arriving (a link sets both before the first frame) does not reset it.
+    this.lensWas = this.host.lens()
     if ((c.kind === 'dependency' || c.kind === 'crossing') && c.a > 0 && c.b > 0) {
       if (c.how === 'added') this.host.openArrow(c.a, c.b)
       else { this.host.frame([c.a, c.b]); this.host.announce(`Removed: ${c.title}, drawn as a ghost route`) }
@@ -227,6 +240,32 @@ export class Investigations {
       this.host.announce(`Moved: ${c.title}`)
     } else if (c.a > 0) this.host.select(c.a)
     else this.host.toast(`${c.title} is no longer on the map`)
+  }
+
+  /**
+   * The change gone to, in the address's words (ChangeItem.key), while the map still shows it: its
+   * arrow in the panel (open, or folded back from following it), its card selected, or for one with
+   * nothing to select (a removed arrow, a gone part) nothing else selected. Null otherwise.
+   */
+  changeWord(): string | null {
+    const t = this.host.tree(), r = this.host.renderer()
+    if (this.host.lens() !== 'changed' || !t.changed || this.changeAt < 0) return null
+    const c = changeItems(t, t.changed)[this.changeAt]
+    if (!c) return null
+    const e = r.edge
+    const shown = (c.kind === 'dependency' || c.kind === 'crossing') && c.how === 'added' ? !!e && ((e.s === c.a && e.t === c.b) || (e.s === c.b && e.t === c.a))
+      : c.how !== 'removed' && c.a > 0 ? r.selected === c.a
+        : r.selected <= 0 && !e
+    return shown ? c.key : null
+  }
+
+  /** Goes to the change an address names, wherever the list has it now; false when the list has it no more. */
+  goChangeWord(key: string): boolean {
+    const t = this.host.tree()
+    const k = t.changed ? changeItems(t, t.changed).findIndex(c => c.key === key) : -1
+    if (k < 0) return false
+    this.goChange(k)
+    return true
   }
 
   /** The structure before, while held: new arrows go, removed ones come back, new parts are veiled, moved files point home. */
