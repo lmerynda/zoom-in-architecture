@@ -499,7 +499,10 @@ export function codeOnly(src, lang) {
     if (c === '"' || c === "'") { const j = quoted(i, c); blank(i, j); i = j; prev = 'value'; continue }
     if (c === '`') { i = template(i); prev = 'value'; continue }
     if (c === '}' && holes.length && holes.at(-1) === depth) { holes.pop(); i = template(i); prev = 'value'; continue }
-    if (c === '/' && (prev === '' || '(,=:[!&|?{};+-*%<>~^'.includes(prev) || BEFORE_REGEX.has(prev))) {
+    // A TS non-null assertion (`slot! / cols`) ends a value; a JSX closing tag (`</div>`, `{x} />`) is no regular expression.
+    if (c === '!' && /[\p{L}\p{N}_$)\]]/u.test(src[i - 1] ?? '') && src[i + 1] !== '=') { prev = 'value'; i++; continue }
+    const jsx = c === '/' && ((prev === '<' && /[\p{L}>]/u.test(src[i + 1] ?? '')) || (prev === '}' && src[i + 1] === '>'))
+    if (c === '/' && !jsx && (prev === '' || '(,=:[!&|?{};+-*%<>~^'.includes(prev) || BEFORE_REGEX.has(prev))) {
       let j = i + 1, cls = false
       while (j < n && src[j] !== '\n') { if (src[j] === '\\') { j += 2; continue } if (src[j] === '[') cls = true; else if (src[j] === ']') cls = false; else if (src[j] === '/' && !cls) break; j++ }
       j++
@@ -542,12 +545,14 @@ const DECLARES = new Set(['const', 'let', 'var', 'function', 'class', 'def'])
 /**
  * Whether the occurrence of a name at `i` (of length `len`) in code reads its value as a bare
  * name: not a member (`x.match`, `x?.match`), not a key or label (`match:`), not a method or field
- * defined (`match() {`, `match = 1`), not a keyword argument (`f(match=1)`), not a name declared.
+ * defined (`match() {`, `match = 1`), not a keyword argument (`f(match=1)`), not a name declared,
+ * not a JSX closing tag (`</Panel>`: its opening tag is the use).
  */
 function readsName(code, i, len) {
   const p = before(code, i), q = after(code, i + len)
   const pc = code[p] ?? '', nc = code[q] ?? ''
   if (pc === '.' && code.slice(p - 2, p + 1) !== '...') return false
+  if (pc === '/' && code[before(code, p)] === '<') return false
   if (NOT_A_VALUE_BEFORE.has(wordAt(code, p))) return false
   // In a type (`x: Tree = …`, `(): View =>`, `A | Tree`) the name is read, whatever follows it.
   if (pc === ':' || pc === '|' || pc === '&') return true
