@@ -5,7 +5,7 @@
 // Changed lens, then a request's route.
 import type { Camera } from './camera'
 import { changeItems, ghostPairs, sinceText, type ChangeItem } from './changes'
-import { endpointOf, requestRoute, type RouteStop } from './endpoints'
+import { endpointOf, requestRoute, routeWalk, type RequestRoute, type RouteStop, type RouteWalk } from './endpoints'
 import { JourneyBar, type Journey, type Stop } from './journey'
 import { importance, rankKey, rankParts, ranks } from './layout'
 import type { ModelJson, Tree } from './model'
@@ -43,8 +43,8 @@ export interface Host {
   requests(): ModelJson | null
   /** A file's card nearest `near`, or -1. */
   cardOf(path: string, near: number): number
-  /** The address of a Requests card, `at`, on the route of the request `req` (its endpoint's id). */
-  requestsHref(at: string, req: string): string
+  /** The address of a Requests card, `at`, on the route of the request `req` (its endpoint's id), followed from caller `from` where it has several (null: none chosen). */
+  requestsHref(at: string, req: string, from: string | null): string
   toast(text: string, hint?: string): void
   announce(text: string): void
 }
@@ -70,7 +70,12 @@ export class Investigations {
   readonly bar = new JourneyBar()
   private overlay: OverlayState = emptyOverlay()
   /** The request whose route is followed: its endpoint's Requests id; dismissed ones stay down until another is picked. */
-  private route: { endpoint: string; stops: RouteStop[]; title: string; traced: boolean; gap: string | null } | null = null
+  private route: (RequestRoute & { endpoint: string }) | null = null
+  /**
+   * The caller the route is followed from, where several call it (a fork): by id, picked on the bar,
+   * by selecting a caller, or from the place; kept for the next request it calls too. Null: the first.
+   */
+  private caller: string | null = null
   private dismissed: string | null = null
   private changeAt = -1
   /** A what-if being previewed: the problem (by its place in the list now) and the graph's answer. */
@@ -116,6 +121,18 @@ export class Investigations {
     this.dismissed = null
   }
 
+  /** The followed route as one walk: the caller chosen, then the shared path (routeWalk). */
+  private walk(): RouteWalk | null { return this.route ? routeWalk(this.route, this.caller) : null }
+
+  /** The caller followed, for the place, while the route has several to choose from; null otherwise. */
+  callerWord(): string | null {
+    const w = this.walk()
+    return w?.fork ? w.fork.options[w.fork.chosen].id : null
+  }
+
+  /** Follows the route from caller `id` (a Requests id) where it is one of several; a place setting it back (null: the first). */
+  chooseCaller(id: string | null) { this.caller = id }
+
   /**
    * The request being followed, by its endpoint's Requests id, for the address of the Requests view
    * while the place's selection `at` (a Requests id) does not name it already: a stop outside the
@@ -133,26 +150,30 @@ export class Investigations {
     if (this.host.view === 'requests') return t.byId.get(s.id) ?? -1
     if (s.path) return this.host.cardOf(s.path, 0)
     if (s.kind === 'caller') return t.byId.get(s.id) ?? -1
-    const first = this.route?.stops.find(x => x.kind === 'step' && x.path)
+    const first = this.route?.path.find(x => x.kind === 'step' && x.path)
     return first?.path ? this.host.cardOf(first.path, 0) : -1
   }
 
   private requestJourney(): Journey | null {
-    const r = this.route
-    if (!r) return null
+    const r = this.route, w = this.walk()
+    if (!r || !w) return null
     const sel = this.host.renderer().selected
-    const at = sel > 0 && !r.gap ? r.stops.findIndex(s => this.stopCard(s) === sel) : -1
+    const at = sel > 0 && !r.gap ? w.stops.findIndex(s => this.stopCard(s) === sel) : -1
     const arch = this.host.view !== 'requests'
+    const go = (s: RouteStop) => {
+      const j = this.stopCard(s)
+      if (j > 0) this.host.select(j)
+      else this.host.toast(`${s.label} has no card in this view`)
+    }
     return {
       kind: 'request', title: r.title, route: true, at,
-      ...(r.gap ? { stops: [], note: r.gap } : { stops: r.stops.map(stopOf), legend: r.traced ? '● seen in tests · ○ read from code' : 'read from code: not traced' }),
-      go: k => {
-        const j = this.stopCard(r.stops[k])
-        if (j > 0) this.host.select(j)
-        else this.host.toast(`${r.stops[k].label} has no card in this view`)
-      },
+      ...(r.gap ? { stops: [], note: r.gap } : { stops: w.stops.map(stopOf), legend: r.traced ? '● seen in tests · ○ read from code' : 'read from code: not traced' }),
+      // Its callers each call it on their own: a fork at the first stop, one followed at a time. The
+      // place left keeps the caller it had: the new one is taken once the move is recorded.
+      ...(w.fork && !r.gap ? { fork: { at: 0, options: w.fork.options.map(stopOf), chosen: w.fork.chosen, choose: (q: number) => { const c = w.fork!.options[q]; go(c); this.caller = c.id; this.host.announce(`Following ${r.title} from ${c.label}`) } } } : {}),
+      go: k => go(w.stops[k]),
       leave: () => { this.dismissed = r.endpoint; this.route = null; this.host.announce(`Left the route of ${r.title}`) },
-      ...(arch ? { extra: { text: 'Resume in Requests', label: `Resume ${r.title} in the Requests view`, href: this.host.requestsHref(sel > 0 && at >= 0 ? r.stops[at].id : r.endpoint, r.endpoint) } } : {}),
+      ...(arch ? { extra: { text: 'Resume in Requests', label: `Resume ${r.title} in the Requests view`, href: this.host.requestsHref(sel > 0 && at >= 0 ? w.stops[at].id : r.endpoint, r.endpoint, this.callerWord()) } } : {}),
     }
   }
 
@@ -388,6 +409,8 @@ export class Investigations {
     }
     // In Requests the endpoint in play is followed as it is selected.
     if (this.host.view === 'requests' && r.selected > 0) this.follow(tree.els[r.selected].id)
+    // Selecting one of the route's callers follows the route from it.
+    if (r.selected > 0 && this.route && !this.route.gap) { const c = this.route.callers.find(s => this.stopCard(s) === r.selected); if (c) this.caller = c.id }
     if (this.why && r.selected !== this.why.i) this.why = null
     r.freshReveal = this.revealFrom < 0 || this.host.reducedMotion() ? 1 : Math.min(1, (t - this.revealFrom) / 900)
   }
@@ -415,16 +438,23 @@ export class Investigations {
       for (const i of this.why.partners) o.rings.push({ i, color: COLOR.partner, alpha: 0.85 })
       for (const i of this.why.compared ?? []) o.rings.push({ i, color: 0x22d3ee, alpha: 0.85, width: 1.5 })
     }
-    // A request's route on the map, from stop to stop, wherever both ends have a card and no selection draws it already.
-    const rt = this.route
-    if (rt && !rt.gap && !(this.host.view === 'requests' && r.selected > 0 && endpointIn(this.host.requests()!, t.els[r.selected].id) === rt.endpoint)) {
-      const cards = rt.stops.map(s => this.stopCard(s)).filter(i => i > 0)
+    // A request's route on the map, from stop to stop, wherever both ends have a card and no selection
+    // draws it already: from the caller followed; each other caller only into the first step, dashed,
+    // so alternatives fork into the route and are never joined to each other.
+    const rt = this.route, rw = this.walk()
+    if (rt && rw && !rt.gap && !(this.host.view === 'requests' && r.selected > 0 && endpointIn(this.host.requests()!, t.els[r.selected].id) === rt.endpoint)) {
+      const cards = rw.stops.map(s => this.stopCard(s)).filter(i => i > 0)
       for (let j = 0; j + 1 < cards.length; j++) if (cards[j] !== cards[j + 1]) o.routes.push({ a: cards[j], b: cards[j + 1], color: 0x6ee7b7, alpha: 0.8, width: 2.5, side: 0 })
+      const into = rt.path.map(s => this.stopCard(s)).find(i => i > 0) ?? -1
+      if (rw.fork && into > 0) for (const [q, c] of rw.fork.options.entries()) {
+        const a = this.stopCard(c)
+        if (q !== rw.fork.chosen && a > 0 && a !== into) o.routes.push({ a, b: into, color: 0x6ee7b7, alpha: 0.4, width: 1.5, side: 0, ghost: true })
+      }
     }
     this.overlay = o
     drawOverlay(r, this.host.cam, o)
     const j = this.problemsJourney() ?? this.changesJourney() ?? this.requestJourney()
-    this.bar.show(j, j ? `${j.kind}|${j.title}|${j.stops.length}|${this.version}` : '')
+    this.bar.show(j, j ? `${j.kind}|${j.title}|${j.stops.length}|${this.version}|${j.fork ? j.fork.chosen : ''}` : '')
   }
 
   /** What the overlay drew last frame, for checks. */

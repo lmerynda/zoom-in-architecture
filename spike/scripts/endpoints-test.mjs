@@ -369,6 +369,65 @@ try {
     }
     check(`${label}: every pair of cited lines it steps through names /build (${n} × ${m})`, n >= 1 && m >= 1 && n * m <= 4 && pairs.every(p => /\/build(?![\w-])/.test(p.near.at) && /\/build(?![\w-])/.test(p.far.at)), JSON.stringify({ n, m, pairs: pairs.map(p => [p.near.at.trim(), p.far.at.trim()]) }))
   }
+
+  // GET /kingdom has two callers, each calling it on its own: the bar shows them as a fork, one
+  // followed at a time, its steps counted with the path; Next goes from the caller into the handler,
+  // never from one caller to the other, and no arrow joins them on the map. The caller chosen is
+  // part of the place: a reload and Back keep it.
+  const fork = () => page.evaluate(() => {
+    const j = document.getElementById('journey'), s = window.__spike, id = i => s.tree.els[i]?.id
+    const f = j.querySelector('.j-fork')
+    return {
+      shown: !j.hidden, title: j.querySelector('.j-title')?.textContent,
+      options: f ? [...f.querySelectorAll('.j-stop, .j-alt')].map(b => `${b.classList.contains('j-stop') ? '*' : ''}${b.querySelector('.j-label').textContent}`) : null,
+      stops: [...j.querySelectorAll('.j-stop')].map(b => b.querySelector('.j-label').textContent),
+      current: [...j.querySelectorAll('.j-stop')].findIndex(b => b.getAttribute('aria-current') === 'step'),
+      pos: j.querySelector('.j-pos')?.textContent, sel: id(s.renderer.selected),
+      routes: s.inv.drawn.routes.map(r => [id(r.a), id(r.b), !!r.ghost]),
+      q: Object.fromEntries(new URLSearchParams(location.search)),
+    }
+  })
+  const forkUp = () => page.waitForFunction(() => document.querySelector('#journey .j-fork'), { timeout: 15000 }).then(() => sleep(400)).catch(() => {})
+  const next = async () => { await page.click('#journey .j-next'); await landed() }
+  const joined = (rs, a, b) => rs.some(([x, y]) => (x === a && y === b) || (x === b && y === a))
+  for (const [label, vp] of sizes) {
+    const tag = label.replace('%', 'pct')
+    await page.setViewport(vp)
+    await page.goto(`${base}?${map}&view=requests&at=backend.kingdom.e1`, { waitUntil: 'load' })
+    await ready()
+    await forkUp()
+    const opened = await fork()
+    const path = opened.stops.length - 1
+    check(`${label}: GET /kingdom's two callers stand as alternatives on the bar, the step count one caller plus the path`, opened.title === 'GET /kingdom' && JSON.stringify(opened.options) === JSON.stringify(['*Game client', 'Development tools']) && opened.stops[0] === 'Game client' && !opened.stops.includes('Development tools') && path >= 1 && opened.pos === `${opened.stops.length} stops`, JSON.stringify(opened))
+    await next()
+    const onCaller = await fork()
+    await next()
+    const second = await fork()
+    await shot(`11-callers-fork-${tag}`)
+    check(`${label}: Next twice goes Game client, then into the handler, not to Development tools`, onCaller.sel === 'browser' && onCaller.current === 0 && second.current === 1 && second.sel === 'backend.kingdom.e1.s1' && /getKingdom/.test(second.stops[1]), JSON.stringify({ onCaller: [onCaller.sel, onCaller.current], second: [second.sel, second.current, second.stops[1]] }))
+    check(`${label}: on the map no arrow joins the two callers; the one not followed only forks into the handler, dashed`, !joined(onCaller.routes, 'browser', 'devtools') && onCaller.routes.some(([a, b, g]) => a === 'browser' && b === 'backend.kingdom.e1.s1' && !g) && onCaller.routes.some(([a, b, g]) => a === 'devtools' && b === 'backend.kingdom.e1.s1' && g), JSON.stringify(onCaller.routes))
+    // Development tools instead: chosen on the bar, then on into the handler; the address names it.
+    await page.evaluate(() => document.querySelector('#journey .j-fork .j-alt').click())
+    await landed()
+    const dev = await fork()
+    await next()
+    const devStep = await fork()
+    await shot(`12-callers-dev-${tag}`)
+    check(`${label}: choosing Development tools follows the route from it, the other caller now the alternative`, dev.sel === 'devtools' && JSON.stringify(dev.options) === JSON.stringify(['Game client', '*Development tools']) && dev.current === 0 && devStep.current === 1 && devStep.stops.length === opened.stops.length && devStep.q.from === 'devtools' && !joined(dev.routes, 'browser', 'devtools'), JSON.stringify({ dev, devStep: devStep.q }))
+    await page.reload({ waitUntil: 'load' })
+    await ready()
+    await forkUp()
+    const reloaded = await fork()
+    check(`${label}: a reload keeps Development tools as the caller followed, on the handler's stop`, reloaded.options?.[1] === '*Development tools' && reloaded.current === 1 && reloaded.sel === 'backend.kingdom.e1.s1', JSON.stringify(reloaded))
+    await page.evaluate(() => document.querySelector('#stage canvas').focus())
+    await page.goBack()
+    await landed()
+    const back1 = await fork()
+    await page.goBack()
+    await landed()
+    const back2 = await fork()
+    check(`${label}: Back returns to Development tools chosen, then to the handler followed from Game client`, back1.sel === 'devtools' && back1.options?.[1] === '*Development tools' && back2.sel === 'backend.kingdom.e1.s1' && back2.options?.[0] === '*Game client' && !back2.q.from?.includes('devtools'), JSON.stringify({ back1: [back1.sel, back1.options, back1.q], back2: [back2.sel, back2.options, back2.q] }))
+  }
   await page.setViewport({ width: 1600, height: 1000 })
 
   // The request being followed is part of the place: on its first stop, its caller (outside the

@@ -9,14 +9,16 @@ import { same, type RankPlace, type View } from './controls/logic'
  * request being followed while the selection is a stop outside it (undefined: keep the address's
  * own, null: drop it). `problem`: the problem open in the panel (problems.ts), and
  * `whatif` while its what-if is previewed. `rank`: the selected card's Why open, or its comparison.
+ * `from`: of a request's several callers, the one its route is followed from (kept like `req`).
  */
-export interface PlaceWords { at: string | null; in?: string | null; file?: string | null; line?: number | null; lens?: string | null; change?: string | null; req?: string | null; wire?: string | null; call?: string | null; cite?: string | null; problem?: string | null; whatif?: boolean; rank?: RankPlace | null }
+export interface PlaceWords { at: string | null; in?: string | null; file?: string | null; line?: number | null; lens?: string | null; change?: string | null; req?: string | null; from?: string | null; wire?: string | null; call?: string | null; cite?: string | null; problem?: string | null; whatif?: boolean; rank?: RankPlace | null }
 
 /** The address of a place: the page's model and view, then the place's own words. */
 export function placeUrl(search: string, w: PlaceWords): string {
   const q = new URLSearchParams(search)
   for (const k of ['at', 'in', 'file', 'line', 'lens', 'change', 'wire', 'call', 'cite', 'problem', 'whatif', 'rank']) q.delete(k)
   if (w.req !== undefined) q.delete('req')
+  if (w.from !== undefined) q.delete('from')
   // The place first, then the selection in it; a selection that is the place itself is said once.
   if (w.in && w.in !== w.at) q.set('in', w.in)
   if (w.at) q.set('at', w.at)
@@ -26,6 +28,7 @@ export function placeUrl(search: string, w: PlaceWords): string {
   if (w.lens && w.lens !== 'structure') q.set('lens', w.lens)
   if (w.lens === 'changed' && w.change) q.set('change', w.change)
   if (w.req) q.set('req', w.req)
+  if (w.from) q.set('from', w.from)
   // An arrow being followed: its two cards, the call open on it, and which of its cited lines show.
   if (w.wire) q.set('wire', w.wire)
   if (w.wire && w.call) q.set('call', w.call)

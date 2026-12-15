@@ -27,6 +27,13 @@
 #journey .j-route li + li::before { content: '→'; color: var(--dim); margin-right: 6px; }
 #journey .j-stop { display: flex; flex-direction: column; align-items: flex-start; max-width: 260px; min-height: 36px; justify-content: center; text-align: left; background: none; border: 1px solid var(--line); border-radius: 7px; color: var(--text); font: inherit; padding: 2px 9px; cursor: pointer; }
 #journey .j-stop:hover { background: var(--sel); }
+/* A fork: alternatives that each start the route on their own, side by side with "or", the one followed solid. */
+#journey .j-fork { gap: 4px; }
+#journey .j-or { color: var(--dim); font-size: 11px; }
+#journey .j-alt { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; max-width: 200px; min-height: 36px; text-align: left; background: none; border: 1px dashed var(--line); border-radius: 7px; color: var(--dim); font: inherit; padding: 2px 9px; cursor: pointer; }
+#journey .j-alt:hover { background: var(--sel); color: var(--text); }
+#journey .j-alt .j-label, #journey .j-alt small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#journey .j-alt small { font-size: 11px; }
 #journey .j-stop .j-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 #journey .j-stop small { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 #journey .j-stop[aria-current="step"] { border-color: var(--focus); background: rgba(248, 250, 252, 0.1); color: var(--focus); }
@@ -64,9 +71,10 @@
   #journey .j-nav { order: 1; gap: 2px; }
   #journey .j-pos { min-width: 36px; }
   #journey .j-stop { min-height: 32px; max-width: 180px; }
+  #journey .j-alt { min-height: 32px; max-width: 140px; }
   #journey .j-extra { max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
 }
-@media (pointer: coarse) { #journey .j-nav button, #journey .j-nav a, #journey .j-stop { min-height: 40px; } }
+@media (pointer: coarse) { #journey .j-nav button, #journey .j-nav a, #journey .j-stop, #journey .j-alt { min-height: 40px; } }
 
 /* Held C: which structure the map shows. */
 .compare-banner { position: fixed; z-index: 14; left: 50%; transform: translateX(-50%); top: calc(var(--bar, 52px) + var(--journey, 0px) + 14px); padding: 6px 14px; background: #0b1220; border: 1px dashed var(--ghost, #cbd5e1); border-radius: 999px; color: var(--focus); font-size: 13px; white-space: nowrap; max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis; }
