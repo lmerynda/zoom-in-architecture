@@ -1099,6 +1099,76 @@ try {
     check(`at ${label} Enter on the found file's heading reads its code, focus in the reader`, read.reader && read.file && read.focus, JSON.stringify(read))
     await page.keyboard.press('Escape'); await sleep(400)
   }
+  // Identical names stay findable (review 6, 3.8): the 10k map has 44 Search Modules. Search says
+  // how many, the one in the place you are in comes first, each row names its ancestry, More shows
+  // the rest (by keys, and by touch on a phone), and the full id or the parent's name finds one.
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=synthetic&n=10000&in=n4.n7.n3.n3.n2')
+    await landed()
+    const local = await page.evaluate(() => {
+      const t = window.__spike.tree, i = t.byId.get('n4.n7.n3.n3.n2'), path = []
+      for (let a = t.parent[i]; a > 0; a = t.parent[a]) path.unshift(t.els[a].title)
+      return { title: t.els[i].title, path: path.join(' › '), exact: t.els.filter(e => e.title === 'Search Module').length, here: t.els[window.__spike.renderer.breadcrumb().at(-1)].id }
+    })
+    if (vp.hasTouch) await page.tap('#travel')
+    else { await focusMap(); await page.keyboard.press('/') }
+    await sleep(200)
+    await page.keyboard.type('Search Module')
+    await sleep(500)
+    const rows = () => page.evaluate(() => [...document.querySelectorAll('.palette .row')].map(r => ({ kind: r.querySelector('.kind').textContent, label: r.querySelector('b').textContent, sub: r.querySelector('.sub').textContent, on: r.classList.contains('on') })))
+    const first = await page.evaluate(() => ({ groups: [...document.querySelectorAll('.palette .group')].map(g => g.textContent), status: document.querySelector('.palette [role=status]').textContent }))
+    let r = await rows()
+    check(`at ${label} search for Search Module says 12 of the map's 44, and a More row offers the rest`, local.exact === 44 && first.groups.includes('Features and parts · 12 of 44') && /^12 of 44 results$/.test(first.status) && r.length === 13 && r.at(-1).kind === 'more' && r.slice(0, 12).every(x => x.label === 'Search Module'), JSON.stringify({ local, first, r: r.slice(-2) }))
+    check(`at ${label} the Search Module in the place you are in ranks first, named by its ancestry`, local.here === 'n4.n7.n3.n3' && r[0].sub === local.path && new Set(r.slice(0, 12).map(x => x.sub)).size === 12, JSON.stringify({ local, top: r.slice(0, 3) }))
+    // Typing latency on the 10k map: one search and its rows, per key.
+    const ms = await page.evaluate(() => { const i = document.querySelector('.palette input'), v = i.value, out = []; for (const q of ['S', 'Se', 'Search M', 'Search Modul', 'Search Module']) { i.value = q; const t0 = performance.now(); i.dispatchEvent(new Event('input')); out.push(performance.now() - t0) } i.value = v; i.dispatchEvent(new Event('input')); return out.sort((a, b) => a - b) })
+    console.log(`  at ${label} search per key on 10k, ms (sorted): ${ms.map(x => x.toFixed(1)).join(' ')}`)
+    check(`at ${label} a key in search on the 10k map takes under 25 ms`, ms[2] < 25, JSON.stringify(ms))
+    if (vp.hasTouch) {
+      // By touch: tap More, then scroll the list to its end and tap the last Search Module.
+      await page.evaluate(() => [...document.querySelectorAll('.palette .row')].at(-1).scrollIntoView({ block: 'nearest' }))
+      await page.tap('.palette .row:last-child')
+      await sleep(300)
+      r = await rows()
+      check(`at ${label} tapping More shows the other 32, the highlight on the first of them`, r.length === 44 && r.every(x => x.label === 'Search Module') && r.findIndex(x => x.on) === 12 && new Set(r.map(x => x.sub)).size === 44, JSON.stringify({ n: r.length, on: r.findIndex(x => x.on) }))
+      await page.evaluate(() => { const l = document.querySelector('.palette-list'); l.scrollTop = l.scrollHeight })
+      await sleep(200)
+      const last = await page.evaluate(() => { const row = [...document.querySelectorAll('.palette .row')].at(-1), b = row.getBoundingClientRect(), l = document.querySelector('.palette-list').getBoundingClientRect(); return { inside: b.top >= l.top - 1 && b.bottom <= l.bottom + 1, top: document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest('.row') === row, sub: row.querySelector('.sub').textContent } })
+      await shot(`search-same-names-last-${label.replace('%', '')}`)
+      await page.tap('.palette .row:last-child')
+      await sleep(600)
+      await landed()
+      const went = await page.evaluate(() => { const s = window.__spike, t = s.tree, i = s.renderer.selected > 0 ? s.renderer.selected : s.renderer.breadcrumb().at(-1), path = []; for (let a = t.parent[i]; a > 0; a = t.parent[a]) path.unshift(t.els[a].title); return { title: t.els[i].title, path: path.join(' › '), open: !document.querySelector('.palette').hidden } })
+      check(`at ${label} the 44th Search Module can be scrolled to and tapped, and goes there`, last.inside && last.top && went.title === 'Search Module' && went.path === last.sub && !went.open, JSON.stringify({ last, went }))
+      await page.tap('#travel')
+      await sleep(200)
+    } else {
+      // By keys: Down to More, Enter shows the rest, Down reaches the 44th, in view.
+      for (let k = 0; k < 12; k++) await page.keyboard.press('ArrowDown')
+      r = await rows()
+      const onMore = r.findIndex(x => x.on) === 12 && r[12].kind === 'more'
+      await page.keyboard.press('Enter')
+      await sleep(300)
+      r = await rows()
+      const shown = { n: r.length, on: r.findIndex(x => x.on), open: await page.evaluate(() => !document.querySelector('.palette').hidden) }
+      for (let k = 0; k < 40; k++) await page.keyboard.press('ArrowDown')
+      await sleep(200)
+      r = await rows()
+      const last = await page.evaluate(() => { const row = document.querySelector('.palette .row.on'), b = row.getBoundingClientRect(), l = document.querySelector('.palette-list').getBoundingClientRect(), i = document.querySelector('.palette input'); return { inside: b.top >= l.top - 1 && b.bottom <= l.bottom + 1, active: i.getAttribute('aria-activedescendant') === row.id, group: [...document.querySelectorAll('.palette .group')].map(g => g.textContent) } })
+      await shot(`search-same-names-last-${label.replace('%', '')}`)
+      check(`at ${label} Down to More and Enter shows all 44, Down reaches the 44th, in view`, onMore && shown.n === 44 && shown.on === 12 && shown.open && r.findIndex(x => x.on) === 43 && last.inside && last.active && last.group.includes('Features and parts · 44') && new Set(r.map(x => x.sub)).size === 44, JSON.stringify({ onMore, shown, on: r.findIndex(x => x.on), last }))
+    }
+    // The full id finds the one it names; the parent's name qualifies the rest.
+    const searchFor = async q => { await page.evaluate(() => { const i = document.querySelector('.palette input'); i.value = ''; i.dispatchEvent(new Event('input')) }); await page.keyboard.type(q); await sleep(300); return rows() }
+    const byId = await searchFor('n4.n7.n3.n3.n2')
+    await shot(`search-same-names-id-${label.replace('%', '')}`)
+    check(`at ${label} the full id n4.n7.n3.n3.n2 finds that Search Module first`, byId[0]?.label === 'Search Module' && byId[0].sub === local.path, JSON.stringify(byId.slice(0, 2)))
+    const byParent = await searchFor('Routing Handler › Search Module')
+    const words = await searchFor('media api search module')
+    check(`at ${label} "Routing Handler › Search Module" and "media api search module" find it first`, byParent[0]?.sub === local.path && byParent.length < 12 && words[0]?.sub === local.path, JSON.stringify({ byParent: byParent.slice(0, 3), words: words.slice(0, 2) }))
+    await page.keyboard.press('Escape')
+  }
   await page.setViewport({ width: 1600, height: 1000 })
 } catch (e) {
   failed++
