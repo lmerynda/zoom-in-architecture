@@ -306,6 +306,50 @@ try {
   const acmeRest = await restOn(await page.evaluate(() => window.__spike.id('acme.catalog.productDb')), false)
   await shot('06f-acme-leaf-rest')
   check('a real map\'s leaf rests the same way, its readout naming it', acmeRest.whole && Math.abs(acmeRest.fill - 0.66) < 0.03 && acmeRest.crumb === 'Product DB' && acmeRest.readout === 'Database', JSON.stringify(acmeRest))
+  // An ordinary off-centre wheel journey, the pointer never moved toward the middle (the reviewer's
+  // own, at 1440×900): the leaf the last turn stopped on rests, named by the breadcrumb and the
+  // readout, as a centred approach does.
+  await page.setViewport({ width: 1440, height: 900 })
+  await open('model=synthetic&n=10000')
+  for (const [x, y, d, n] of [[303, 373, -125, 5], [303, 373, -125, 6], [239, 623, -120, 6], [822, 535, -121, 5], [831, 540, -122, 6]]) {
+    await page.mouse.move(x, y)
+    for (let k = 0; k < n; k++) { await page.mouse.wheel({ deltaY: d }); await sleep(50) }
+    await sleep(900)
+    await landed()
+  }
+  await sleep(600)
+  await landed()
+  const leafView = () => page.evaluate(() => {
+    const s = window.__spike, R = s.renderer, t = s.tree, i = R.restLeaf, [l, top, r, b] = s.freeFrames()[0]
+    const sm = (() => { for (let k = 1; k < t.size; k++) if (t.els[k].title === 'Search Module' && t.els[t.parent[k]].title === 'Ledger Controller') return k; return -1 })()
+    const [x, y, w, h] = R.screenRectOf(sm)
+    return { crumbs: R.breadcrumb().map(k => t.els[k].title).join(' › '), readout: document.querySelector('#zoombar .z-pct').textContent, rest: i > 0 ? t.els[i].title : '', whole: x >= l - 1 && y >= top - 1 && x + w <= r + 1 && y + h <= b + 1, fill: +Math.max(w / (r - l), h / (b - top)).toFixed(3), dx: Math.round(x + w / 2 - (l + r) / 2), dy: Math.round(y + h / 2 - (top + b) / 2) }
+  })
+  const offCentre = await leafView()
+  await shot('06g-leaf-rest-off-centre')
+  check('an off-centre wheel journey to Search Module rests on it as a centred one does: breadcrumb, readout and framing agree',
+    offCentre.crumbs === 'Orders Area › Pricing Hub › Search API › Ledger Controller › Search Module' && offCentre.readout === 'Module' && offCentre.rest === 'Search Module' && offCentre.whole && Math.abs(offCentre.fill - 0.66) < 0.03 && Math.abs(offCentre.dx) <= 3 && Math.abs(offCentre.dy) <= 3, JSON.stringify(offCentre))
+  // A drag in the pause after the wheel stopped on a leaf is the reader moving on: no rest pulls the view back.
+  const sm = await page.evaluate(() => { const t = window.__spike.tree; for (let k = 1; k < t.size; k++) if (t.els[k].title === 'Search Module' && t.els[t.parent[k]].title === 'Ledger Controller') return k; return -1 })
+  await page.evaluate(i => window.__spike.fly(window.__spike.tree.parent[i]), sm)
+  await landed()
+  let at = [0, 0]
+  for (let k = 0; k < 30; k++) {
+    const [x, y] = await page.evaluate(i => { const r = window.__spike.renderer.screenRectOf(i); return [r[0] + r[2] * 0.15, r[1] + r[3] * 0.2] }, sm)
+    at = [Math.max(5, Math.min(1435, x)), Math.max(70, Math.min(860, y))]
+    await page.mouse.move(...at)
+    await page.mouse.wheel({ deltaY: -200 })
+    await sleep(40)
+  }
+  await page.mouse.down()
+  await page.mouse.move(at[0] + 260, at[1] + 200, { steps: 6 })
+  await sleep(150)
+  await page.mouse.up()
+  await sleep(1200)
+  await landed()
+  const draggedOff = await leafView()
+  check('a drag in the pause after the wheel stops on a leaf keeps where the drag left it, uncentred', Math.hypot(draggedOff.dx, draggedOff.dy) > 120, JSON.stringify(draggedOff))
+  await page.setViewport({ width: 1600, height: 1000 })
   await page.setViewport({ width: 1600, height: 1000 })
   await open('model=knights-of-darkness')
   await page.evaluate(() => window.__spike.fit(window.__spike.id('backend')))

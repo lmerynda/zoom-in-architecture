@@ -266,9 +266,10 @@ export function installControls(c: Ctx) {
     cam.zoomAt(e.offsetX, e.offsetY, Math.exp(-d * (intoCode && d < 0 ? 0.0038 : 0.0022)), limit, c.zoomFloor())
     const atLimit = d < 0 && cam.z >= limit * 0.97
     // A leaf with nothing further to show rests where the wheel stopped on it: a pause in the wheel
-    // centres it in the free frame, its siblings round it (leaf.ts).
-    clearTimeout(resting)
-    if (atLimit && restsAtLeaf(tree, n)) resting = setTimeout(() => restOn(n), REST_PAUSE)
+    // centres it in the free frame, its siblings round it (leaf.ts). The leaf under the pointer is
+    // the one, wherever on the screen it is: the wheel's own last turn names it, not the screen centre.
+    unrest()
+    if (atLimit && restsAtLeaf(tree, n)) { restAim = n; resting = setTimeout(restOn, REST_PAUSE) }
     // Past a reading column's end the wheel pushes on toward reading, shown on the caption; a pause lets
     // go. Only a scroll begun at the end pushes: one that zoomed up to it stops there, on the column.
     const offer = c.code.offer()
@@ -291,11 +292,16 @@ export function installControls(c: Ctx) {
     }
   }, { passive: false })
   let stopSaid = 0
-  let resting = 0
+  /** The leaf the wheel last stopped on, to rest on after a pause; 0 once the reader moves on (a drag, a press, a key, a flight). */
+  let restAim = 0, resting = 0
   const REST_PAUSE = 260
-  /** Eases leaf n into its resting framing, unless the reader has moved on since the wheel stopped on it. */
-  const restOn = (n: number) => {
-    if (cam.flying || !cam.settled || renderer.restLeaf !== n) return
+  const unrest = () => { clearTimeout(resting); restAim = 0 }
+  /** Eases the leaf the wheel stopped on into its resting framing, once the wheel's own zoom has settled. */
+  const restOn = () => {
+    const n = restAim
+    if (n <= 0 || cam.flying) return void (restAim = 0)
+    if (!cam.settled) { resting = setTimeout(restOn, 40); return }
+    restAim = 0
     const v = leafRest(world.rect.subarray(n * 4, n * 4 + 4), c.freeFrames()[0], cam.w, cam.h)
     if (Math.abs(v.x - cam.x) * cam.z < 2 && Math.abs(v.y - cam.y) * cam.z < 2 && Math.abs(Math.log(v.z / cam.z)) < 0.01) return
     const vw = cam.w / v.z, vh = cam.h / v.z
@@ -323,8 +329,9 @@ export function installControls(c: Ctx) {
   window.addEventListener('pointerup', lift, true)
   window.addEventListener('pointercancel', lift, true)
   canvas.addEventListener('pointerdown', e => {
-    // Any press ends a flight where it is: the reader has taken over.
+    // Any press ends a flight where it is, and a rest the wheel left pending: the reader has taken over.
     cam.stop()
+    unrest()
     canvas.focus({ preventScroll: true })
     if (e.pointerType === 'touch') {
       touches.set(e.pointerId, at(e))
@@ -352,7 +359,7 @@ export function installControls(c: Ctx) {
     const t = performance.now(), dt = Math.max(1, t - drag.t)
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y
     drag.moved += Math.abs(dx) + Math.abs(dy)
-    if (drag.moved >= 5) moved()
+    if (drag.moved >= 5) { moved(); unrest() }
     cam.panBy(dx, dy)
     drag.vx = drag.vx * 0.6 + (dx / dt) * 0.4
     drag.vy = drag.vy * 0.6 + (dy / dt) * 0.4
@@ -419,6 +426,8 @@ export function installControls(c: Ctx) {
   // --- Keyboard.
   const held = new Set<string>()
   window.addEventListener('keydown', e => {
+    // A key is the reader acting (a modifier alone is not): a rest the wheel left pending is theirs to take over.
+    if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) unrest()
     if (notForMap(e) || help.isOpen) return
     const k = e.key.toLowerCase()
     if ((e.ctrlKey || e.metaKey) && k === 'k') { e.preventDefault(); return palette.open() }
@@ -482,7 +491,7 @@ export function installControls(c: Ctx) {
     const ay = (held.has('arrowdown') ? 1 : 0) - (held.has('arrowup') ? 1 : 0)
     const az = (held.has('+') || held.has('=') ? 1 : 0) - (held.has('-') ? 1 : 0)
     thrust = ax || ay || az ? Math.min(1, thrust + dt / 350) : 0
-    if (ax || ay || az) { moved(); cam.stop() }
+    if (ax || ay || az) { moved(); unrest(); cam.stop() }
     if (ax || ay) cam.panBy(-ax * 900 * thrust * dt / 1000, -ay * 900 * thrust * dt / 1000)
     if (az) cam.zoomAt(cam.w / 2, cam.h / 2, Math.exp(az * 1.8 * thrust * dt / 1000), c.zoomLimit(cam.w / 2, cam.h / 2), c.zoomFloor())
   }
