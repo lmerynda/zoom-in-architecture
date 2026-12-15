@@ -341,6 +341,36 @@ try {
   await sleep(300)
   check('Esc leaves the route', !(await route()).shown)
 
+  // A request relation cites its own call and handler, not every call its two files share: POST
+  // /kingdom/build's strand from the game client opens on its POST call and its @PostMapping, and
+  // every pair the cited-line arrows step through names /build, on a desktop, a phone and at 200%.
+  const sizes = [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]
+  const ends = () => page.evaluate(() => {
+    const side = s => ({ at: document.querySelector(`.wire .w-${s} .w-at`)?.textContent ?? '', where: document.querySelector(`.wire .w-${s} .w-where`)?.textContent ?? '', of: document.querySelector(`.wire .w-${s} .w-cites span`)?.textContent ?? '1 of 1' })
+    return { near: side('near'), far: side('far') }
+  })
+  const endsShown = () => page.waitForFunction(() => document.querySelector('.wire .w-near .w-at') && document.querySelector('.wire .w-far .w-at'), { timeout: 15000 }).then(() => sleep(300)).catch(() => {})
+  for (const [label, vp] of sizes) {
+    await page.setViewport(vp)
+    await page.goto(`${base}?${map}&view=requests&in=backend.kingdom.e2&wire=browser~backend.kingdom.e2.s1&call=browser~backend.kingdom.e2.s1~runtime`, { waitUntil: 'load' })
+    await ready()
+    await endsShown()
+    const first = await ends()
+    await shot(`10-build-post-${label.replace('%', 'pct')}`)
+    check(`${label}: POST /kingdom/build opens on its own POST call and its @PostMapping handler`, /post\("\/kingdom\/build"/.test(first.near.at) && /@PostMapping\("\/build"\)/.test(first.far.at), JSON.stringify(first))
+    const count = s => Number(s.of.split(' of ')[1])
+    const n = count(first.near), m = count(first.far), pairs = []
+    for (let a = 0; a < n; a++) {
+      for (let b = 0; b < m; b++) {
+        pairs.push(await ends())
+        if (m > 1) { await page.click('.wire .w-far .w-cites button[aria-label="Next cited line"]'); await endsShown() }
+      }
+      if (n > 1) { await page.click('.wire .w-near .w-cites button[aria-label="Next cited line"]'); await endsShown() }
+    }
+    check(`${label}: every pair of cited lines it steps through names /build (${n} × ${m})`, n >= 1 && m >= 1 && n * m <= 4 && pairs.every(p => /\/build(?![\w-])/.test(p.near.at) && /\/build(?![\w-])/.test(p.far.at)), JSON.stringify({ n, m, pairs: pairs.map(p => [p.near.at.trim(), p.far.at.trim()]) }))
+  }
+  await page.setViewport({ width: 1600, height: 1000 })
+
   // The request being followed is part of the place: on its first stop, its caller (outside the
   // endpoint), the address names the request too, and a reload comes back to that stop on that
   // route, on a phone, at 200% and on a desktop. Architecture's Resume at that stop says the same.
