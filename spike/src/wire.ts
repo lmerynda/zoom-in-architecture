@@ -180,14 +180,49 @@ export function declLine(source: string, name: string): number {
 }
 
 /**
- * Which cited line each side of an open call shows, counted from 0, where a side cites several; and
- * `name`, the name the reader chose for the far end to look up where the caller's line does not
- * establish one (null: none chosen).
+ * A cited line as a link names it: the evidence itself, not its place in a list. `line` is where it
+ * stood when the link was made; `mark` a fingerprint of what it said (lineMark), null where its text
+ * was not here to read, so that only its line number names it.
  */
-export interface Pick { near: number; far: number; name: string | null }
+export interface CiteKey { line: number; mark: string | null }
+
+/**
+ * Which cited line each side of an open call shows, by the line itself (null: the side's first, or
+ * a side that cites none); and `name`, the name the reader chose for the far end to look up where
+ * the caller's line does not establish one (null: none chosen).
+ */
+export interface Pick { near: CiteKey | null; far: CiteKey | null; name: string | null }
 
 /** The first citation of each side, no name chosen. */
-export const FIRST: Readonly<Pick> = Object.freeze({ near: 0, far: 0, name: null })
+export const FIRST: Readonly<Pick> = Object.freeze({ near: null, far: null, name: null })
+
+/**
+ * A line's fingerprint: four base-36 characters hashed (FNV-1a) from what it says, its spacing
+ * aside, so it survives the line moving or being re-indented, and changes when its code does.
+ */
+export function lineMark(text: string): string {
+  const s = text.replace(/\s+/g, ' ').trim()
+  let h = 0x811c9dc5
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) }
+  return (h >>> 0).toString(36).padStart(4, '0').slice(-4)
+}
+
+/** A cited line's key: where it stands, and what it says where its text is known. */
+export const citeKey = (line: number, text: string | null): CiteKey => ({ line, mark: text == null ? null : lineMark(text) })
+
+/**
+ * Which of a side's cited lines (each its line number and text, null where unread) a link's key
+ * names: one saying the same thing, the nearest to where it stood when several do; with no
+ * fingerprint, the line at the same number. -1 when none is that evidence any more.
+ */
+export function findCite(cites: { line: number; text: string | null }[], key: CiteKey): number {
+  let best = -1
+  cites.forEach((c, j) => {
+    const same = key.mark == null ? c.line === key.line : c.text != null && lineMark(c.text) === key.mark
+    if (same && (best < 0 || Math.abs(c.line - key.line) < Math.abs(cites[best].line - key.line))) best = j
+  })
+  return best
+}
 
 /**
  * The name a far end looks up of those its caller line leaves open: the reader's choice while it is
@@ -203,15 +238,22 @@ export interface WireState { s: string; t: string; call: number | null; pick: Pi
 /** A name as an address may carry it: an identifier, in any script. */
 const NAME = /^[\p{L}\p{N}_$]{1,120}$/u
 
-/** A pick in the address: `near~far`, counted from 1 as the panes count them, then `~name` when one is chosen; null for the first of each and no name. */
+/**
+ * A pick in the address: `near~far`, each side its cited line as `line.mark` (the line alone where
+ * its text was not read, `-` for none), then `~name` when one is chosen; null when it names nothing.
+ */
 export function citeWords(p: Pick): string | null {
-  return p.near || p.far || p.name ? `${p.near + 1}~${p.far + 1}${p.name ? `~${p.name}` : ''}` : null
+  const side = (k: CiteKey | null) => (k ? `${k.line}${k.mark ? `.${k.mark}` : ''}` : '-')
+  return p.near || p.far || p.name ? `${side(p.near)}~${side(p.far)}${p.name ? `~${p.name}` : ''}` : null
 }
-/** The pick an address's `cite` names; the first of each, and no name, for anything it cannot read. */
+/** The pick an address's `cite` names: a side it cannot read names no line, a name it cannot read is no name. */
 export function citeFromWords(w: string | null): Pick {
   const [a, b, n] = (w ?? '').split('~')
-  const at = (x?: string) => (x && /^\d{1,6}$/.test(x) ? Math.max(0, Number(x) - 1) : 0)
-  return { near: at(a), far: at(b), name: n && NAME.test(n) ? n : null }
+  const key = (x?: string): CiteKey | null => {
+    const m = /^(\d{1,7})(?:\.([0-9a-z]{4}))?$/.exec(x ?? '')
+    return m && Number(m[1]) >= 1 ? { line: Number(m[1]), mark: m[2] ?? null } : null
+  }
+  return { near: key(a), far: key(b), name: n && NAME.test(n) ? n : null }
 }
 
 export interface WireHost {
@@ -276,8 +318,15 @@ export class WireView {
   private t = -1
   private list: Strand[] = []
   private call: number | null = null
-  /** The citation shown on each side of the open call, when a side cites several lines. */
-  private pick: Pick = { ...FIRST }
+  /** The citation shown on each side of the open call, counted from 0, when a side cites several lines; and the name chosen. */
+  private pick: { near: number; far: number; name: string | null } = { near: 0, far: 0, name: null }
+  /** The cited lines a link or a place names, until the call's source is read to find them (settle). */
+  private want: { near: CiteKey | null; far: CiteKey | null } | null = null
+  /** A side whose named line is no longer among the call's citations: the key it named, said in its pane and kept in the address. */
+  private lost: { near: CiteKey | null; far: CiteKey | null } = { near: null, far: null }
+  /** Each file's lines as read, for what an uncopied cited line says (null: not uploaded); for one model version. */
+  private texts = new Map<string, string[] | null>()
+  private textsOf: Tree | null = null
   /** The chosen name's chip was pressed: its names are open to choose another. */
   private choosing = false
   private drawn = 0
@@ -326,7 +375,52 @@ export class WireView {
   get state(): WireState | null {
     if (!this.isOpen) return null
     const tree = this.host.tree()
-    return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: this.call == null ? null : this.list[this.call]?.k ?? null, pick: this.call == null ? { ...FIRST } : { ...this.pick } }
+    const x = this.call == null ? null : this.list[this.call]
+    if (!x) return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: null, pick: { ...FIRST } }
+    // Each side's line by what it says: the one a link names while it is being found, or named and gone, else the one shown.
+    const side = (k: 'near' | 'far') => {
+      if (this.want) return this.want[k]
+      const c = x[k][this.pick[k]]
+      return this.lost[k] ?? (c ? citeKey(c.line, this.textOf(c)) : null)
+    }
+    return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: x.k, pick: { near: side('near'), far: side('far'), name: this.pick.name } }
+  }
+
+  /** What a cited line says: the copy the map holds, else its file's line as read; null while unread or not uploaded. */
+  private textOf(c: Cite): string | null {
+    return c.code ?? this.texts.get(c.path)?.[c.line - 1] ?? null
+  }
+
+  /** Reads the files of call x's cited lines that the map holds no copy of; whether any was new. */
+  private async readTexts(x: Strand): Promise<boolean> {
+    let fresh = false
+    for (const c of [...x.near, ...x.far]) {
+      if (c.code != null || this.texts.has(c.path)) continue
+      const src = await this.host.lines(c.path)
+      this.texts.set(c.path, src ? src.text.replace(/\r/g, '').split('\n') : null)
+      fresh = true
+    }
+    return fresh
+  }
+
+  /**
+   * Finds the lines a link names among call x's citations, once their source is read: each side
+   * shows its line wherever it now stands; one no citation says any more is kept as `lost`, its
+   * pane saying the evidence changed and showing the first instead.
+   */
+  private async settle(x: Strand, gen: number) {
+    await this.readTexts(x)
+    const want = this.want
+    if (gen !== this.drawn || !want || !this.isOpen) return
+    for (const side of ['near', 'far'] as const) {
+      const key = want[side]
+      const at = key ? findCite(x[side].map(c => ({ line: c.line, text: this.textOf(c) })), key) : 0
+      this.pick[side] = Math.max(0, at)
+      this.lost[side] = key && at < 0 ? key : null
+    }
+    this.want = null
+    this.render(false)
+    this.host.onCite()
   }
   /** The two cards of the open wire. */
   get ends(): [number, number] | null { return this.isOpen ? [this.s, this.t] : null }
@@ -343,11 +437,14 @@ export class WireView {
     this.choosing = false
     // A wire of one call has nothing to choose between: it opens on its code.
     if (this.call == null && this.list.length === 1) this.call = 0
-    // A citation the call does not have (the map changed since the link was made) shows its first.
+    // Another model version: what its files say is read again.
+    if (this.textsOf !== tree) { this.texts.clear(); this.textsOf = tree }
     const x = this.call == null ? null : this.list[this.call]
-    const within = (n: number, side: 'near' | 'far') => (x && n < x[side].length ? n : 0)
+    // The lines named are found by what they say once the call's source is read (settle); until then each side shows its first.
     // A chosen name the call does not import is no choice; the caller's line, once read, settles the rest (fill).
-    this.pick = { near: within(pick.near, 'near'), far: within(pick.far, 'far'), name: x && pick.name != null && x.names.includes(pick.name) ? pick.name : null }
+    this.pick = { near: 0, far: 0, name: x && pick.name != null && x.names.includes(pick.name) ? pick.name : null }
+    this.want = x && (pick.near || pick.far) ? { near: pick.near, far: pick.far } : null
+    this.lost = { near: null, far: null }
     this.folds++
     this.root.classList.remove('closing')
     this.root.hidden = false
@@ -399,7 +496,9 @@ export class WireView {
   private pickCall(j: number) {
     const before = this.state
     this.call = j
-    this.pick = { ...FIRST }
+    this.pick = { near: 0, far: 0, name: null }
+    this.want = null
+    this.lost = { near: null, far: null }
     this.choosing = false
     this.render(false, 'pair')
     this.host.onChange(before, this.state)
@@ -459,7 +558,16 @@ export class WireView {
       const target = this.root.querySelector<HTMLElement>(open ? '.w-pane .w-read:not([hidden]), .w-pane .w-show' : '.w-strand')
       target?.focus({ preventScroll: true })
     })
-    if (open) void this.fill(open, ends!, gen)
+    if (open && this.want) {
+      // A link's lines are found before any is shown: never another line in their place, even for a moment.
+      for (const pre of this.root.querySelectorAll<HTMLElement>('.w-pane .w-code')) { pre.classList.add('w-none'); pre.textContent = 'Finding the line this link cites…' }
+      for (const w of this.root.querySelectorAll<HTMLElement>('.w-pane .w-where')) w.textContent = ''
+      void this.settle(open, gen)
+    } else if (open) {
+      void this.fill(open, ends!, gen)
+      // The address names each line by what it says: once a line's file is read, it says so.
+      void this.readTexts(open).then(fresh => { if (fresh && gen === this.drawn && this.isOpen) this.host.onCite() })
+    }
   }
 
   /** A card at one end of the split: its name and kind, a way to it on the map. */
@@ -515,7 +623,7 @@ export class WireView {
       const at = this.pick[side]
       const prev = el('button', '', '‹'), next = el('button', '', '›')
       prev.setAttribute('aria-label', 'Previous cited line'); next.setAttribute('aria-label', 'Next cited line')
-      const step = (by: number) => { this.pick[side] = (at + by + cites.length) % cites.length; this.pick.name = null; this.choosing = false; this.render(false); this.host.onCite() }
+      const step = (by: number) => { this.pick[side] = (at + by + cites.length) % cites.length; this.pick.name = null; this.lost[side] = null; this.choosing = false; this.render(false); this.host.onCite() }
       prev.onclick = () => step(-1)
       next.onclick = () => step(1)
       nav.append(prev, el('span', '', `${at + 1} of ${cites.length}`), next)
@@ -531,6 +639,13 @@ export class WireView {
     show.onclick = () => this.host.go(card)
     actions.append(read, show)
     pane.append(head, code, actions)
+    // The line a link named says something else now, or is gone: said, never another line shown silently in its place.
+    const gone = this.lost[side]
+    if (gone) {
+      const note = el('p', 'w-changed', `The evidence this link cited (line ${gone.line} then) has changed since it was made. ${cites.length ? `Showing cited line 1 of ${cites.length}.` : 'This end cites no line now.'}`)
+      note.setAttribute('role', 'status')
+      head.append(note)
+    }
     const say = (text: string) => { code.classList.add('w-none'); code.textContent = text }
     if (end.show === 'line') { where.textContent = `${end.cite.path}:${end.cite.line}`; code.textContent = end.cite.code ?? '' }
     else if (end.show === 'nothing') say(end.why)

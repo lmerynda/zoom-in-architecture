@@ -461,9 +461,9 @@ describe('placeUrl', () => {
     expect(placeUrl('?model=m', { at: null, file: 'src/a b.ts', req: 'r2' })).toBe('?model=m&file=src/a+b.ts&req=r2')
   })
   it('names a followed call’s citation only with its call, and drops the one it left', () => {
-    expect(placeUrl('?model=m&cite=2~1', { at: null, wire: 'a~b', call: 'a~b~code', cite: '5~1' })).toBe('?model=m&wire=a~b&call=a~b~code&cite=5~1')
-    expect(placeUrl('?model=m&cite=5~1', { at: null, wire: 'a~b', call: null, cite: '5~1' })).toBe('?model=m&wire=a~b')
-    expect(placeUrl('?model=m&wire=a~b&call=a~b~code&cite=5~1', { at: null, wire: 'a~b', call: 'a~b~code', cite: null })).toBe('?model=m&wire=a~b&call=a~b~code')
+    expect(placeUrl('?model=m&cite=40.k3f9~-', { at: null, wire: 'a~b', call: 'a~b~code', cite: '52.k3f9~-' })).toBe('?model=m&wire=a~b&call=a~b~code&cite=52.k3f9~-')
+    expect(placeUrl('?model=m&cite=52.k3f9~-', { at: null, wire: 'a~b', call: null, cite: '52.k3f9~-' })).toBe('?model=m&wire=a~b')
+    expect(placeUrl('?model=m&wire=a~b&call=a~b~code&cite=52.k3f9~-', { at: null, wire: 'a~b', call: 'a~b~code', cite: null })).toBe('?model=m&wire=a~b&call=a~b~code')
   })
 
   it('names an open problem, its what-if only with it, and drops both once it is put down', () => {

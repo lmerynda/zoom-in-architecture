@@ -61,6 +61,8 @@ body:has(.wire:not([hidden]):not(.closing)) :is(#arrows, .lens-legend) { display
 .wire .w-pane { min-width: 0; min-height: 0; max-height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; border: 1px solid rgba(170, 196, 208, 0.35); border-radius: 10px; background: var(--bar-bg); overflow: hidden; transform-origin: center; }
 .wire .w-pane-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; padding: 10px 12px 8px; border-bottom: 1px solid var(--line); }
 .wire .w-pane-head .w-name { font-size: 16px; }
+/* A line a link named that says something else now: said on its own row of the head, above the line shown instead. */
+.wire .w-changed { flex-basis: 100%; margin: 6px 0 0; padding: 4px 8px; border-left: 3px solid var(--warn); background: rgba(252, 165, 165, 0.1); color: var(--text); font: 12px/1.4 system-ui, sans-serif; }
 .wire .w-where { flex-basis: 100%; color: var(--dim); font: 12px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 .wire .w-cites { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); font-size: 12px; }
 .wire .w-cites button { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); border-radius: 6px; min-width: 28px; min-height: 28px; cursor: pointer; }

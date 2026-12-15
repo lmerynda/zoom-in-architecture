@@ -6,7 +6,9 @@
 // line reads whole, and with the Changed lens and an investigation up the open wire keeps its
 // rectangle; the citation shown survives a reload and Back. A line importing many names offers them
 // as a choice of their own, scrolling and filtered, that folds to one chip once one is chosen; a use
-// opens on a line that uses its name, its import a later citation. Folding a wire lands on both its cards, named, and the route between, however far apart they stand.
+// opens on a line that uses its name, its import a later citation. The address names a citation by
+// its line and what it says, so a link opens the same expression after it moved, and says so when it
+// changed. Folding a wire lands on both its cards, named, and the route between, however far apart they stand.
 // usage: node scripts/wire-test.mjs [outDir]   (dev server running)
 import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
@@ -397,7 +399,7 @@ try {
   for (let n = 1; n < fifth; n++) { await page.click('.wire .w-near .w-cites button[aria-label="Next cited line"]'); await sleep(200) }
   await sleep(1000)
   const citedAt = await cite()
-  check(`stepping to citation ${fifth} names it in the address`, citedAt.at === `${fifth} of ${total}` && new URLSearchParams(citedAt.url).get('cite') === `${fifth}~1`, JSON.stringify(citedAt))
+  check(`stepping to citation ${fifth} names it in the address`, citedAt.at === `${fifth} of ${total}` && /^\d+\.[0-9a-z]{4}~-$/.test(new URLSearchParams(citedAt.url).get('cite') ?? ''), JSON.stringify(citedAt))
   await page.reload({ waitUntil: 'load' })
   await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
   await page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length >= 1, { timeout: 15000 }).catch(() => {})
@@ -521,7 +523,7 @@ try {
   await page.evaluate(() => [...document.querySelectorAll('.wire .w-far .w-cand')].find(b => b.textContent === 'ChangeItem')?.click())
   await settled()
   const chose = await pickedNow()
-  const importCite = /[?&]cite=(\d+)~1~ChangeItem(&|$)/.exec(chose.url)?.[1]
+  const importCite = /[?&]cite=(\d+\.[0-9a-z]{4})~-~ChangeItem(&|$)/.exec(chose.url)?.[1]
   check('a chosen name is in the address with the citation it was chosen on', !!importCite && /declares ChangeItem · your pick$/.test(chose.where ?? ''), JSON.stringify(chose))
   await page.reload({ waitUntil: 'load' })
   await reloadSettled()
@@ -542,11 +544,16 @@ try {
   await settled()
   const backAgain = await pickedNow()
   check('Back to the call shows the chosen name, Forward leaves it, Back again shows it', backPick.chip === 'ChangeItem' && /declares ChangeItem · your pick$/.test(backPick.where ?? '') && forwardLeft && backAgain.chip === 'ChangeItem', JSON.stringify({ backPick, forwardLeft, backAgain }))
-  await open(`${invModel}&cite=${importCite}~1~NoSuchName`)
+  await open(`${invModel}&cite=${importCite}~-~NoSuchName`)
   await settled()
   const stale = await pickedNow()
-  check('a link naming a name the call does not import opens on the open choice, and the address drops it', !stale.chip && /Related file/.test(stale.where ?? '') && !/NoSuchName/.test(stale.url) && (importCite === '1' ? !/cite=/.test(stale.url) : new RegExp(`cite=${importCite}~1(&|$)`).test(stale.url)), JSON.stringify(stale))
-  await open(`${invModel}&cite=${importCite === '1' ? 2 : 1}~1~ChangeItem`)
+  check('a link naming a name the call does not import opens on the open choice, and the address drops it', !stale.chip && /Related file/.test(stale.where ?? '') && !/NoSuchName/.test(stale.url) && new RegExp(`cite=${importCite}~-(&|$)`).test(stale.url), JSON.stringify(stale))
+  // The line the call opens on (a use of one name), named with a name chosen: that line establishes its own.
+  await open(invModel)
+  await settled()
+  const useCite = /[?&]cite=(\d+\.[0-9a-z]{4})~/.exec(await page.evaluate(() => location.search))?.[1]
+  check('the call opens on a line other than the import, named by what it says', !!useCite && useCite !== importCite, String(useCite))
+  await open(`${invModel}&cite=${useCite}~-~ChangeItem`)
   await settled()
   const settledName = await pickedNow()
   check('a link naming a name on a line that establishes its own drops the name', !settledName.chip && !/~ChangeItem/.test(settledName.url) && / · declares \w+$/.test(settledName.where ?? ''), JSON.stringify(settledName))
@@ -563,6 +570,67 @@ try {
     if (label === 'desktop') await shot('19-use-leads')
     for (let j = 1; j < count; j++) { await page.click('.wire .w-near .w-cites button:last-child'); await settled(); seen.push(await nearAt()) }
     check(`${label}: a use opens on a line that uses its name, its import a later citation`, /\brival\(/.test(seen[0]) && !/\bimport\b/.test(seen[0]) && seen.slice(1).some(l => /^\s*\d+\s*import\b.*\brival\b/.test(l)), JSON.stringify(seen))
+  }
+  await page.setViewport({ width: 1440, height: 900 })
+
+  // A citation in the address is the evidence itself, not its place in the list: a link names rival's
+  // call by what it says, so after the citations are reordered or the line moves (a link made when it
+  // stood elsewhere) it opens that expression; a line no citation says any more is said to have
+  // changed, never another shown silently; and a reload keeps each, on a desktop, a phone and at 200%.
+  const rivalModel = 'model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.controls~viewer.investigations&call=viewer.controls.install~viewer.investigations.rank~code'
+  const citedNow = () => page.evaluate(() => ({
+    at: document.querySelector('.wire .w-near .w-at')?.textContent ?? '',
+    where: document.querySelector('.wire .w-near .w-where')?.textContent ?? '',
+    of: document.querySelector('.wire .w-near .w-cites span')?.textContent ?? null,
+    changed: document.querySelector('.wire .w-near .w-changed')?.textContent ?? null,
+    cite: new URLSearchParams(location.search).get('cite'),
+  }))
+  await open(rivalModel)
+  await settled()
+  const rivalAt = await citedNow()
+  const [rivalLine, rivalMark] = (rivalAt.cite ?? '').split('~')[0].split('.')
+  await toImportLine()
+  const importAt = await citedNow()
+  const [importLine, importMark] = (importAt.cite ?? '').split('~')[0].split('.')
+  check('the address names rival’s call and the import by line and fingerprint, each its own', /\brival\(/.test(rivalAt.at) && /^\s*\d+\s*import\b/.test(importAt.at) && /^\d+$/.test(rivalLine) && /^[0-9a-z]{4}$/.test(rivalMark ?? '') && /^[0-9a-z]{4}$/.test(importMark ?? '') && rivalMark !== importMark, JSON.stringify({ rivalAt, importAt }))
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    const tag = label.replace('%', 'pct')
+    // Made when rival's call stood 37 lines higher and later in the list: it opens rival's call where it stands now.
+    const moved = `${Number(rivalLine) + 37}.${rivalMark}`
+    await open(`${rivalModel}&cite=${moved}~-`)
+    await settled()
+    const found = await citedNow()
+    await shot(`20-cite-moved-${tag}`)
+    check(`${label}: a link to rival’s call made before the line moved opens rival’s call, not the import, says nothing changed, and the address names where it stands now`, found.at === rivalAt.at && found.where === rivalAt.where && !found.changed && found.cite === rivalAt.cite, JSON.stringify(found))
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await settled()
+    const again = await citedNow()
+    check(`${label}: a reload of it shows rival’s call again`, again.at === rivalAt.at && !again.changed, JSON.stringify(again))
+    // The import named by what it says opens the import, wherever the list now puts it.
+    await open(`${rivalModel}&cite=${importLine}.${importMark}~-`)
+    await settled()
+    const imp = await citedNow()
+    check(`${label}: a link to the import opens the import, at its own place in the list`, imp.at === importAt.at && imp.of === importAt.of && !imp.changed, JSON.stringify(imp))
+    // A line no citation says any more: said, the first shown in its place, the link's own words kept.
+    const lost = `${rivalLine}.zzzz`
+    await open(`${rivalModel}&cite=${lost}~-`)
+    await settled()
+    const gone = await citedNow()
+    await shot(`20-cite-changed-${tag}`)
+    const noteShows = await page.evaluate(() => { const n = document.querySelector('.wire .w-near .w-changed'); if (!n) return false; const r = n.getBoundingClientRect(); return r.width > 0 && r.top >= 0 && r.bottom <= innerHeight })
+    check(`${label}: a link whose line says something else now says its evidence changed, shows the first citation, and keeps its words`, /has changed since it was made/.test(gone.changed ?? '') && new RegExp(`line ${rivalLine} then`).test(gone.changed ?? '') && noteShows && gone.at === rivalAt.at && gone.cite === `${lost}~-`, JSON.stringify({ gone, noteShows }))
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await settled()
+    const goneAgain = await citedNow()
+    check(`${label}: a reload says so again`, /has changed/.test(goneAgain.changed ?? '') && goneAgain.cite === `${lost}~-`, JSON.stringify(goneAgain))
+    // Stepping to another citation is the reader's own pick: the note goes and the address names that line.
+    await page.click('.wire .w-near .w-cites button:last-child')
+    await settled()
+    const stepped = await citedNow()
+    check(`${label}: stepping on drops the note and names the line shown`, !stepped.changed && /^\d+\.[0-9a-z]{4}~-$/.test(stepped.cite ?? '') && stepped.cite !== `${lost}~-`, JSON.stringify(stepped))
   }
   await page.setViewport({ width: 1440, height: 900 })
 
@@ -585,7 +653,7 @@ try {
   const shown = r => !r.open && r.routeIn && r.ends.every(e => e.itself && e.named && e.share >= 0.9) && r.titles.every(t => r.arrow.includes(t))
   for (const [label, vp] of [['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['desktop', { width: 1440, height: 900 }]]) {
     await page.setViewport(vp)
-    await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.controls~viewer.investigations&call=viewer.controls.install~viewer.investigations.rank~code&cite=2~1')
+    await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.controls~viewer.investigations&call=viewer.controls.install~viewer.investigations.rank~code')
     await landed()
     await page.click('.wire .w-close')
     await sleep(700); await landed()

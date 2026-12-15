@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
-import { chosenOf, citeFromWords, citeWords, declLine, endOf, matchNames, nameList, provenanceOf, provenanceWords, resolveUse, strands } from './wire'
+import { chosenOf, citeFromWords, citeKey, citeWords, declLine, findCite, lineMark, endOf, matchNames, nameList, provenanceOf, provenanceWords, resolveUse, strands, type CiteKey } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -166,32 +166,67 @@ describe('declLine', () => {
 })
 
 describe('the citation in the address', () => {
-  const P = (near: number, far: number, name: string | null = null) => ({ near, far, name })
-  it('says nothing for the first of each side and no name, and counts from 1 as the panes do', () => {
-    expect(citeWords(P(0, 0))).toBeNull()
-    expect(citeWords(P(4, 0))).toBe('5~1')
-    expect(citeWords(P(0, 11))).toBe('1~12')
+  const K = (line: number, mark: string | null = null): CiteKey => ({ line, mark })
+  const P = (near: CiteKey | null, far: CiteKey | null, name: string | null = null) => ({ near, far, name })
+  it('names each side by its line and what it says, - for a side that names none, and nothing for nothing', () => {
+    expect(citeWords(P(null, null))).toBeNull()
+    expect(citeWords(P(K(118, 'k3f9'), null))).toBe('118.k3f9~-')
+    expect(citeWords(P(null, K(7, '0a0z')))).toBe('-~7.0a0z')
+    expect(citeWords(P(K(5), K(1, 'abcd')))).toBe('5~1.abcd')
   })
-  it('adds the chosen name, on the first citations too', () => {
-    expect(citeWords(P(0, 0, 'ChangeItem'))).toBe('1~1~ChangeItem')
-    expect(citeWords(P(6, 0, 'clientParts'))).toBe('7~1~clientParts')
+  it('adds the chosen name, on a call whose lines name nothing too', () => {
+    expect(citeWords(P(null, null, 'ChangeItem'))).toBe('-~-~ChangeItem')
+    expect(citeWords(P(K(12, 'x7k2'), null, 'clientParts'))).toBe('12.x7k2~-~clientParts')
   })
-  it('reads back what it wrote, multi-digit, $ and non-ASCII names included', () => {
-    for (const p of [P(4, 0), P(0, 11), P(120, 9), P(0, 0, 'ChangeItem'), P(12, 3, '$state'), P(1, 0, 'größe'), P(0, 0, '名前')]) expect(citeFromWords(citeWords(p))).toEqual(p)
+  it('reads back what it wrote, multi-digit lines, $ and non-ASCII names included', () => {
+    for (const p of [P(K(1, 'aaaa'), null), P(null, K(9999999, 'zzzz')), P(K(120), K(9)), P(null, null, 'ChangeItem'), P(K(12, '0000'), K(3), '$state'), P(K(1, 'q1w2'), null, 'größe'), P(null, null, '名前')]) expect(citeFromWords(citeWords(p))).toEqual(p)
   })
-  it('reads anything else as the first of each, and no name', () => {
-    for (const w of [null, '', '0~0', '-3~2', 'x~y', '5', 'é~2', '9999999~1', '1~1~', '1~1~a b', '1~1~a.b', '1~1~<x>']) {
+  it('reads a side it cannot read as naming no line, and a name it cannot read as no name', () => {
+    for (const w of [null, '', '-~-', '0~0', '-3~2.abcd', 'x~y', 'é~2', '10000000~1', '1.ABCD~1', '1.abc~1', '1.abcde~1', '1~1~', '1~1~a b', '1~1~a.b', '1~1~<x>']) {
       const p = citeFromWords(w)
-      expect(p.near >= 0 && p.far >= 0).toBe(true)
       expect(p.name).toBeNull()
+      for (const k of [p.near, p.far]) if (k) expect(k.line).toBeGreaterThanOrEqual(1)
     }
-    expect(citeFromWords(null)).toEqual(P(0, 0))
-    expect(citeFromWords('0~0')).toEqual(P(0, 0))
-    expect(citeFromWords('-3~2')).toEqual(P(0, 1))
-    expect(citeFromWords('é~2')).toEqual(P(0, 1))
-    expect(citeFromWords('5')).toEqual(P(4, 0))
-    expect(citeFromWords('x~y~Mark')).toEqual(P(0, 0, 'Mark'))
+    expect(citeFromWords(null)).toEqual(P(null, null))
+    expect(citeFromWords('0~0')).toEqual(P(null, null))
+    expect(citeFromWords('-3~2.abcd')).toEqual(P(null, K(2, 'abcd')))
+    expect(citeFromWords('1.ABCD~1')).toEqual(P(null, K(1)))
+    expect(citeFromWords('10000000~3')).toEqual(P(null, K(3)))
+    expect(citeFromWords('5')).toEqual(P(K(5), null))
+    expect(citeFromWords('x~y~Mark')).toEqual(P(null, null, 'Mark'))
     expect(citeFromWords(`1~1~${'a'.repeat(121)}`).name).toBeNull()
+  })
+})
+
+describe('a cited line by what it says', () => {
+  const K = (line: number): CiteKey => ({ line, mark: null })
+  const at = (line: number, text: string | null) => ({ line, text })
+  it('fingerprints a line in four base-36 characters, its spacing aside, any script', () => {
+    for (const t of ['', 'x', 'const r = rival(t, i)', '  größe(名前)  ', 'a'.repeat(5000)]) expect(lineMark(t)).toMatch(/^[0-9a-z]{4}$/)
+    expect(lineMark('  const r =\trival(t, i) ')).toBe(lineMark('const r = rival(t, i)'))
+    expect(lineMark('const r = rival(t, i)')).not.toBe(lineMark('const r = rival(t, j)'))
+    expect(lineMark('größe(名前)')).not.toBe(lineMark('grosse(名前)'))
+  })
+  it('finds the line a link named after the citations were reordered and the line moved', () => {
+    const rival = 'const r = rival(t, i)', imp = "import { rival } from './rank'"
+    const key = citeKey(40, rival)
+    // Then: the import first, rival's call second (cite=40…). Now: rival's call first, moved down to line 52.
+    expect(findCite([at(52, rival), at(3, imp)], key)).toBe(0)
+    expect(findCite([at(3, imp), at(52, rival), at(90, '')], key)).toBe(1)
+  })
+  it('takes the nearest of several lines saying the same', () => {
+    const same = 'go(i)'
+    expect(findCite([at(10, same), at(44, same), at(100, same)], citeKey(50, same))).toBe(1)
+    expect(findCite([at(10, same), at(44, same)], citeKey(1, same))).toBe(0)
+  })
+  it('finds none once the line says something else, or there are no lines, or none could be read', () => {
+    expect(findCite([at(40, 'const r = rival(t, j)')], citeKey(40, 'const r = rival(t, i)'))).toBe(-1)
+    expect(findCite([], citeKey(1, 'x'))).toBe(-1)
+    expect(findCite([at(40, null)], citeKey(40, 'x'))).toBe(-1)
+  })
+  it('with no fingerprint, names the line at its number only', () => {
+    expect(findCite([at(7, null), at(40, 'y')], K(40))).toBe(1)
+    expect(findCite([at(7, null)], K(8))).toBe(-1)
   })
 })
 
