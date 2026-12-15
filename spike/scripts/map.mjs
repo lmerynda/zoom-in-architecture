@@ -35,6 +35,8 @@ export const VIA = ['HTTP', 'WebSocket', 'SSE', 'gRPC', 'GraphQL', 'TCP', 'UDP',
  * artifact instead (one writes a file the other fetches later) names it with `through`.
  */
 export const REQUEST = new Set(['HTTP', 'WebSocket', 'SSE', 'gRPC', 'GraphQL'])
+/** Marked lines that are other traffic than a request: what a request link should not cite. */
+const OTHER = new Set(['file', 'process', 'store'])
 /** The `via` a marked line reads like, to suggest in a warning; null when it does not say. */
 export function viaOf(hint) {
   const t = hint.text
@@ -229,7 +231,7 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
     if (!evidence.length && !NO_EVIDENCE.has(kindOf(l.from)) && !NO_EVIDENCE.has(kindOf(l.to))) errors.push(`link ${l.from} → ${l.to} needs evidence: file:line where the code makes the call`)
     // The viewer cannot read the repository, so each cited line travels with the model.
     // Evidence that no longer resolves (loose re-publish) is kept without code, so the viewer can say so.
-    const proof = [], reads = new Set(), files = []
+    const proof = [], reads = new Set(), astray = []
     for (const ev of evidence) {
       const m = String(ev).match(/^(.+?):(\d+)(?:-(\d+))?$/)
       const file = m && join(graph.repo, m[1])
@@ -244,7 +246,9 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
       for (let k = from; k <= to; k++) cited.add(`${m[1]}:${k}`)
       for (const h of hints ?? []) if (h.line >= from && h.line <= to && viaOf(h)) reads.add(viaOf(h))
       const marked = (hints ?? []).filter(h => h.line >= from && h.line <= to)
-      if (marked.some(h => h.kind === 'file') && !marked.some(h => h.kind === 'call' || h.kind === 'route')) files.push(String(ev))
+      // A line marked as other traffic (a file, a process, a store) and nothing a request is made or answered with.
+      const other = marked.find(h => OTHER.has(h.kind))
+      if (other && !marked.some(h => h.kind === 'call' || h.kind === 'route' || h.kind === 'socket')) astray.push({ ev: String(ev), kind: other.kind })
       if (hints && !atEnd(l.from, m[1]) && !atEnd(l.to, m[1]) && !nearEnd(l.from, m[1]) && !nearEnd(l.to, m[1])) warnings.push(`link ${l.from} → ${l.to}: evidence "${ev}" is in ${m[1]}, which is at neither end of the link`)
       else if (hints && !hints.some(h => h.line >= from && h.line <= to)) {
         // A line someone read and confirmed (a call through a wrapper the scanner does not mark)
@@ -260,7 +264,9 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
     // How it travels. A person using an app is not a protocol, so a link with an actor needs none.
     if (l.via == null && !NO_EVIDENCE.has(kindOf(l.from)) && !NO_EVIDENCE.has(kindOf(l.to))) warnings.push(`link ${l.from} → ${l.to} says no via, how it travels: one of ${VIA.join(', ')}${reads.size === 1 ? ` (its evidence reads like ${[...reads][0]})` : ''}`)
     // A request link shown as a call and its answer must cite them; a file written then read is a hand-off.
-    if (REQUEST.has(l.via) && l.through == null && files.length) warnings.push(`link ${l.from} → ${l.to} over ${l.via}: evidence "${files[0]}" touches a file, not a request or the handler that answers it; if one end writes what the other reads later, name it with through`)
+    for (const x of REQUEST.has(l.via) && l.through == null ? astray : []) warnings.push(x.kind === 'file'
+      ? `link ${l.from} → ${l.to} over ${l.via}: evidence "${x.ev}" touches a file, not a request or the handler that answers it; if one end writes what the other reads later, name it with through`
+      : `link ${l.from} → ${l.to} over ${l.via}: evidence "${x.ev}" is a ${x.kind} line, not a request or the handler that answers it`)
     relations.push({ source: a, target: b, title: l.title ?? '', kind: 'runtime', ...(VIA.includes(l.via) ? { via: l.via } : {}), ...(typeof l.through === 'string' && l.through.trim() ? { through: l.through.trim() } : {}), evidence: proof })
   }
   for (const n of nodes.values()) if (byNode.has(n.id) && [...nodes.keys()].some(k => parentOf(k) === n.id)) warnings.push(`node "${n.id}" has child nodes and also holds ${byNode.get(n.id).length} files; move them into a child`)
