@@ -23,7 +23,7 @@ import { Reader } from './reader'
 import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './render'
 import { synthetic } from './synthetic'
 import { citeFromWords, citeWords, WireView, type WireState } from './wire'
-import type { ProblemPlace, RankPlace } from './controls/logic'
+import { sameWire, type ProblemPlace, type RankPlace, type ReadPlace, type View } from './controls/logic'
 import { demoWire, demoWords, startPart, wentOn, type Bearing, type Demo } from './coach'
 import './endpoints.css'
 import './wire.css'
@@ -776,22 +776,36 @@ async function main() {
   }
   /** Where a card's own code starts: the part of the file it stands for, else its first line. */
   const startOf = (i: number) => Number(tree.els[i].metadata?.span?.split('-')[0]) || 1
-  /** The file being read and its line, while its card is the selection or the place you are in. */
-  let reading: { id: string; line: number } | null = null
   const reader = new Reader()
-  reader.onLine = line => { if (reading) reading.line = line }
   /** Where a file read in place was opened from: the camera to return to, and its card. */
   let readFrom: { i: number; cam: [number, number, number] } | null = null
+  /** What opened the reader (a Read file, Read code, a row): putting it down returns focus there. */
+  let readOpener: HTMLElement | null = null
+  /**
+   * The history entry that is the reader's, -1 when there is none (it came with a jump, or a link
+   * opened the visit). The reader is a place: Back closes it, and putting it down (Back to
+   * map, Esc) goes back off that entry the same way, so Back after it does not open it again.
+   */
+  let readEntry = -1
   // Closed, the panels it hid come back (a phone's sheet): what the reader asked to see is framed for
   // them. Read in place, the map returns exactly where it was, the line last read where the reader left it.
-  reader.onClose = at => {
-    reading = null; document.body.classList.remove('reading'); $('stage').inert = false
-    const from = readFrom
-    readFrom = null
+  reader.onClose = (at, how, path) => {
+    document.body.classList.remove('reading'); $('stage').inert = false
+    const from = how === 'away' ? null : readFrom, opener = readOpener, entry = readEntry
+    readFrom = null; readOpener = null; readEntry = -1
     code.press(0)
-    // Read from a followed wire: back to its code, as it was.
-    if (wire.isOpen) { wire.root.querySelector<HTMLElement>('.w-read:not([hidden])')?.focus({ preventScroll: true }); return }
-    app.canvas.focus({ preventScroll: true })
+    if (how === 'dismiss' && entry >= 0 && places.k === entry) places.back()
+    // Put down where opening it added no place (it came with a jump or a link): the address stops naming the file.
+    else if (how === 'dismiss') places.update(controls.view())
+    // Back where it was opened (left for another place, focus goes there): a followed wire's Read file
+    // for the file read, by Back and Forward too; else the control that opened it; else the map.
+    if (how !== 'away') {
+      const panes = wire.isOpen ? [...wire.root.querySelectorAll<HTMLElement>('.w-pane')] : []
+      const cited = panes.find(p => p.querySelector('.w-where')?.textContent?.startsWith(`${path}:`))?.querySelector<HTMLElement>('.w-read:not([hidden])')
+      const back = cited ?? (opener?.isConnected && opener.checkVisibility() ? opener : null) ?? (wire.isOpen ? wire.root.querySelector<HTMLElement>('.w-read:not([hidden])') : app.canvas)
+      back?.focus({ preventScroll: true })
+    }
+    if (wire.isOpen) return
     requestAnimationFrame(() => {
       refit()
       if (!from) return
@@ -803,14 +817,31 @@ async function main() {
     })
   }
   /**
+   * The reader has opened: by the reader's own hand (not a link, nor the browser's Back or Forward)
+   * it is a new place, unless it came with a jump that made one already. `before`: the view it opened over.
+   */
+  const readerOpened = (before: View, opener: Element | null, restoring: boolean, jumped: boolean) => {
+    document.body.classList.add('reading')
+    // Opened by Back or Forward (or a link), the current entry is the reader's own: putting it down leaves it all the same.
+    if (restoring) { readEntry = places.k > 0 ? places.k : -1; return }
+    readOpener = opener instanceof HTMLElement && opener !== document.body && !opener.closest('.reader') ? opener : readOpener
+    if (jumped) { readEntry = -1; return }
+    const k = places.k
+    places.record(before, controls.view())
+    readEntry = places.k > k ? places.k : -1
+  }
+  /**
    * Reads card i's file at a line: the card is selected and framed among its neighbours, and its
    * code opens over the map in one scrolling column. Double-click, Enter, Read code and a cited
    * line all come here. Offered on the map (`here`: the caption names it), it is read in place: the
    * camera stays, the reader grows out of the reading column, and closing returns to that camera.
+   * `restoring`: a link or the browser's Back or Forward opens it, and the place is already theirs.
    */
-  const openCode = async (i: number, line: number, here: Offer | null, overWire = false) => {
+  const openCode = async (i: number, line: number, here: Offer | null, overWire = false, restoring = false) => {
     const path = tree.els[i]?.metadata?.path
     if (i <= 0 || !path) return
+    const before = controls.view(), opener = document.activeElement
+    let jumped = false
     code.press(0)
     if (here) {
       readFrom = { i, cam: [cam.x, cam.y, cam.z] }
@@ -818,15 +849,13 @@ async function main() {
       // Where the panel is a sheet over the map, selecting would cover the code being read.
       if (renderer.selected !== i && innerWidth >= 1100) select(i)
     // From a followed wire the reader opens over it and the map stays as it was, so closing returns to the wire.
-    } else if (renderer.selected !== i && !overWire) controls.goSelect(i)
+    } else if (renderer.selected !== i && !overWire && !restoring) { controls.goSelect(i); jumped = true }
     // Fetching and preparing a big file takes a moment; say so at once.
     // The map under the reader takes no focus or keys while the code covers it.
     $('stage').inert = true
     const slow = setTimeout(() => controls.toast.show(`Opening ${path.split('/').pop()}:${line}`), 400)
     const src = await code.prepared(i)
     clearTimeout(slow)
-    reading = { id: tree.els[i].id, line }
-    document.body.classList.add('reading')
     // "← back to POST /market/{id}/buy" goes to the endpoint it names, selected; Close and Esc stay on the file.
     // Resolved by id when pressed: a live update may have renumbered the cards meanwhile.
     const fileId = tree.els[i].id
@@ -838,7 +867,28 @@ async function main() {
     // The column's place in screen px, as the reader measures itself.
     const c = app.canvas.getBoundingClientRect(), at = here?.at ?? null
     const from = at && { y: at.y + c.top, x: at.x + c.left, box: { x0: at.box.x0 + c.left, y0: at.box.y0 + c.top, x1: at.box.x1 + c.left, y1: at.box.y1 + c.top } }
-    reader.open(path, tree.els[i].title, tree.els[tree.parent[i]].title, line, src, () => void openCode(i, line, null, overWire), from)
+    reader.open(path, tree.els[i].title, tree.els[tree.parent[i]].title, line, src, () => void openCode(i, line, null, overWire, true), from)
+    readerOpened(before, opener, restoring, jumped)
+  }
+  /** Reads a cited file from a followed wire: its card's code, or a file the map shows nowhere from its uploaded source. */
+  const readCited = (path: string, line: number, restoring = false) => {
+    const e = wire.ends, j = cardOf(path, e ? e[0] : renderer.selected)
+    if (j > 0) return void openCode(j, line, null, true, restoring)
+    // A cited file the map shows nowhere (the dev server's route): read from its uploaded source all the same.
+    const before = controls.view(), opener = document.activeElement
+    void wireLines(path).then(src => {
+      if (!src) return controls.toast.show(`The source of ${path} was not uploaded`)
+      $('stage').inert = true
+      reader.onBack = () => {}
+      reader.open(path, path.split('/').pop()!, path.split('/').slice(-2, -1)[0] ?? '', line, { lines: splitLines(src.text), html: src.html, cited: new Map([[line, []]]), marks: new Map() }, () => {}, null)
+      readerOpened(before, opener, restoring, false)
+    })
+  }
+  /** The reader as a place names it (history): open that file at its line, or close it, recording nothing. */
+  const restoreRead = (r: ReadPlace | null) => {
+    if (!r) return reader.close('history')
+    if (reader.reading?.path === r.path) return
+    readCited(r.path, r.line, true)
   }
   /** A file's lines as markup for the wire view: the card's prepared lines when the map shows it, else coloured here. */
   const wireLines = async (path: string) => {
@@ -861,18 +911,7 @@ async function main() {
     },
     rectOf: i => { const s = $('stage').getBoundingClientRect(), r = renderer.screenRectOf(i); return [s.left + r[0], s.top + r[1], r[2], r[3]] },
     lines: wireLines,
-    read: (path, line) => {
-      const e = wire.ends, j = cardOf(path, e ? e[0] : -1)
-      if (j > 0) return void openCode(j, line, null, true)
-      // A cited file the map shows nowhere (the dev server's route): read from its uploaded source all the same.
-      void wireLines(path).then(src => {
-        if (!src) return controls.toast.show(`The source of ${path} was not uploaded`)
-        $('stage').inert = true
-        document.body.classList.add('reading')
-        reader.onBack = () => {}
-        reader.open(path, path.split('/').pop()!, path.split('/').slice(-2, -1)[0] ?? '', line, { lines: splitLines(src.text), html: src.html, cited: new Map([[line, []]]), marks: new Map() }, () => {}, null)
-      })
-    },
+    read: (path, line) => readCited(path, line),
     go: j => { wire.close(false); controls.goSelect(j) },
     onChange: (from, to) => { const v = controls.view(); places.record({ ...v, wire: from }, { ...v, wire: to }); coachStep(to) },
     onCite: () => places.update(controls.view()),
@@ -910,6 +949,8 @@ async function main() {
   /** A place's followed arrow, set back: the arrow in the panel and its wire, or folded up when the place has none. */
   const restoreWire = (w: WireState | null) => {
     if (!w) return wire.close(false)
+    // The wire as it stands already (Back off the reader over it): left as it is, its focus and scroll kept.
+    if (wire.isOpen && !wire.root.classList.contains('closing') && sameWire(wire.state, w)) return
     const s = tree.byId.get(w.s) ?? -1, t = tree.byId.get(w.t) ?? -1
     if (s < 0 || t < 0) return
     pickEdge({ s, t }, { rels: relationsAcross(tree, s, t) })
@@ -937,7 +978,7 @@ async function main() {
     void (o?.i === i ? openCode(i, o.line, o) : openCode(i, startOf(i), null))
   }
   // A cited line's glyph opens the arrow it is evidence for; where the reader hides the panel, it closes first.
-  const cite = (x: Cite) => { if (reader.isOpen && innerWidth < 1100) reader.close(); actions.inspect(x.s, x.t) }
+  const cite = (x: Cite) => { actions.inspect(x.s, x.t); if (reader.isOpen && innerWidth < 1100) reader.close('away') }
   code.onRead = read
   code.onCite = cite
   reader.onCite = cite
@@ -1627,10 +1668,8 @@ async function main() {
   }).observe(details)
 
   const places = new Places(v => {
-    const r = reading && (v.selected === reading.id || v.here === reading.id) ? reading : null
-    const path = r ? tree.els[tree.byId.get(r.id) ?? 0]?.metadata?.path : null
     // The request carried from the Requests view stays in the other views' address; Requests names its own.
-    return { at: v.selected, in: v.here, file: path, line: r?.line, lens: renderer.lens?.name ?? null, req: view === 'requests' ? null : undefined, ...wireWords(v.wire ?? null), problem: v.problem?.key ?? null, whatif: v.problem?.whatIf, rank: v.rank }
+    return { at: v.selected, in: v.here, file: v.read?.path, line: v.read?.line, lens: renderer.lens?.name ?? null, req: view === 'requests' ? null : undefined, ...wireWords(v.wire ?? null), problem: v.problem?.key ?? null, whatif: v.problem?.whatIf, rank: v.rank }
   }, () => cam.w)
   const overview = new Overview(cam, { tree: () => tree, here: () => renderer.breadcrumb().at(-1) ?? 0, frame: i => frameNow(i), now, blocked: () => reader.isOpen || wire.isOpen })
   controls = installControls({
@@ -1638,7 +1677,7 @@ async function main() {
     // One layer at a time: the reader, then a followed wire a step at a time.
     // then an investigation preview or journey.
     closeTop: () => { if (reader.isOpen) { reader.close(); return true } return wire.back() || inv.escape() },
-    wireState: () => wire.state, restoreWire, problemState, restoreProblem: p => restoreProblem(p, false), leaveJourney: () => inv.leave(),
+    wireState: () => wire.state, restoreWire, readState: () => reader.reading, restoreRead, problemState, restoreProblem: p => restoreProblem(p, false), leaveJourney: () => inv.leave(),
     rankState: () => (coupling ? inv.rankPlace() : null), restoreRank: r => restoreRank(r, false),
     api: () => surface.api, requests: view === 'requests', endpoint: id => openEndpoint(id), list: f => showApi(f), showFeature,
   })
@@ -1764,15 +1803,18 @@ async function main() {
     // Back from another view with the Requests card left (`req`): that card, when it shows the file or stands for it (an endpoint, its response).
     const left = view === 'requests' ? tree.byId.get(q.get('req') ?? '') ?? -1 : -1
     const leftOk = left > 0 && !!file && (tree.els[left].metadata?.path === file || (!tree.els[left].metadata?.path && requestOf(left) > 0 && tree.children[requestOf(left)].some(k => stepRole(tree.els[k]) === 'step' && tree.els[k].metadata?.path === file)))
-    const target = at > 0 ? at : leftOk ? left : file ? cardOf(file, left > 0 ? left : inside) : -1
+    // An arrow being followed, with its call open, as the link names it: a file named with it is read over it, selecting nothing.
+    const w = wireFromWords(q.get('wire'), q.get('call'), q.get('cite'))
+    const target = at > 0 ? at : leftOk ? left : file && !w ? cardOf(file, left > 0 ? left : inside) : -1
     // Selected first, so the frame leaves room for the panel it opens.
     if (target > 0) select(target)
     const framed = inside > 0 ? inside : target
     if (framed > 0) setFrame(framed)
-    if (target > 0 && file && line) void openCode(target, line, null)
-    // An arrow being followed, with its call open, as the link names it.
-    const w = wireFromWords(q.get('wire'), q.get('call'), q.get('cite'))
+    // The file read where the link was taken, over the selection (its own card, or the card it is in).
+    const readCard = !file || !line || w ? -1 : target > 0 && tree.els[target].metadata?.path === file ? target : cardOf(file, target > 0 ? target : inside)
+    if (readCard > 0) void openCode(readCard, line, null, false, true)
     if (w) restoreWire(w)
+    if (w && file && line) readCited(file, line, true)
     // An open problem, with its what-if when the link says so.
     const named = q.get('problem')
     if (named) restoreProblem({ key: named, whatIf: q.get('whatif') === '1' }, !w)

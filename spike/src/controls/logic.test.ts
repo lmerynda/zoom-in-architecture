@@ -25,6 +25,17 @@ describe('same', () => {
     expect(same({ x: 0, y: 0, z: 1, selected: 'a', rank: 'compare' }, { x: 0, y: 0, z: 1, selected: 'a', rank: 'why' }, 1000)).toBe(false)
     expect(same({ x: 0, y: 0, z: 1, selected: 'a', rank: null }, { x: 0, y: 0, z: 1, selected: 'a' }, 1000)).toBe(true)
   })
+  it('reads a file opened in the reader as a place of its own, whichever line it is scrolled to', () => {
+    const v = { x: 0, y: 0, z: 1, selected: null }
+    // Opening the reader where you stand is a place Back returns from; another file is another place.
+    expect(same(v, { ...v, read: { path: 'src/leaf.ts', line: 37 } }, 1000)).toBe(false)
+    expect(same({ ...v, read: { path: 'src/leaf.ts', line: 1 } }, { ...v, read: { path: 'src/wire.ts', line: 1 } }, 1000)).toBe(false)
+    // Scrolling the file is the same place; no file read is none, however it is said.
+    expect(same({ ...v, read: { path: 'src/leaf.ts', line: 1 } }, { ...v, read: { path: 'src/leaf.ts', line: 900 } }, 1000)).toBe(true)
+    expect(same({ ...v, read: null }, v, 1000)).toBe(true)
+    // Non-ASCII paths compare as written.
+    expect(same({ ...v, read: { path: 'src/ünï.ts', line: 2 } }, { ...v, read: { path: 'src/ünï.ts', line: 3 } }, 1000)).toBe(true)
+  })
 })
 
 describe('fuzzy', () => {

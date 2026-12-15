@@ -7,6 +7,9 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') 
 
 import { READ_LH, type Cite, type Offer } from './code'
 
+/** How the reader closed: put down (Back to map, Esc), left for another place, or by the browser's Back or Forward. */
+export type CloseHow = 'dismiss' | 'away' | 'history'
+
 /** A prepared file, as the code view keeps it. */
 export interface Source { lines: string[]; html: string[]; cited: Map<number, Cite[]>; marks: Map<number, string[]> }
 
@@ -41,10 +44,12 @@ export class Reader {
   /** Where the last press on the rail went down, in client px. */
   private pressY: number | null = null
   private total = 0
-  /** Called with the line at the top as the reader scrolls, and with 0 when it closes. */
-  onLine: (line: number) => void = () => {}
-  /** Closed, with the line named and the screen y of its top, so the map can show that line there. */
-  onClose: (at: { line: number; y: number } | null) => void = () => {}
+  /**
+   * Closed, with the line named and the screen y of its top, so the map can show that line there, and
+   * how: put down by the reader (Back to map, Esc), left for another place (back to the parent, a
+   * cited arrow), or by the browser moving to a place where it is not open; and the file it held.
+   */
+  onClose: (at: { line: number; y: number } | null, how: CloseHow, path: string) => void = () => {}
   /** The "← back to <parent>" button: after closing, go to the card it names. */
   onBack: () => void = () => {}
   /** A cited line's glyph: open the arrow it is evidence for. */
@@ -67,7 +72,8 @@ export class Reader {
       const c = g && this.cites.get(Number(g.dataset.line))?.[Number(g.dataset.k)]
       if (c) this.onCite(c)
     })
-    this.backBtn.onclick = () => { this.close(); this.onBack() }
+    // The parent is gone to first, so the place left is this file, read: Back returns to it.
+    this.backBtn.onclick = () => { this.onBack(); this.close('away') }
     this.copy.onclick = () => {
       void navigator.clipboard?.writeText(`${this.path}:${this.line}`).then(() => {
         this.copy.textContent = 'Copied'
@@ -127,7 +133,7 @@ export class Reader {
   private expect = 0
   private line = 1
   private lineAt() { return Math.max(1, Math.min(this.total, Math.floor((this.scroller.scrollTop + this.scroller.clientHeight / 3) / LINE_PX) + 1)) }
-  private name(n: number) { this.line = n; this.setWhere(this.path, n); this.onLine(n) }
+  private name(n: number) { this.line = n; this.setWhere(this.path, n) }
   /** The file and line open now, or null when the reader is closed. */
   get reading(): { path: string; line: number } | null { return this.isOpen ? { path: this.path, line: this.line } : null }
   /**
@@ -270,7 +276,7 @@ export class Reader {
     this.name(k)
   }
 
-  close() {
+  close(how: CloseHow = 'dismiss') {
     if (this.root.hidden) return
     const at = this.total ? { line: this.line, y: this.yOf(this.line) } : null
     this.root.hidden = true
@@ -279,7 +285,6 @@ export class Reader {
     this.quiet = undefined
     this.pre.replaceChildren()
     this.cites = new Map()
-    this.onLine(0)
-    this.onClose(at)
+    this.onClose(at, how, this.path)
   }
 }
