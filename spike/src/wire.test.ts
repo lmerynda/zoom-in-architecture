@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
-import { chosenOf, citeFromWords, citeWords, declLine, endOf, matchNames, nameList, provenanceOf, provenanceWords, resolveUse, strands } from './wire'
+import { chosenOf, citeFromWords, citeWords, declLine, endOf, matchNames, nameList, provenanceOf, provenanceWords, resolveUse, returnStrand, strands } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -241,5 +241,24 @@ describe('a far end’s names to choose from', () => {
     expect(nameList(['a', 'b', 'c', 'd'])).toBe('a, b, c, d')
     expect(nameList(names)).toBe('9 of the names it imports')
     expect(nameList(Array.from({ length: 18 }, (_, j) => `n${j}`))).toBe('18 of the names it imports')
+  })
+})
+
+describe('returnStrand', () => {
+  const list = (s: number, t: number) => ({ s, t, call: null })
+  it('returns to the call just left when its list comes back', () => {
+    expect(returnStrand({ s: 3, t: 9, call: 6 }, list(3, 9))).toBe(6)
+    expect(returnStrand({ s: 3, t: 9, call: 0 }, list(3, 9))).toBe(0)
+    expect(returnStrand({ s: 3, t: 9, call: 12 }, list(3, 9))).toBe(12)
+  })
+  it('starts a fresh list at its first strand', () => {
+    expect(returnStrand(null, list(3, 9))).toBeNull()
+    expect(returnStrand(list(3, 9), list(3, 9))).toBeNull()
+    expect(returnStrand({ s: 3, t: 8, call: 6 }, list(3, 9))).toBeNull()
+    expect(returnStrand({ s: 9, t: 3, call: 6 }, list(3, 9))).toBeNull()
+  })
+  it('has no strand to return to while a call is open', () => {
+    expect(returnStrand({ s: 3, t: 9, call: null }, { s: 3, t: 9, call: 6 })).toBeNull()
+    expect(returnStrand({ s: 3, t: 9, call: 5 }, { s: 3, t: 9, call: 6 })).toBeNull()
   })
 })

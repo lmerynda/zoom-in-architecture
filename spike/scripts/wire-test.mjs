@@ -632,6 +632,32 @@ try {
   }
   await page.setViewport({ width: 1440, height: 900 })
 
+  // Back from a call deep in a long list (the cycle's seventh, stepRole) returns focus to its own
+  // strand, the list scrolled where it was left (or, where the frame came back shorter, just enough to
+  // show it), not to the first at the top. At 200% and on a desktop.
+  for (const [label, vp] of [['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['desktop', { width: 1440, height: 900 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&in=viewer&wire=viewer.shell~viewer.controls&problem=cycle~viewer.controls~viewer.shell&whatif=1')
+    await page.waitForFunction(() => document.activeElement?.matches('.wire .w-strand'), { timeout: 10000 })
+    for (let k = 0; k < 6; k++) { await page.keyboard.press('ArrowDown'); await sleep(60) }
+    const where = () => page.evaluate(() => {
+      const a = document.activeElement, r = a.getBoundingClientRect(), boxes = [...document.querySelectorAll('.wire .w-body, .wire .w-strands')].map(e => e.getBoundingClientRect())
+      return { at: [...document.querySelectorAll('.wire .w-strand')].indexOf(a), title: a.querySelector('b')?.textContent, shown: boxes.every(b => r.top >= b.top - 1 && r.bottom <= b.bottom + 1), scroll: [...document.querySelectorAll('.wire .w-body, .wire .w-strands')].map(e => e.scrollTop), room: [...document.querySelectorAll('.wire .w-body, .wire .w-strands')].map(e => e.clientHeight) }
+    })
+    const before = await where()
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => document.querySelector('.wire .w-body.paired'), { timeout: 10000 })
+    await sleep(500)
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => document.querySelector('.wire .w-body.split'), { timeout: 10000 })
+    await sleep(500)
+    const after = await where()
+    await shot(`strand-back-${label.replace('%', '')}`)
+    check(`at ${label} Esc from the seventh call returns focus to its strand, in view, the list scrolled as it was or just enough to show it`,
+      before.at === 6 && before.title === 'stepRole' && after.at === 6 && after.title === 'stepRole' && after.shown && after.scroll.every((y, k) => Math.abs(y - before.scroll[k]) <= 2 || after.room[k] < before.room[k]), JSON.stringify({ before, after }))
+  }
+  await page.setViewport({ width: 1440, height: 900 })
+
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {
   await browser.close()
