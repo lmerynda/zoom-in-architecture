@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
-import { chosenOf, citeFromWords, citeWords, declLine, endOf, matchNames, nameList, provenanceOf, provenanceWords, resolveUse, strands } from './wire'
+import { relWord } from './model'
+import { chosenOf, citeFromWords, citeWords, declLine, endOf, endWord, matchNames, nameList, provenanceOf, provenanceWords, publishedRows, resolveUse, strands, travel } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -12,8 +13,8 @@ const model: ModelJson = {
   relations: [
     // The call and the route that answers it; the route is in a file the map shows nowhere.
     { source: 'web.code', target: 'api.store', title: 'reads source (/source)', kind: 'runtime', via: 'HTTP', evidence: [{ at: 'web/code.ts:230', line: 230, code: 'fetch(`/source`)' }, { at: 'server/config.ts:107', line: 107, code: "use('/source')" }] },
-    // Both ends cited, the far end's line in its own card, listed first.
-    { source: 'api.store', target: 'web.main', title: 'keeps models', kind: 'runtime', via: 'HTTP', seen: 3, seenOf: 'requests', evidence: [{ at: 'web/main.ts:61', line: 61, code: 'fetch(models)' }, { at: 'api/store.mjs:39', line: 39, code: 'writeAtomic(…)' }] },
+    // A hand-off: the store writes the models the page fetches later, both ends cited, more lines than the call.
+    { source: 'api.store', target: 'web.main', title: 'keeps models', kind: 'runtime', via: 'HTTP', through: 'models/*.json', seen: 3, seenOf: 'requests', evidence: [{ at: 'web/main.ts:61', line: 61, code: 'fetch(models)' }, { at: 'api/store.mjs:39', line: 39, code: 'writeAtomic(…)' }, { at: 'api/store.mjs:52', line: 52, code: 'writeAtomic(index)' }] },
     // Its title lists the first few names; `names` holds them all.
     { source: 'web.main', target: 'api.types', title: 'Model, Ünïcode, Kind +1', kind: 'code', names: ['Model', 'Ünïcode', 'Kind', 'helper'], lines: [3, 40] },
   ],
@@ -34,7 +35,7 @@ describe('strands', () => {
 
   it('splits cited lines by the end they are in, whatever order the evidence lists them', () => {
     const keeps = list.find(x => x.title === 'keeps models')!
-    expect(keeps.near.map(c => `${c.path}:${c.line}`)).toEqual(['api/store.mjs:39'])
+    expect(keeps.near.map(c => `${c.path}:${c.line}`)).toEqual(['api/store.mjs:39', 'api/store.mjs:52'])
     expect(keeps.far.map(c => `${c.path}:${c.line}`)).toEqual(['web/main.ts:61'])
   })
 
@@ -53,6 +54,60 @@ describe('strands', () => {
 
   it('carries nothing for an arrow with no relations', () => {
     expect(strands(tree, id('web'), id('api'), [])).toEqual([])
+  })
+})
+
+describe('a hand-off is not a call', () => {
+  const list = strands(tree, id('web'), id('api'), all)
+  const call = list.find(x => x.title.startsWith('reads'))!, keeps = list.find(x => x.title === 'keeps models')!
+
+  it('lists the call and what answers it before a hand-off cited on more lines', () => {
+    expect(list.map(x => x.title)).toEqual(['reads source (/source)', 'keeps models', 'Model, Ünïcode, Kind +1'])
+    expect(keeps.near.length + keeps.far.length).toBeGreaterThan(call.near.length + call.far.length)
+  })
+
+  it('says a hand-off’s ends as a writer and a reader, a call’s as a caller and what it reaches', () => {
+    expect(keeps.through).toBe('models/*.json')
+    expect([endWord(keeps, 'near'), endWord(keeps, 'far')]).toEqual(['Writes', 'Reads'])
+    expect([endWord(call, 'near'), endWord(call, 'far')]).toEqual(['Calls from', 'Reaches'])
+    expect(call.through).toBe('')
+  })
+
+  it('travels as what it passes on, then how it is read; a call as its transport', () => {
+    expect(travel(keeps)).toBe('models/*.json, read over HTTP')
+    expect(travel({ ...keeps, via: '' })).toBe('models/*.json')
+    expect(travel(call)).toBe('HTTP')
+    expect(travel({ ...call, via: '' })).toBe('call at runtime')
+  })
+
+  it('is named in a word apart from a call at runtime', () => {
+    expect(relWord(tree, keeps.k)).toBe('written, then read')
+    expect(relWord(tree, call.k)).toBe('call at runtime')
+  })
+
+  it('is no hand-off on a use in code, whatever the model says', () => {
+    const t = new Tree({ ...model, relations: [{ source: 'web.main', target: 'api.types', title: 'Model', kind: 'code', through: 'x.json', names: ['Model'] }] })
+    expect(t.relThrough).toEqual([''])
+  })
+})
+
+describe('publishedRows', () => {
+  it('numbers each published line from the cited one, the first marked', () => {
+    expect(publishedRows({ path: 'vite.config.ts', line: 107, code: "use('/source', (req, res) => {\n  const url = new URL(req.url)\n  res.end(text)" })).toEqual([
+      { n: 107, text: "use('/source', (req, res) => {", at: true }, { n: 108, text: '  const url = new URL(req.url)', at: false }, { n: 109, text: '  res.end(text)', at: false },
+    ])
+  })
+
+  it('leaves the cut-off note unnumbered, past line 9 into two digits', () => {
+    expect(publishedRows({ path: 'a.ts', line: 9, code: 'a\nb\n… 4 more lines' })).toEqual([{ n: 9, text: 'a', at: true }, { n: 10, text: 'b', at: false }, { n: 0, text: '… 4 more lines', at: false }])
+  })
+
+  it('shows one line, even an empty or unread one, as the cited line', () => {
+    expect(publishedRows({ path: 'a.ts', line: 1, code: 'ünï' })).toEqual([{ n: 1, text: 'ünï', at: true }])
+    expect(publishedRows({ path: 'a.ts', line: 3, code: '' })).toEqual([{ n: 3, text: '', at: true }])
+    expect(publishedRows({ path: 'a.ts', line: 3 })).toEqual([{ n: 3, text: '', at: true }])
+    // A line that only reads like the note, as the first line, is code.
+    expect(publishedRows({ path: 'a.ts', line: 3, code: '… 4 more lines' })).toEqual([{ n: 3, text: '… 4 more lines', at: true }])
   })
 })
 

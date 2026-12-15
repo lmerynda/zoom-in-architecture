@@ -18,10 +18,10 @@ export interface ModelDiff {
   viaChanged: number
 }
 
-/** Each relation by its ends and title, with its cited lines and how it travels. */
+/** Each relation by its ends and title, with its cited lines and how it travels (its `via`, and what a hand-off passes on). */
 const arrows = (t: Tree) => {
   const m = new Map<string, { ev: string; via: string }>()
-  for (let k = 0; k < t.rels.length; k += 2) m.set(`${t.els[t.rels[k]].id}>${t.els[t.rels[k + 1]].id}>${t.relTitles[k >> 1]}`, { ev: JSON.stringify(t.relEvidence[k >> 1] ?? []), via: t.relVia[k >> 1] })
+  for (let k = 0; k < t.rels.length; k += 2) m.set(`${t.els[t.rels[k]].id}>${t.els[t.rels[k + 1]].id}>${t.relTitles[k >> 1]}`, { ev: JSON.stringify(t.relEvidence[k >> 1] ?? []), via: `${t.relVia[k >> 1]}>${t.relThrough[k >> 1]}` })
   return m
 }
 

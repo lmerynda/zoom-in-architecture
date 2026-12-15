@@ -108,6 +108,28 @@ describe('buildModel', () => {
     ])
   })
 
+  it('carries what a hand-off passes on, and warns when a request link cites a file written instead of a request and its handler', () => {
+    // main.ts line 1 marked as the scanner marks a file write; a link from it over HTTP to the controller.
+    const g = structuredClone(graph)
+    g.files.find(f => f.path === 'web/src/main.ts').hints.push({ line: 1, kind: 'file', text: "writeFileSync('orders.json', text)" })
+    const link = extra => edit(m => { m.links.push({ from: 'web/src/main.ts', to: 'server/src/main/java/com/shop/orders/OrderController.java', title: 'orders.json', via: 'HTTP', evidence: ['web/src/main.ts:1', 'server/src/main/java/com/shop/orders/OrderController.java:11'], ...extra }) })
+    const run = m => buildModel(g, m, { name: 'shop' })
+    const call = run(link({}))
+    expect(call.errors).toEqual([])
+    expect(call.warnings).toEqual(['link web/src/main.ts → server/src/main/java/com/shop/orders/OrderController.java over HTTP: evidence "web/src/main.ts:1" touches a file, not a request or the handler that answers it; if one end writes what the other reads later, name it with through'])
+    expect(call.model.relations.find(x => x.title === 'orders.json').through).toBeUndefined()
+    // Named as a hand-off, it is one: no warning, and the model carries it, trimmed, in any script.
+    const hand = run(link({ through: ' bestellungen/*.json ' }))
+    expect([hand.errors, hand.warnings]).toEqual([[], []])
+    expect(hand.model.relations.find(x => x.title === 'orders.json').through).toBe('bestellungen/*.json')
+    // Not a request transport: a file line is what a File or a store link cites.
+    expect(run(link({ via: 'File' })).warnings).toEqual([])
+    // A through that names nothing is refused.
+    for (const bad of ['', '  ', 3]) expect(run(link({ through: bad })).errors).toEqual([`link web/src/main.ts → server/src/main/java/com/shop/orders/OrderController.java has through ${JSON.stringify(bad)}; name what one end writes and the other reads ("models/*.json")`])
+    // The polyglot map's real call cites its request and handler: never warned.
+    expect(build().warnings).toEqual([])
+  })
+
   it('reads the via a marked line suggests, through the scanner’s own marks, and says nothing when the line does not tell', () => {
     // Each line as the scanner marks it, then what it reads like.
     const v = line => { const [h] = hintsOf(line); return h ? `${h.kind} ${viaOf(h)}` : 'unmarked' }

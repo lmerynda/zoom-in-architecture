@@ -37,6 +37,12 @@ export interface RelationJson {
   kind?: RelKind
   /** How a runtime link travels (HTTP, JPA, WebSocket, …), from the map; said first on its arrow. */
   via?: string
+  /**
+   * On a runtime link that is a hand-off rather than a request and its answer: what the source end
+   * writes and the target end reads later ("models/*.json", a table, a topic). Its evidence is the
+   * line that writes and the line that reads; `via` says how the reader gets it.
+   */
+  through?: string
   /** Lines of the source's file that name what it uses there: why the relation exists. */
   lines?: number[]
   /** On a use in code: every name it imports, all of them (its title may list only the first few). */
@@ -109,7 +115,7 @@ export interface SiblingEdge {
  */
 export function relWord(tree: Tree, k: number): string {
   const kind = tree.relKind[k], origin = tree.relOrigin[k]
-  if (kind === 'runtime') return 'call at runtime'
+  if (kind === 'runtime') return tree.relThrough[k] ? 'written, then read' : 'call at runtime'
   if (origin === 'authored') return 'hand-written link'
   if (origin === 'mapped') return 'mapped link'
   return kind === 'types' ? 'type-only import' : 'use in code'
@@ -166,6 +172,8 @@ export class Tree {
   readonly relOrigin: RelOrigin[]
   /** Per relation: how it travels (a map link's `via`), '' when it does not say. */
   readonly relVia: string[]
+  /** Per relation: what a hand-off passes on (a map link's `through`), '' for a call and every other relation. */
+  readonly relThrough: string[]
   /**
    * Per relation: whether the trace could have seen it, so that unseen means not made in the tests.
    * The trace watches only the processes it ran, the top-level parts where some code ran in the tests
@@ -215,6 +223,7 @@ export class Tree {
     this.relTables = []
     this.relOrigin = []
     this.relVia = []
+    this.relThrough = []
     this.relTraceable = []
     this.traced = model.published?.traced ?? null
     const top = (i: number) => { while (this.depth[i] > 1) i = this.parent[i]; return i }
@@ -238,6 +247,7 @@ export class Tree {
       // The scanner links only files it read; a map link carries evidence or comes in a published map.
       this.relOrigin.push(r.origin === 'trace' ? 'trace' : kind !== 'runtime' && this.els[s].metadata?.path ? 'scanned' : r.evidence || model.published ? 'mapped' : 'authored')
       this.relVia.push(kind === 'runtime' ? r.via ?? '' : '')
+      this.relThrough.push(kind === 'runtime' ? r.through ?? '' : '')
       // The trace counts a call by the file that makes it: one drawn from a component, with no file,
       // could never be seen, so it is not judged either.
       this.relTraceable.push(kind === 'runtime' && ran.has(top(s)) && !!this.els[s].metadata?.path)
