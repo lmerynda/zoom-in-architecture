@@ -207,11 +207,18 @@ export function installControls(c: Ctx) {
 
   // --- Stepping through the details panel's rows without losing the selection.
   let cycle: { dir: 'out' | 'in'; list: number[]; k: number } | null = null
+  /**
+   * Where stepping began: the place and camera before the first ] or [. Stepping only looks (it
+   * records no place), so Enter going to the card stepped to leaves from here, and Back from there
+   * returns here, not to the framing the steps passed through on the way.
+   */
+  let stepFrom: View | null = null
   const cycleTarget = (dir: 'out' | 'in', step: number) => {
     const sel = renderer.selected
     if (sel <= 0) return toast.show('Select a card first: ] and [ step through what it uses and what uses it')
     const rows = c.rows(), list = dir === 'out' ? rows.uses : rows.usedBy
     if (!list.length) return toast.show(dir === 'out' ? `${tree.els[sel].title} uses nothing on this map` : `Nothing on this map uses ${tree.els[sel].title}`)
+    if (renderer.target <= 0) { settle(true); stepFrom = view() }
     cycle = cycle && cycle.dir === dir && cycle.list.join() === list.join() ? cycle : { dir, list, k: -1 }
     cycle.k = (cycle.k + step + list.length) % list.length
     const n = list[cycle.k]
@@ -222,7 +229,7 @@ export function installControls(c: Ctx) {
     c.showCards([sel, n])
     toast.show(`${dir === 'out' ? 'Uses' : 'Used by'} ${cycle.k + 1}/${list.length} · ${tree.els[n].title}`, 'Enter goes there')
   }
-  const clearTarget = () => { if (cycle) c.rows().mark(cycle.dir === 'out' ? 'uses' : 'usedBy', -1); renderer.target = -1; cycle = null }
+  const clearTarget = () => { if (cycle) c.rows().mark(cycle.dir === 'out' ? 'uses' : 'usedBy', -1); renderer.target = -1; cycle = null; stepFrom = null }
 
   // --- Search.
   const commands = (): Command[] => [
@@ -486,7 +493,16 @@ export function installControls(c: Ctx) {
     if (k === ']') return cycleTarget('out', e.shiftKey ? -1 : 1)
     if (k === '[') return cycleTarget('in', e.shiftKey ? -1 : 1)
     if (k === 'enter') {
-      if (renderer.target > 0) { const n = renderer.target; clearTarget(); return goSelect(n) }
+      if (renderer.target > 0) {
+        const n = renderer.target, from = stepFrom
+        clearTarget()
+        if (!from) return goSelect(n)
+        // Leaves from where stepping began (a hand move since is part of the look, not a place).
+        excursion = null
+        c.places.record(from)
+        c.select(n); c.fit(n); remember(n)
+        return
+      }
       // The caption on the code promises Enter reads the file it names: that file, before the selection.
       const offered = c.code.offer()
       if (offered) return c.read(offered.i)

@@ -613,6 +613,8 @@ async function main() {
   const measureHud = () => {
     // Both legends: the arrows' at the foot, the lens's under the bar.
     renderer.hud = ['stats', 'minimap', 'help', 'details', 'pinned', 'arrows', 'lens-legend', 'zoombar', 'thumb-back'].map(id => { const e = document.getElementById(id) ?? document.querySelector(`.${id}`); const r = e && !e.hidden ? e.getBoundingClientRect() : null; return r ? [r.x, r.y, r.width, r.height] : [0, 0, 0, 0] })
+    // Where a relation's pinned names may stand (render.ts drawSubject): clear of the bar, the panels and the minimap.
+    renderer.free = freeFrames()
   }
   cam.resize(app.screen.width, app.screen.height)
   setWhole()

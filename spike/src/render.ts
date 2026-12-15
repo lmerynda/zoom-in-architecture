@@ -1,5 +1,6 @@
 import { BitmapFont, BitmapText, BlurFilter, Container, Graphics, NineSliceSprite, Rectangle, Sprite, Texture, type Application } from 'pixi.js'
-import type { Camera } from './camera'
+import type { Camera, Frame } from './camera'
+import { pastLegible, PIN_PX, placePins, trimEnd, type Pin } from './subject'
 import { EdgeRouter } from './edges'
 import { CODE_W, codeBox, type CodeSlot } from './code'
 import { drawGlyph, formOf, glyphOf, GLYPHS, type Form, type Glyph } from './icons'
@@ -92,6 +93,10 @@ const MINI_B = 40
 const QUIET_MS = 140
 /** A container's interior expands over about 3 of these, in ms. */
 const REVEAL_TAU = 95
+/** How strongly the rest of the map's routes draw under a relation past legibility (drawSubject). */
+const RECEDE = 0.3
+/** The ring round a relation's end too small to outline, in px. */
+const RING = 7
 /** A followed arrow's one pulse, in ms. */
 const PULSE_MS = 520
 const REDUCED = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
@@ -238,6 +243,8 @@ export class Renderer {
   private strip: { x: number; y: number; w: number; bottom: number } | null = null
   private edgeG = new Graphics()
   private hotEdgeG = new Graphics()
+  /** A relation past legibility, drawn above every other route (drawSubject). */
+  private subjectG = new Graphics()
   private chipLayer = new Container()
   private views: (NodeView | undefined)[]
   private shown: number[] = []
@@ -336,7 +343,7 @@ export class Renderer {
       this.cardLayers.push(c); this.decor.push(g)
       this.stage.addChild(c, g)
     }
-    this.stage.addChild(this.edgeG, this.hotEdgeG, this.overlay, this.fxG, this.chipLayer)
+    this.stage.addChild(this.edgeG, this.hotEdgeG, this.overlay, this.subjectG, this.fxG, this.chipLayer)
     for (let d = 0; d <= tree.maxDepth; d++) { const c = new Container(); this.textLayers.push(c); this.stage.addChild(c) }
     this.stage.addChild(this.stripG, this.heldG, this.heldTexts)
   }
@@ -562,9 +569,14 @@ export class Renderer {
         for (const o of [v.title, v.title2, v.sub, v.desc, v.meta, v.icon]) if (o?.visible && o.y < s.bottom && o.y + o.height > s.y && o.x < s.x + s.w) o.visible = false
       }
     }
+    // A relation framed whole past legibility is the view's subject: the rest of the map recedes under it.
+    const subj = this.subjectNow(edges)
+    const recede = subj?.past ? RECEDE : 1
+    this.edgeG.alpha = this.hotEdgeG.alpha = this.overlay.alpha = recede
     this.drawEdges(edges, focus, st)
+    if (recede < 1) for (const l of this.labels) { l.bg.alpha *= recede; l.text.alpha *= recede }
     this.drawOutlines()
-    this.drawHoldTags()
+    this.drawSubject(subj)
     st.cpuMs = performance.now() - t0
     return st
   }
@@ -1635,14 +1647,14 @@ export class Renderer {
    * show them all at the zoom their containers open at: the containers holding them open as if
    * the view were `k` times closer (camera.ts frameAll's hold), so each is drawn as itself, named,
    * with the route between, and nothing else on the map opens sooner. It lasts while the subject
-   * does (the same arrow picked, the same card selected) and eases back to nothing after.
+   * does (the same arrow picked, the same card selected and stepped to) and eases back to nothing after.
    */
   set hold(h: { ends: number[]; k: number } | null) {
-    this.held = h && h.k > 1 ? { ...h, edge: this.edgeKey(), selected: this.selected } : null
+    this.held = h && h.k > 1 ? { ...h, edge: this.edgeKey(), selected: this.selected, target: this.target } : null
     if (this.held) this.holdEnds = this.held.ends
   }
   get hold(): { ends: number[]; k: number } | null { return this.held && { ends: this.held.ends, k: this.held.k } }
-  private held: { ends: number[]; k: number; edge: string; selected: number } | null = null
+  private held: { ends: number[]; k: number; edge: string; selected: number; target: number } | null = null
   /** The hold as drawn: eased toward the hold's k, and back to 1 once it is let go. */
   private holdK = 1
   private holdEnds: number[] = []
@@ -1650,7 +1662,7 @@ export class Renderer {
   private edgeKey() { return this.edge ? `${this.edge.s}>${this.edge.t}` : '' }
   private easeHold() {
     const h = this.held
-    if (h && (h.edge !== this.edgeKey() || h.selected !== this.selected || h.ends.some(e => e >= this.tree.parent.length))) this.held = null
+    if (h && (h.edge !== this.edgeKey() || h.selected !== this.selected || h.target !== this.target || h.ends.some(e => e >= this.tree.parent.length))) this.held = null
     const want = this.held?.k ?? 1, dt = this.time - this.holdAt
     this.holdAt = this.time
     // In log steps, so opening as if twice as close takes as long as half as close again.
@@ -1823,36 +1835,92 @@ export class Renderer {
     for (let j = k; j < this.labels.length; j++) this.labels[j].bg.visible = this.labels[j].text.visible = false
   }
 
+  /** The screen's free frames (main.ts freeFrames): where a relation's pinned names may stand. */
+  free: Frame[] = []
+  /** The relation drawn as the view's subject last frame, for checks: its ends, whether past legibility, its pinned names and its route on the screen. */
+  subject: { ends: [number, number]; past: boolean; pins: (Pin & { name: string; px: number })[]; route: number[] } | null = null
+
   /**
-   * An end of a held relation drawn too small to carry its name (cards far apart, a deep file on a
-   * phone) is outlined and named on a tag beside it, above it where there is room, so the view
-   * still says which two cards the arrow joins.
+   * The relation held as the view's subject (hold: two cards framed together however far apart),
+   * and whether it is past legibility (subject.ts): an end not carrying its own name at a readable
+   * size. Its direction is the drawn arrow's between the two.
    */
-  private drawHoldTags() {
-    let k = 0
-    if (this.holdK > 1) for (const e of this.holdEnds) {
-      const v = this.views[e]
-      if (this.stamp[e] !== this.frameNo || v?.title?.visible || v?.title2?.visible) continue
-      const [x, y, w, h] = this.screenRect(e)
-      if (x + w < 0 || y + h < 0 || x > this.cam.w || y > this.cam.h) continue
-      this.fxG.roundRect(x - 2, y - 2, w + 4, h + 4, 4).stroke({ width: 1.5, color: 0xffffff, alpha: 0.9 })
-      const tag = (this.tags[k] ??= this.makeChip())
-      const name = this.tree.els[e].title
-      if (tag.text.text !== name) tag.text.text = name
-      const px = 12, tw = tag.text.width / (tag.text.scale.x || 1) * (px / FONT_PX), cw = tw + 12, ch = px * 1.25 + 6
-      tag.text.scale.set(px / FONT_PX)
-      const above = y - ch - 4 >= SAFE.top
-      const tx = Math.max(SAFE.left, Math.min(this.cam.w - SAFE.right - cw, x + w / 2 - cw / 2)), ty = above ? y - ch - 4 : y + h + 4
-      tag.bg.position.set(tx, ty)
-      tag.bg.width = cw; tag.bg.height = ch
-      tag.bg.tint = 0x0f2533
-      tag.bg.alpha = 0.95
-      tag.text.tint = ICE
-      tag.text.position.set(tx + 6, ty + 3)
-      tag.text.alpha = 1
-      tag.bg.visible = tag.text.visible = true
-      k++
+  private subjectNow(edges: ShownEdge[]) {
+    const h = this.held
+    if (!h || h.ends.length !== 2) return null
+    const [a, b] = h.ends
+    const px = (i: number) => {
+      const v = this.views[i], t = v?.title2?.visible ? v.title2 : v?.title?.visible ? v.title : null
+      return t && this.stamp[i] === this.frameNo && this.rep(i) === i && t.text === this.tree.els[i].title ? t.scale.y * FONT_PX : 0
     }
+    const ra = this.rep(a), rb = this.rep(b)
+    const e = edges.find(e => (e.s === ra && e.t === rb) || (e.s === rb && e.t === ra))
+    return { a, b, ra, rb, from: e ? e.s : ra, both: !!e?.both, past: pastLegible([px(a), px(b)]) }
+  }
+
+  /**
+   * A relation past legibility (subjectNow) stays readable: its route drawn above every other route
+   * at full strength, every bend of it, with its arrowhead; each end marked where it stands, and its
+   * name pinned beside it at a readable size inside the free frame (subject.ts placePins), at the
+   * frame's edge toward an end beyond it. Short of that the map draws it as it does any arrow.
+   */
+  private drawSubject(subj: ReturnType<Renderer['subjectNow']>) {
+    const g = this.subjectG
+    g.clear()
+    let k = 0
+    this.subject = null
+    if (subj?.past) {
+      const { a, b, ra, rb, from, both } = subj
+      const world = this.router.route(ra, rb)
+      const sr = this.screenRect(ra), tr = this.screenRect(rb)
+      let pts = world ? this.toScreen(world) : straight(sr, tr)
+      if (from !== ra) pts = reversePts(pts)
+      // An end too small to outline gets a ring: the route stops at the ring, its head pointing in along its last approach.
+      const ring = (i: number) => { const r = this.screenRect(i); return r[2] < 14 || r[3] < 14 }
+      if (ring(from === ra ? rb : ra)) pts = trimEnd(pts, RING + 2)
+      if (ring(from)) pts = reversePts(trimEnd(reversePts(pts), RING + 2))
+      // Toward the selection is incoming, away from it outgoing, as the panel's rows say.
+      const color = (from === ra ? b : a) === this.selected ? IN : OUT
+      const path = (w: number, c: number, al: number) => { g.moveTo(pts[0], pts[1]); for (let j = 2; j < pts.length; j += 2) g.lineTo(pts[j], pts[j + 1]); g.stroke({ width: w, color: c, alpha: al, join: 'round', cap: 'round' }) }
+      // A dark casing first, so the route reads across the trunks it shares.
+      path(9, BG, 0.9)
+      path(4, color, 1)
+      const n = pts.length
+      arrowHeads(g, [pts[n - 4], pts[n - 3], pts[n - 2], pts[n - 1], ...(both ? [pts[2], pts[3], pts[0], pts[1]] : [])], color, 1, 16)
+      // Each end where it stands: its outline, or a ring round a card too small to outline.
+      const rects = [a, b].map(i => this.screenRect(this.rep(i)))
+      rects.forEach(([x, y, w, h], j) => {
+        const c = [a, b][j] === this.selected ? 0xffffff : color
+        if (w >= 14 && h >= 14) g.roundRect(x - 3, y - 3, w + 6, h + 6, 6).stroke({ width: 2, color: c, alpha: 0.95 })
+        else g.circle(x + w / 2, y + h / 2, RING).fill({ color: BG, alpha: 0.9 }).circle(x + w / 2, y + h / 2, RING).stroke({ width: 2.5, color: c, alpha: 1 })
+      })
+      // The names, at a readable size, measured, then placed clear of each other inside the free frame.
+      const chips = [a, b].map(i => {
+        const tag = (this.tags[k++] ??= this.makeChip()), name = this.tree.els[i].title
+        if (tag.text.text !== name) tag.text.text = name
+        tag.text.scale.set(PIN_PX / FONT_PX)
+        return { tag, name, w: tag.text.width + 14, h: PIN_PX * 1.25 + 8 }
+      })
+      const frames = this.free.length ? this.free : [[SAFE.left, SAFE.top, this.cam.w - SAFE.right, this.cam.h - SAFE.bottom] as Frame]
+      // A name keeps clear of its end's mark: the card, or the ring round one too small to outline.
+      const marks = rects.map(([x, y, w, h]): [number, number, number, number] => (w >= 14 && h >= 14 ? [x, y, w, h] : [x + w / 2 - RING - 2, y + h / 2 - RING - 2, 2 * RING + 4, 2 * RING + 4]))
+      const pins = placePins(marks, chips.map(c => [c.w, c.h]), frames, 6)
+      pins.forEach((p, j) => {
+        const { tag } = chips[j]
+        // A thin leader from a name to the end it names, where they stand apart.
+        const cx = Math.max(p.x, Math.min(p.x + p.w, p.ax)), cy = Math.max(p.y, Math.min(p.y + p.h, p.ay))
+        if (Math.hypot(cx - p.ax, cy - p.ay) > 12) g.moveTo(cx, cy).lineTo(p.ax, p.ay).stroke({ width: 1.5, color: ICE, alpha: 0.7 })
+        tag.bg.position.set(p.x, p.y)
+        tag.bg.width = p.w; tag.bg.height = p.h
+        tag.bg.tint = 0x0f2533
+        tag.bg.alpha = 0.96
+        tag.text.tint = ICE
+        tag.text.position.set(p.x + 7, p.y + 4)
+        tag.text.alpha = 1
+        tag.bg.visible = tag.text.visible = true
+      })
+      this.subject = { ends: [a, b], past: true, pins: pins.map((p, j) => ({ ...p, name: chips[j].name, px: PIN_PX })), route: pts }
+    } else if (subj) this.subject = { ends: [subj.a, subj.b], past: false, pins: [], route: [] }
     for (let j = k; j < this.tags.length; j++) this.tags[j].bg.visible = this.tags[j].text.visible = false
   }
 
