@@ -251,6 +251,7 @@ export function installControls(c: Ctx) {
     endpoint: c.endpoint,
     list: f => { c.list(f ?? {}); requestAnimationFrame(() => c.focusPanel()) },
     listSize: () => c.api()?.endpoints.length ?? 0,
+    here: () => renderer.breadcrumb().at(-1) ?? 0,
   })
   document.getElementById('travel')?.addEventListener('click', () => palette.open())
   document.getElementById('help')?.addEventListener('click', () => help.toggle(true))
