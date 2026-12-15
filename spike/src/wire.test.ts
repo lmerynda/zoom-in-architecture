@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
 import { relWord } from './model'
-import { chosenOf, citeFromWords, citeWords, declLine, endOf, endWord, matchNames, nameList, provenanceOf, provenanceWords, publishedRows, readsName, resolveUse, strands, telling, travel } from './wire'
+import { chosenOf, citeFromWords, citeWords, declLine, endOf, endWord, matchNames, nameList, provenanceOf, provenanceWords, publishedRows, readsName, resolveUse, returnStrand, strands, telling, travel } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -360,5 +360,24 @@ describe('telling: the cited line that makes a use real', () => {
   it('reads names in any script, and a line past the end of the file is passed over', () => {
     const u = "import { Ünïcode, type Kïnd } from './k'\nlet a: Kïnd\nÜnïcode()"
     expect(telling(u, cites(99, 2, 3), ['Ünïcode', 'Kïnd'])).toBe(2)
+  })
+})
+
+describe('returnStrand', () => {
+  const list = (s: number, t: number) => ({ s, t, call: null })
+  it('returns to the call just left when its list comes back', () => {
+    expect(returnStrand({ s: 3, t: 9, call: 6 }, list(3, 9))).toBe(6)
+    expect(returnStrand({ s: 3, t: 9, call: 0 }, list(3, 9))).toBe(0)
+    expect(returnStrand({ s: 3, t: 9, call: 12 }, list(3, 9))).toBe(12)
+  })
+  it('starts a fresh list at its first strand', () => {
+    expect(returnStrand(null, list(3, 9))).toBeNull()
+    expect(returnStrand(list(3, 9), list(3, 9))).toBeNull()
+    expect(returnStrand({ s: 3, t: 8, call: 6 }, list(3, 9))).toBeNull()
+    expect(returnStrand({ s: 9, t: 3, call: 6 }, list(3, 9))).toBeNull()
+  })
+  it('has no strand to return to while a call is open', () => {
+    expect(returnStrand({ s: 3, t: 9, call: null }, { s: 3, t: 9, call: 6 })).toBeNull()
+    expect(returnStrand({ s: 3, t: 9, call: 5 }, { s: 3, t: 9, call: 6 })).toBeNull()
   })
 })

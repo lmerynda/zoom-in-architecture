@@ -351,6 +351,17 @@ export function nameList(names: string[]): string {
 /** Lines of code shown around a cited line on each side. */
 const CONTEXT = 6
 
+type Shown = { s: number; t: number; call: number | null }
+const sameWire = (a: Shown, b: Shown) => a.s === b.s && a.t === b.t
+
+/**
+ * The strand keyboard focus returns to when the list of calls is drawn: the call just left, when
+ * the list comes back from it on the same wire; none (the first strand) for a fresh list.
+ */
+export function returnStrand(was: Shown | null, now: Shown): number | null {
+  return now.call == null && was && sameWire(was, now) && was.call != null ? was.call : null
+}
+
 /**
  * The overlay over the map that holds a followed wire. It covers the free frame (left of a wide
  * screen's panel, above a phone's sheet), grows out of the two cards and folds back into them.
@@ -366,6 +377,11 @@ export class WireView {
   /** The chosen name's chip was pressed: its names are open to choose another. */
   private choosing = false
   private drawn = 0
+  /**
+   * What was drawn last (which wire, which call) and, while the list of calls was up, how far its
+   * scrollers had scrolled: coming back from a call to the list lands on that call's strand, where it was.
+   */
+  private shown: { s: number; t: number; call: number | null; scroll: number[] } | null = null
   /** Counts folds: a wire opened again while one folds up (Back to it) keeps the fold from hiding it. */
   private folds = 0
   private reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -469,7 +485,7 @@ export class WireView {
     if (!this.isOpen) return
     const before = this.state
     const fold = ++this.folds
-    const done = () => { if (fold !== this.folds) return; this.root.hidden = true; this.root.replaceChildren(); this.host.onClose(this.s, this.t) }
+    const done = () => { if (fold !== this.folds) return; this.root.hidden = true; this.root.replaceChildren(); this.shown = null; this.host.onClose(this.s, this.t) }
     const ends = [...this.root.querySelectorAll<HTMLElement>('.w-end, .w-pane')]
     if (this.reduced.matches || !ends.length) done()
     else {
@@ -516,6 +532,12 @@ export class WireView {
     const narrow = this.fit()
     const S = tree.els[this.s], T = tree.els[this.t]
     const open = this.call != null ? this.list[this.call] : null
+    const now = { s: this.s, t: this.t, call: this.call }
+    const was = this.shown && sameWire(this.shown, now) ? this.shown : null
+    // Leaving the list for a call keeps where it was scrolled; back from a call, its strand is where focus returns.
+    const scroll = !was ? [] : was.call == null ? this.scrollers().map(e => e.scrollTop) : was.scroll
+    const from = returnStrand(this.shown, now)
+    this.shown = { ...now, scroll }
     const ends = open && { near: endOf(tree, open, 'near', this.pick.near), far: endOf(tree, open, 'far', this.pick.far) }
     this.root.setAttribute('aria-label', open ? `${open.title}: the code on both ends` : `The calls between ${S.title} and ${T.title}`)
 
@@ -562,12 +584,28 @@ export class WireView {
       if (grow) this.growIn()
       if (step === 'pair') this.pairIn()
       if (step === 'unpair') this.splitIn()
-      // Focus follows the step: the first call to choose, or the code just opened (its file once it is known to be there).
+      // Focus follows the step: the call come back from (scrolled where the list was left), the first
+      // call to choose, or the code just opened (its file once it is known to be there).
+      const back = from == null ? null : this.root.querySelectorAll<HTMLElement>('.w-strand')[from]
+      if (back) {
+        this.scrollers().forEach((e, k) => { if (scroll[k] != null) e.scrollTop = scroll[k] })
+        back.focus({ preventScroll: true })
+        // A call reached by stepping (Next call) may lie outside the list as it was left: brought into
+        // view once the list has its height, never scrolled when it shows already.
+        requestAnimationFrame(() => {
+          const r = back.getBoundingClientRect()
+          if (gen === this.drawn && this.scrollers().some(e => { const b = e.getBoundingClientRect(); return r.top < b.top - 1 || r.bottom > b.bottom + 1 })) back.scrollIntoView({ block: 'nearest' })
+        })
+        return
+      }
       const target = this.root.querySelector<HTMLElement>(open ? '.w-pane .w-read:not([hidden]), .w-pane .w-show' : '.w-strand')
       target?.focus({ preventScroll: true })
     })
     if (open) void this.fill(open, ends!, gen)
   }
+
+  /** What scrolls in the list of calls: the list itself, and the body round it where the ends stack (a phone, 200%). */
+  private scrollers() { return [...this.root.querySelectorAll<HTMLElement>('.w-body, .w-strands')] }
 
   /** A card at one end of the split: its name and kind, a way to it on the map. */
   private endBox(e: Tree['els'][number], i: number, cls: string) {
