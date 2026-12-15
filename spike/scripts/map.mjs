@@ -316,7 +316,7 @@ export function revision(repo) {
  * the same string, or, in the same place of the same link, the line of the same file that an
  * earlier follow moved here, so following again after more edits converges on the right lines and
  * following twice from the same code moves nothing more. Evidence written since, against today's
- * code, stays. Returns the new map and what it did.
+ * code, stays; so does every line of a file unchanged since. Returns the new map and what it did.
  */
 export function followEvidence(repo, map, before, since = null) {
   const moved = [], left = []
@@ -343,6 +343,9 @@ export function followEvidence(repo, map, before, since = null) {
       if (!origin) return ev
       const old = before(at.file), cur = current(at.file)
       if (!old || !cur || !old[origin.from - 1]?.trim()) return ev
+      // A file that reads as it did at --since moved nothing: a line cited in it now (in another line's
+      // place in the link, a citation changed by hand) is already where it belongs.
+      if (old.length === cur.length && old.every((x, i) => x === cur[i])) return ev
       const was = text(old, origin, origin.from)
       if (text(cur, at, at.from) === was) return ev
       const hits = []

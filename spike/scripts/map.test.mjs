@@ -352,6 +352,18 @@ describe('followEvidence', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  it('keeps a citation changed by hand in a file unchanged since --since, in the place of the one it replaced', () => {
+    // At --since the link cited x (line 1); today it cites y (line 3) in its place, the file untouched.
+    const dir = mkdtempSync(join(tmpdir(), 'zoom-follow-'))
+    const then = ['x', 'é', 'y', '']
+    writeFileSync(join(dir, 'a.ts'), then.join('\n'))
+    const since = { links: [{ from: 'a', to: 'b', evidence: ['a.ts:1', 'a.ts:2'] }] }
+    const r = followEvidence(dir, { links: [{ from: 'a', to: 'b', evidence: ['a.ts:3', 'a.ts:2'] }] }, () => then, since)
+    expect(r.moved).toEqual([])
+    expect(r.map.links[0].evidence).toEqual(['a.ts:3', 'a.ts:2'])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   it('converges when `zoom.mjs follow` runs after each of two edits to a committed repo', () => {
     const dir = mkdtempSync(join(tmpdir(), 'zoom-follow-git-'))
     const git = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
