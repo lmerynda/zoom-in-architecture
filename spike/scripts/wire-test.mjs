@@ -429,9 +429,12 @@ try {
   await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.investigations~viewer.model&call=viewer.investigations.investigate~viewer.model.changes~code')
   await settled()
   const seenUses = []
-  for (let j = 0; j < 5; j++) {
+  // Every citation, round to the first again: each name's uses, then the import.
+  for (let j = 0; j < 8; j++) {
     if (j) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
-    seenUses.push(await reach())
+    const r = await reach()
+    if (j && r.caller === seenUses[0].caller) break
+    seenUses.push(r)
   }
   await shot('14-use-per-line')
   // The caller lines, found in the served source as they read, not by numbers that move with the code.
@@ -442,7 +445,8 @@ try {
     const r = seenUses.find(u => u.caller === `spike/src/investigate.ts:${line}`), at = await declared('spike/src/changes.ts', name)
     check(`investigate.ts:${line} uses ${name}: its far end is changes.ts:${at}, wired line to line`, !!r && at > 0 && r.far === `spike/src/changes.ts:${at} · declares ${name}` && r.firm && !r.related, JSON.stringify(r))
   }
-  const imports = seenUses.find(u => !Object.keys(want).some(l => u.caller === `spike/src/investigate.ts:${l}`))
+  const importAt = await lineOf(inv, /^import .* from '\.\/changes'/)
+  const imports = seenUses.find(u => u.caller === `spike/src/investigate.ts:${importAt}`)
   check('a caller line that uses several of the names is a related file, its names to choose from, with no line-to-line wire', !!imports && imports.related && /Related file/.test(imports.far) && imports.cands.length > 1 && !imports.firm && imports.loose, JSON.stringify(imports))
   // Round again to the import line, the one that uses several names, and pick one of them.
   for (let j = 0; j < 6 && (await reach()).caller !== imports?.caller; j++) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
@@ -461,6 +465,26 @@ try {
   const entryLine = await lineOf('spike/src/places.ts', /extends View\b/)
   const at31 = viewUse.find(u => u.caller === `spike/src/places.ts:${entryLine}`), viewAt = await declared('spike/src/controls/logic.ts', 'View')
   check(`places.ts:${entryLine} uses View: its far end is controls/logic.ts:${viewAt}, not same`, !!at31 && viewAt > 0 && at31.far === `spike/src/controls/logic.ts:${viewAt} · declares View` && at31.firm, JSON.stringify(viewUse))
+
+  // The fifth review's false citation: ui.ts's `e.title.match(` (a string's own method) was cited first as
+  // a use of logic.ts's match and wired to its declaration. The first citation is now a real call of the
+  // imported match, wired to where logic.ts declares it, and no citation is a string's .match.
+  await open('model=zoom-in-architecture&in=viewer.controls&wire=viewer.controls.ui~viewer.controls.logic&call=viewer.controls.ui~viewer.controls.logic~code')
+  await settled()
+  const uiSrc = (await (await fetch(new URL(`source/zoom-in-architecture?path=${encodeURIComponent('spike/src/controls/ui.ts')}`, base))).text()).replace(/\r/g, '').split('\n')
+  const uiLine = w => uiSrc[Number(w?.match(/^spike\/src\/controls\/ui\.ts:(\d+)$/)?.[1]) - 1] ?? ''
+  const matchAt = await declared('spike/src/controls/logic.ts', 'match')
+  const uiCites = [await reach()]
+  await shot('16-ui-logic-first')
+  for (let j = 1; j < 8; j++) {
+    await page.click('.wire .w-near .w-cites button:last-child'); await settled()
+    const r = await reach()
+    if (r.caller === uiCites[0].caller) break
+    uiCites.push(r)
+  }
+  const uiFirst = uiCites[0], firstText = uiLine(uiFirst.caller)
+  check('UI → Logic leads with a real call of the imported match, wired to where logic.ts declares it', /(^|[^.\w$])match\(/.test(firstText) && matchAt > 0 && uiFirst.far === `spike/src/controls/logic.ts:${matchAt} · declares match` && uiFirst.firm, JSON.stringify({ uiFirst, firstText }))
+  check('no UI → Logic citation is a string’s own .match', uiCites.length > 1 && uiCites.every(u => uiLine(u.caller) && !/\.match\(/.test(uiLine(u.caller))), JSON.stringify(uiCites.map(u => [u.caller, uiLine(u.caller).trim()])))
 
   // A line that imports many names: its far end's names are a choice of their own, in the room the
   // code would take, every name reachable by scrolling or a filter; chosen, they fold to one chip
