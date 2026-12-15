@@ -10,6 +10,7 @@ import { buildGraph } from './graph.mjs'
 import { buildRequests } from './requests.mjs'
 import { declaredTypes, markCallers, markObserved } from './observed.mjs'
 import { isName } from './store.mjs'
+import { pairUp, routeOf, routeWords } from '../src/pairs.ts'
 
 /** Node kinds a map may use, and how the viewer draws them. */
 export const KINDS = {
@@ -231,7 +232,7 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
     if (!evidence.length && !NO_EVIDENCE.has(kindOf(l.from)) && !NO_EVIDENCE.has(kindOf(l.to))) errors.push(`link ${l.from} → ${l.to} needs evidence: file:line where the code makes the call`)
     // The viewer cannot read the repository, so each cited line travels with the model.
     // Evidence that no longer resolves (loose re-publish) is kept without code, so the viewer can say so.
-    const proof = [], reads = new Set(), astray = []
+    const proof = [], reads = new Set(), astray = [], ends = { near: [], far: [] }
     for (const ev of evidence) {
       const m = String(ev).match(/^(.+?):(\d+)(?:-(\d+))?$/)
       const file = m && join(graph.repo, m[1])
@@ -240,6 +241,9 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
       const [from, to] = [Number(m[2]), Number(m[3] ?? m[2])]
       if (to > text.length) { drift(`link ${l.from} → ${l.to}: evidence "${ev}" is past the end of the file (${text.length} lines)`); proof.push({ at: String(ev), line: from, code: null }); continue }
       proof.push({ at: String(ev), line: from, code: snippet(text.slice(from - 1, to)) })
+      // Its end, as the viewer splits it: a file at one end of the link is that end's; elsewhere a request is the caller's, anything else what answers it.
+      const route = routeOf(text[from - 1])
+      ends[atEnd(l.from, m[1]) ? 'near' : atEnd(l.to, m[1]) ? 'far' : route?.role === 'call' ? 'near' : 'far'].push({ ev: String(ev), route })
       // In application code, evidence should land on a route, call, store, schedule or socket,
       // in a file at one end of the link (config and other non-code files can back any link).
       const hints = app.get(m[1])?.hints
@@ -259,6 +263,14 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
         // Code moves under a map; the nearest marked line is usually where the evidence went.
         const near = hints.filter(h => Math.abs(h.line - from) <= 20).sort((x, y) => Math.abs(x.line - from) - Math.abs(y.line - from))[0]
         warnings.push(`link ${l.from} → ${l.to}: evidence "${ev}" is not a line the graph recognised; it reads: ${reads.slice(0, 100)}${near ? ` (nearest marked line: ${m[1]}:${near.line} ${near.kind} ${near.text.slice(0, 60)})` : ''}${accepted != null ? ' (it was accepted when it read differently: check it again)' : ''}`)
+      }
+    }
+    // A request whose route no cited handler serves, while the link cites handlers: the viewer shows it unmatched.
+    if (REQUEST.has(l.via) && l.through == null && ends.far.some(e => e.route)) {
+      for (const u of pairUp(ends.near.map(e => e.route), ends.far.map(e => e.route))) {
+        const req = u.how === 'unmatched' && u.near != null ? ends.near[u.near] : null
+        // A line already said to be no request (a process, a store) is not asked for a handler too.
+        if (req?.route && !astray.some(x => x.ev === req.ev)) warnings.push(`link ${l.from} → ${l.to} over ${l.via}: request "${req.ev}" asks for ${routeWords(req.route)}, and no handler the link cites serves it (they serve ${[...new Set(ends.far.filter(e => e.route).map(e => routeWords(e.route)))].join(', ')}); cite the handler of that route`)
       }
     }
     // How it travels. A person using an app is not a protocol, so a link with an actor needs none.

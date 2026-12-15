@@ -1,5 +1,6 @@
 import { relationsAcross } from './details'
 import { relWord, type RelKind, type RelOrigin, type Tree } from './model'
+import { pairUp, routeOf, unitRoute, type Unit } from './pairs'
 import type { StrandCount, StrandRole } from './problems'
 
 /**
@@ -121,12 +122,20 @@ export function resolveUse(line: string | null, names: string[], path: string): 
   return used.length ? { to: 'unknown', why: 'several', names: used } : { to: 'unknown', why: 'none', names }
 }
 
-/** What side `side` of call x shows, its `pick`-th cited line where it cites several. */
-export function endOf(tree: Tree, x: Strand, side: 'near' | 'far', pick = 0): End {
-  const cite = x[side][pick]
+/**
+ * What side `side` of call x shows: its `at`-th cited line; none (null) on an end that cites lines
+ * is a unit of one line the other end does not answer, and this end says so.
+ */
+export function endOf(tree: Tree, x: Strand, side: 'near' | 'far', at: number | null = 0): End {
+  const cite = at == null ? undefined : x[side][at]
   if (cite) return { show: 'line', cite }
-  if (x.origin === 'authored') return { show: 'endpoint', el: side === 'near' ? x.from : x.to }
   const file = tree.els[side === 'near' ? x.from : x.to].metadata?.path
+  if (at == null && x[side].length) {
+    const why = x.through ? (side === 'near' ? 'Unmatched: no write cited on this end makes what the other end reads.' : 'Unmatched: no read cited on this end takes what the other end writes.')
+      : side === 'near' ? 'Unmatched: no request cited on this end asks for the route the other end serves.' : 'Unmatched: no handler cited on this end serves the other end’s request.'
+    return file ? { show: 'file', path: file, why } : { show: 'nothing', why }
+  }
+  if (x.origin === 'authored') return { show: 'endpoint', el: side === 'near' ? x.from : x.to }
   if (file && side === 'far' && x.origin === 'scanned') return { show: 'declaration', path: file, names: x.names }
   const why = x.origin === 'trace' ? observedWhy(tree, x)
     : x.kind !== 'runtime' ? 'The mapping agent drew this link without citing a line on this end.'
@@ -162,6 +171,12 @@ export interface Strand {
   /** Lines cited in the card the call leaves, and in the card it reaches. */
   near: Cite[]
   far: Cite[]
+  /**
+   * What the reader steps through, one at a time: for a runtime link each request with the handler
+   * that serves its route (each write with the read of the same artifact), then each line nothing on
+   * the other end matches, alone; for a use, each of its lines (pairUp).
+   */
+  units: Unit[]
   /** Names a use in code imports, to find where the far file declares them. */
   names: string[]
   provenance: Provenance[]
@@ -213,10 +228,13 @@ export function strands(tree: Tree, s: number, t: number, rels: number[], counts
       else if (cardIn(tree, nearCard, path) > 0) near.push(cite)
       else loose.push(cite)
     }
-    // A line in a file the map shows nowhere (the dev server's route, a config): a link's evidence
-    // names the call and then what answers it, so it is the far end's while that end cites nothing.
-    for (const c of loose) (kind === 'runtime' && !far.length && near.length ? far : near).push(c)
-    return { k, from: a, to: b, dir, kind, origin: tree.relOrigin[k], word: relWord(tree, k), via: tree.relVia[k], through: tree.relThrough[k], title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, names: tree.relNames[k], provenance: provenanceOf(tree, k), count: counts?.get(k) ?? null }
+    // A line in a file the map shows nowhere (the dev server's config): a request's side is what the
+    // line does, the caller's where it makes the request, the far end's where it serves one or says neither.
+    const through = tree.relThrough[k]
+    for (const c of loose) (kind === 'runtime' && !through && routeOf(c.code ?? '')?.role !== 'call' ? far : near).push(c)
+    // A runtime link's unit is a matched pair (a request and its handler, a write and its read); a use's, each of its lines.
+    const units = kind === 'runtime' ? pairUp(near.map(c => routeOf(c.code ?? '')), far.map(c => routeOf(c.code ?? ''))) : pairUp(near.map(() => null), [])
+    return { k, from: a, to: b, dir, kind, origin: tree.relOrigin[k], word: relWord(tree, k), via: tree.relVia[k], through, title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, units, names: tree.relNames[k], provenance: provenanceOf(tree, k), count: counts?.get(k) ?? null }
   })
   const role = (x: Strand) => (x.count ? ROLE_ORDER[x.count.role] : 0)
   // A call cited on both ends (what calls and what answers) is the best evidence: it leads its kind.
@@ -414,8 +432,8 @@ export class WireView {
   private t = -1
   private list: Strand[] = []
   private call: number | null = null
-  /** The citation shown on each side of the open call, counted from 0, when a side cites several lines; and the name chosen. */
-  private pick: { near: number; far: number; name: string | null } = { near: 0, far: 0, name: null }
+  /** The unit of the open call's evidence shown (Strand.units, counted from 0): a matched pair, or one line alone; and the name chosen. */
+  private pick: { unit: number; name: string | null } = { unit: 0, name: null }
   /** The cited lines a link or a place names, until the call's source is read to find them (settle). */
   private want: { near: CiteKey | null; far: CiteKey | null } | null = null
   /** A side whose named line is no longer among the call's citations: the key it named, said in its pane and kept in the address. */
@@ -481,11 +499,14 @@ export class WireView {
     // Each side's line by what it says: the one a link names while it is being found, or named and gone, else the one shown.
     const side = (k: 'near' | 'far') => {
       if (this.want) return this.want[k]
-      const c = x[k][this.pick[k]]
+      const at = this.unitOf(x)[k], c = at == null ? null : x[k][at]
       return this.lost[k] ?? (c ? citeKey(c.line, this.textOf(c)) : null)
     }
     return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: x.k, pick: { near: side('near'), far: side('far'), name: this.pick.name } }
   }
+
+  /** The unit of call x's evidence shown. */
+  private unitOf(x: Strand): Unit { return x.units[this.pick.unit] ?? x.units[0] }
 
   /** What a cited line says: the copy the map holds, else its file's line as read; null while unread or not uploaded. */
   private textOf(c: Cite): string | null {
@@ -513,12 +534,13 @@ export class WireView {
     await this.readTexts(x)
     const want = this.want
     if (gen !== this.drawn || !want || !this.isOpen) return
+    const at = { near: -1, far: -1 }
     for (const side of ['near', 'far'] as const) {
       const key = want[side]
-      const at = key ? findCite(x[side].map(c => ({ line: c.line, text: this.textOf(c) })), key) : 0
-      this.pick[side] = Math.max(0, at)
-      this.lost[side] = key && at < 0 ? key : null
+      at[side] = key ? findCite(x[side].map(c => ({ line: c.line, text: this.textOf(c) })), key) : -1
+      this.lost[side] = key && at[side] < 0 ? key : null
     }
+    this.pick.unit = unitNamed(x.units, want.near ? at.near : null, want.far ? at.far : null)
     this.want = null
     this.render(false)
     this.host.onCite()
@@ -543,7 +565,7 @@ export class WireView {
     const x = this.call == null ? null : this.list[this.call]
     // The lines named are found by what they say once the call's source is read (settle); until then each side shows its first.
     // A chosen name the call does not import is no choice; the caller's line, once read, settles the rest (fill).
-    this.pick = { near: 0, far: 0, name: x && pick.name != null && x.names.includes(pick.name) ? pick.name : null }
+    this.pick = { unit: 0, name: x && pick.name != null && x.names.includes(pick.name) ? pick.name : null }
     this.want = x && (pick.near || pick.far) ? { near: pick.near, far: pick.far } : null
     this.lost = { near: null, far: null }
     this.folds++
@@ -613,7 +635,7 @@ export class WireView {
     const x = this.list[j]
     const settle = (near: number) => {
       this.call = j
-      this.pick = { near, far: 0, name: null }
+      this.pick = { unit: Math.max(0, x.units.findIndex(u => u.near === near)), name: null }
       this.want = null
       this.lost = { near: null, far: null }
       this.choosing = false
@@ -637,7 +659,8 @@ export class WireView {
     const scroll = !was ? [] : was.call == null ? this.scrollers().map(e => e.scrollTop) : was.scroll
     const from = returnStrand(this.shown, now)
     this.shown = { ...now, scroll }
-    const ends = open && { near: endOf(tree, open, 'near', this.pick.near), far: endOf(tree, open, 'far', this.pick.far) }
+    const unit = open && this.unitOf(open)
+    const ends = open && unit && { near: endOf(tree, open, 'near', unit.near), far: endOf(tree, open, 'far', unit.far) }
     this.root.setAttribute('aria-label', open ? `${open.title}: the code on both ends` : `The ${strandsWord(this.list)} between ${S.title} and ${T.title}`)
 
     const head = el('header', 'w-head')
@@ -648,7 +671,7 @@ export class WireView {
     // A hand-written link names its own two ends (the ATM, not the bank that holds it): the trail says those.
     const lead = !open ? [S, T] : open.origin === 'authored' ? [tree.els[open.from], tree.els[open.to]] : open.dir === 1 ? [S, T] : [T, S]
     const via = open ? travel(open) : summaryVia(this.list)
-    trail.append(endName(lead[0].title, open?.near[this.pick.near]), el('span', 'w-via', `── ${via} ──►`), endName(lead[1].title, open?.far[this.pick.far]))
+    trail.append(endName(lead[0].title, unit?.near == null ? undefined : open!.near[unit.near]), el('span', 'w-via', `── ${via} ──►`), endName(lead[1].title, unit?.far == null ? undefined : open!.far[unit.far]))
     const close = el('button', 'w-close', '✕')
     close.title = 'Back to the map (Esc until the map)'
     close.setAttribute('aria-label', 'Close: back to the map')
@@ -664,6 +687,9 @@ export class WireView {
       const [nearCard, farCard] = open.dir === 1 ? [this.s, this.t] : [this.t, this.s]
       body.append(this.pane(open, 'near', nearCard, ends!.near), el('div', 'w-mid'), this.pane(open, 'far', farCard, ends!.far))
       if (open.count) foot.append(el('span', `w-role r-${open.count.role}`, open.count.why))
+      // How the two lines shown correspond: matched on what, the link's only two, or one alone.
+      const words = unitWords(open, unit!)
+      if (words.said) { const m = el('span', `w-match m-${unit!.how}`, words.said); m.title = words.full; foot.append(m) }
       foot.append(...open.provenance.map(badge))
       const n = open.near.length + open.far.length
       foot.append(el('span', 'w-count', `${n} citation${n === 1 ? '' : 's'}${this.list.length > 1 ? ` · strand ${this.call! + 1} of ${this.list.length}` : ''}`))
@@ -765,15 +791,18 @@ export class WireView {
     head.append(el('span', 'w-kind', endWord(x, side)), name)
     const where = el('code', 'w-where')
     head.append(where)
-    if (cites.length > 1) {
+    // One stepper, on the near end, for the strand's units: a request moves with its handler, a write with its read.
+    const units = x.units
+    if (side === 'near' && units.length > 1) {
       const nav = el('span', 'w-cites')
-      const at = this.pick[side]
+      const at = this.pick.unit, paired = x.near.length > 0 && x.far.length > 0
+      nav.title = paired ? 'Each request with the handler that serves its route (each write with its read), then any line nothing on the other end matches' : 'Each line this end cites'
       const prev = el('button', '', '‹'), next = el('button', '', '›')
-      prev.setAttribute('aria-label', 'Previous cited line'); next.setAttribute('aria-label', 'Next cited line')
-      const step = (by: number) => { this.pick[side] = (at + by + cites.length) % cites.length; this.pick.name = null; this.lost[side] = null; this.choosing = false; this.render(false); this.host.onCite() }
+      prev.setAttribute('aria-label', paired ? 'Previous pair' : 'Previous cited line'); next.setAttribute('aria-label', paired ? 'Next pair' : 'Next cited line')
+      const step = (by: number) => { this.pick.unit = (at + by + units.length) % units.length; this.pick.name = null; this.lost = { near: null, far: null }; this.choosing = false; this.render(false); this.host.onCite() }
       prev.onclick = () => step(-1)
       next.onclick = () => step(1)
-      nav.append(prev, el('span', '', `${at + 1} of ${cites.length}`), next)
+      nav.append(prev, el('span', '', `${at + 1} of ${units.length}`), next)
       head.append(nav)
     }
     const code = el('pre', 'w-code')
@@ -789,7 +818,7 @@ export class WireView {
     // The line a link named says something else now, or is gone: said, never another line shown silently in its place.
     const gone = this.lost[side]
     if (gone) {
-      const note = el('p', 'w-changed', `The evidence this link cited (line ${gone.line} then) has changed since it was made. ${cites.length ? `Showing cited line 1 of ${cites.length}.` : 'This end cites no line now.'}`)
+      const note = el('p', 'w-changed', `The evidence this link cited (line ${gone.line} then) has changed since it was made. ${cites.length ? `Showing another of its ${cites.length} cited line${cites.length === 1 ? '' : 's'}.` : 'This end cites no line now.'}`)
       note.setAttribute('role', 'status')
       head.append(note)
     }
@@ -1043,7 +1072,8 @@ export class WireView {
     svgEl.append(line)
     const mid = narrow ? { x: (np.cx + fp.cx) / 2, y: (np.b + fp.t) / 2 } : { x: (np.r + fp.l) / 2, y: (a.cy + b.cy) / 2 }
     const label = svg('text', { class: 'w-label', x: mid.x, y: mid.y - 8, 'text-anchor': 'middle' })
-    label.textContent = x.through || x.via || x.word
+    // One line alone answers nothing on the other end: the loose wire says so, never a transport.
+    label.textContent = this.unitOf(x).how === 'unmatched' ? 'unmatched' : x.through || x.via || x.word
     svgEl.append(label)
     // One pulse along it, from the call to what it reaches: the direction, said once.
     if (!this.reduced.matches) {
@@ -1109,6 +1139,41 @@ export function publishedRows(cite: Cite): { n: number; text: string; at: boolea
 /** What one end of an open strand is: a call's caller and what it reaches, or a hand-off's writer and reader. */
 export function endWord(x: Strand, side: 'near' | 'far'): string {
   return x.through ? (side === 'near' ? 'Writes' : 'Reads') : side === 'near' ? 'Calls from' : 'Reaches'
+}
+
+/**
+ * Which of a strand's units a link names, by the index of its line on each end (null: the link names
+ * none there; -1: it names one no longer cited): the unit of both, else the one of the line still
+ * there, else the first. A pair the evidence no longer makes gives way to the pair its line is in now.
+ */
+export function unitNamed(units: readonly Unit[], near: number | null, far: number | null): number {
+  const on = (side: 'near' | 'far', at: number | null) => (u: Unit) => at == null || at < 0 || u[side] === at
+  const both = units.findIndex(u => on('near', near)(u) && on('far', far)(u))
+  if (both >= 0) return both
+  const one = units.findIndex(u => (near != null && near >= 0 && u.near === near) || (far != null && far >= 0 && u.far === far))
+  return Math.max(0, one)
+}
+
+/**
+ * How the two lines of a unit correspond, said beside them in a few words (`said`) and in full
+ * (`full`, its hover): matched on the route or artifact both name, the link's only two lines whose
+ * routes could not be read, or one line nothing answers; '' for a strand that cites one end (a use).
+ */
+export function unitWords(x: Strand, u: Unit): { said: string; full: string } {
+  const r = (side: 'near' | 'far', at: number | null) => (at == null ? null : routeOf(x[side][at]?.code ?? ''))
+  const what = unitRoute(r('near', u.near), r('far', u.far))
+  const [a, b] = x.through ? ['write', 'read'] : ['request', 'handler']
+  switch (u.how) {
+    case 'route': return { said: `Matched · ${what}`, full: `The ${a} and the ${b} both name ${what}` }
+    case 'only': return { said: 'Only pair · unread', full: `The link’s only ${a} and only ${b}: what they name could not be read to compare` }
+    case 'unmatched': {
+      const full = u.near != null
+        ? `No cited ${b} ${x.through ? 'takes' : 'serves'} ${what || `this ${a}`}`
+        : `No cited ${a} ${x.through ? 'makes' : 'asks for'} ${what || `what this ${b} ${x.through ? 'reads' : 'serves'}`}`
+      return { said: `Unmatched · ${full.charAt(0).toLowerCase()}${full.slice(1)}`, full }
+    }
+    case 'end': return { said: '', full: '' }
+  }
 }
 
 /** How an open strand travels, on its trail: a call's transport; a hand-off's artifact, then how it is read. */

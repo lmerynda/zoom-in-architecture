@@ -16,7 +16,7 @@
     { "id": "crew", "kind": "app", "title": "Kiro Crew app", "technology": "Python · React · Kiro Crew App Kit", "description": "The Architecture page in a Kiro Crew dashboard and its architect agent: lists the mapped repositories, frames their maps, and starts the viewer service on demand.", "files": ["apps/kiro-crew/backend/**"] },
 
     { "id": "viewer", "kind": "webapp", "title": "Viewer", "technology": "TypeScript · PixiJS · Vite", "description": "The zoomable map: fly from the whole landscape into any element, with relations, routes and lenses." },
-    { "id": "viewer.shell", "kind": "component", "title": "App shell", "description": "Loads a model, runs the frame loop, swaps live updates in, keeps the place in the address, and shows the HUD, details panel (with the map's endpoints), code reader, the followed wire with its first-visit invitation, and model tabs.", "files": ["spike/src/main.ts", "spike/src/models.ts", "spike/src/details.ts", "spike/src/endpoints.ts", "spike/src/traces.ts", "spike/src/hud.ts", "spike/src/places.ts", "spike/src/reader.ts", "spike/src/wire.ts", "spike/src/coach.ts"] },
+    { "id": "viewer.shell", "kind": "component", "title": "App shell", "description": "Loads a model, runs the frame loop, swaps live updates in, keeps the place in the address, and shows the HUD, details panel (with the map's endpoints), code reader, the followed wire (its evidence as matched pairs) with its first-visit invitation, and model tabs.", "files": ["spike/src/main.ts", "spike/src/models.ts", "spike/src/details.ts", "spike/src/endpoints.ts", "spike/src/traces.ts", "spike/src/hud.ts", "spike/src/places.ts", "spike/src/reader.ts", "spike/src/wire.ts", "spike/src/pairs.ts", "spike/src/coach.ts"] },
     { "id": "viewer.model", "kind": "component", "title": "Model", "description": "The element tree with relations rolled up per level, synthetic landscapes, the diff that lets a new version morph in place, and what changed since the upload before.", "files": ["spike/src/model.ts", "spike/src/synthetic.ts", "spike/src/live.ts", "spike/src/changes.ts"] },
     { "id": "viewer.layout", "kind": "component", "title": "Layout and routing", "description": "Packs each container's children in worker threads and routes edges through the gutters between cards.", "files": ["spike/src/layout.ts", "spike/src/layoutPool.ts", "spike/src/layout.worker.ts", "spike/src/route.ts", "spike/src/edges.ts"] },
     { "id": "viewer.rendering", "kind": "component", "title": "Rendering", "description": "Draws only what the camera sees at its zoom, with lenses (size, coupling, churn).", "files": ["spike/src/render.ts", "spike/src/leaf.ts", "spike/src/camera.ts", "spike/src/lens.ts", "spike/src/icons.ts"] },
@@ -49,7 +49,7 @@
     { "from": "spike/scripts/graph.mjs", "to": "repo", "title": "reads files and git history", "via": "File",
       "evidence": ["spike/scripts/graph.mjs:47", "spike/scripts/graph.mjs:940"] },
     { "from": "spike/scripts/map.mjs", "to": "repo", "title": "reads the commit a bundle is built from", "via": "Process",
-      "evidence": ["spike/scripts/map.mjs:323"] },
+      "evidence": ["spike/scripts/map.mjs:335"] },
     { "from": "spike/scripts/trace.mjs", "to": "repo", "title": "runs the project's own end-to-end tests, lists its Java sources", "via": "Process",
       "evidence": ["spike/scripts/trace.mjs:79", "spike/scripts/trace.mjs:382", "spike/scripts/trace.mjs:384"] },
     { "from": "spike/scripts/zoom.mjs", "to": "repo", "title": "rewrites the map's moved evidence (follow)", "via": "File",

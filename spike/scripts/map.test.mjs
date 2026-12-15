@@ -146,6 +146,21 @@ describe('buildModel', () => {
     expect(link(['web/src/main.ts:2-3', to], 'gRPC')).toEqual([])
   })
 
+  it('warns when a request link’s request names a route none of its cited handlers serves, as the viewer pairs them', () => {
+    const link = (evidence, extra = {}) => build(edit(m => { m.links[1] = { ...m.links[1], evidence, ...extra } })).warnings
+    const api = n => `web/src/api.ts:${n}`, handler = 'server/src/main/java/com/shop/orders/OrderController.java:11'
+    // GET /api/orders is served; the pay request's /api/orders/{id}/pay is not, whatever order the lines are cited in.
+    const pay = 'link web/src/api.ts → server/src/main/java/com/shop/orders/OrderController.java over HTTP: request "web/src/api.ts:2" asks for /api/orders/*/pay, and no handler the link cites serves it (they serve GET /api/orders); cite the handler of that route'
+    expect(link([api(1), api(2), handler])).toEqual([pay])
+    expect(link([handler, api(2), api(1)])).toEqual([pay])
+    // Its request and the handler of its route: nothing to say. No handler cited at all: nothing to compare with.
+    expect(link([api(1), handler])).toEqual([])
+    expect(link([api(1), api(2)])).toEqual([])
+    // A hand-off pairs writes with reads, and a transport that is no request is not asked for a handler.
+    expect(link([api(2), handler], { through: 'orders.json' })).toEqual([])
+    expect(link([api(2), handler], { via: 'Process' })).toEqual([])
+  })
+
   it('reads the via a marked line suggests, through the scanner’s own marks, and says nothing when the line does not tell', () => {
     // Each line as the scanner marks it, then what it reads like.
     const v = line => { const [h] = hintsOf(line); return h ? `${h.kind} ${viaOf(h)}` : 'unmarked' }

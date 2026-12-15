@@ -12,6 +12,7 @@
 // every bend and its label in view (Bigbank), and a linked relation folded on a desktop is framed again, as Changes frames it, when the window shrinks to 200%.
 // usage: node scripts/wire-test.mjs [outDir]   (dev server running)
 import { launch } from './browser.mjs'
+import { routeOf, routeScore, routeWords } from '../src/pairs.ts'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -286,6 +287,52 @@ try {
     check(`on ${label}, an open hand-off counts and steps strands, not calls`, hand.back === '← All 4 strands' && / · strand 3 of 4$/.test(hand.count) && hand.steps.join() === '‹ Previous strand,Next strand ›' && ![hand.back, hand.count, ...hand.steps].some(t => /\bcalls?\b/i.test(t)), JSON.stringify(hand))
     await shot(`09-handoff-${label.replace('%', 'pct')}`)
   }
+
+  // A runtime strand steps through matched pairs: each request shown with the handler of its route (the
+  // mapper's /upload, /maps, /published), each write of the store with the read of the same file, the
+  // caller's side never the server's own registration; and the pair shown survives a reload.
+  const pairShown = () => page.evaluate(() => {
+    const side = k => {
+      const p = document.querySelector(`.wire .w-${k}`), at = p?.querySelector('.w-at')
+      return { where: p?.querySelector('.w-where')?.textContent ?? '', text: at ? at.textContent.slice((at.querySelector('i')?.textContent ?? '').length) : null }
+    }
+    return { near: side('near'), far: side('far'), of: document.querySelector('.wire .w-near .w-cites span')?.textContent ?? null, match: document.querySelector('.wire .w-match')?.textContent ?? '', label: document.querySelector('.wire .w-label')?.textContent ?? '', url: location.search }
+  })
+  const sameRoute = x => { const a = routeOf(x.near.text ?? ''), b = routeOf(x.far.text ?? ''); return !!a && !!b && routeScore(a, b) > 0 }
+  const bothShown = () => page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length === 2, { timeout: 15000 }).catch(() => {})
+  const strandPairs = async (q, title, n, nearFile, farFile, label) => {
+    await open(q)
+    await sleep(800)
+    const k = await page.evaluate(t => [...document.querySelectorAll('.wire .w-strand b')].findIndex(b => b.textContent.startsWith(t)), title)
+    await page.evaluate(k => document.querySelectorAll('.wire .w-strand')[k].click(), k)
+    await bothShown()
+    await sleep(700)
+    const seen = []
+    for (let j = 0; j < n; j++) {
+      if (j) { await page.click('.wire .w-near .w-cites button:last-child'); await bothShown(); await sleep(500) }
+      seen.push(await pairShown())
+      await shot(`11-${label}-${title.split(' ')[0]}-${j + 1}`)
+    }
+    return { seen, ok: seen.every((x, j) => x.of === `${j + 1} of ${n}` && nearFile.test(x.near.where) && farFile.test(x.far.where) && /^Matched · /.test(x.match) && x.label !== 'unmatched' && sameRoute(x)) && new Set(seen.map(x => x.near.where + x.far.where)).size === n }
+  }
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    const tag = label.replace('%', 'pct')
+    const up = await strandPairs('model=zoom-in-architecture&wire=mapper~service', 'uploads bundles', 3, /^spike\/scripts\/zoom\.mjs:\d+$/, /^spike\/vite\.config\.ts:\d+$/, tag)
+    check(`on ${label}, Mapper ↔ Viewer service steps request with handler: each of its 3 pairs names one route on both sides, the caller always zoom.mjs`, up.ok && up.seen.map(x => routeWords(routeOf(x.far.text))).join() === '/upload,/maps,/published', JSON.stringify(up.seen))
+    // The third pair, reloaded from its address: the same request and the same handler.
+    const last = up.seen.at(-1)
+    await open(last.url.slice(1))
+    await bothShown()
+    await sleep(700)
+    const again = await pairShown()
+    check(`on ${label}, a pair reloaded from its address shows the same request and handler`, again.near.where === last.near.where && again.far.where === last.far.where && again.of === '3 of 3' && sameRoute(again), JSON.stringify({ last, again }))
+    const hand = await strandPairs('model=zoom-in-architecture&wire=viewer~service', 'keeps models', 5, /^spike\/scripts\/store\.mjs:\d+$/, /^spike\/src\/main\.ts:\d+$/, tag)
+    // The index write is read only as the index, a model write only as a model.
+    const index = x => /index\.json/.test(x.near.text ?? '') === /index\.json/.test(x.far.text ?? '')
+    check(`on ${label}, the model hand-off steps a write with the read of the same file: 5 pairs, never a model write with an index read`, hand.ok && hand.seen.every(index), JSON.stringify(hand.seen))
+  }
+  await page.setViewport({ width: 1440, height: 900 })
 
   // A phone: the wire's frame is the same however it is reached, and no strand runs through a label.
   const geometry = () => page.evaluate(() => {

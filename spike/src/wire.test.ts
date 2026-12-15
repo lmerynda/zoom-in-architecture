@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
 import { relWord } from './model'
-import { chosenOf, citeFromWords, citeKey, citeWords, declLine, endOf, endWord, findCite, lineMark, matchNames, nameList, provenanceOf, provenanceWords, publishedRows, readsName, resolveUse, returnStrand, strands, strandsWord, telling, travel, type CiteKey } from './wire'
+import { chosenOf, citeFromWords, citeKey, citeWords, declLine, endOf, endWord, findCite, lineMark, matchNames, nameList, provenanceOf, provenanceWords, publishedRows, readsName, resolveUse, returnStrand, strands, strandsWord, telling, travel, unitNamed, unitWords, type CiteKey } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -12,7 +12,7 @@ const model: ModelJson = {
   ],
   relations: [
     // The call and the route that answers it; the route is in a file the map shows nowhere.
-    { source: 'web.code', target: 'api.store', title: 'reads source (/source)', kind: 'runtime', via: 'HTTP', evidence: [{ at: 'web/code.ts:230', line: 230, code: 'fetch(`/source`)' }, { at: 'server/config.ts:107', line: 107, code: "use('/source')" }] },
+    { source: 'web.code', target: 'api.store', title: 'reads source (/source)', kind: 'runtime', via: 'HTTP', evidence: [{ at: 'web/code.ts:230', line: 230, code: 'fetch(`/source`)' }, { at: 'server/config.ts:107', line: 107, code: "server.middlewares.use('/source', (req, res) => {" }] },
     // A hand-off: the store writes the models the page fetches later, both ends cited, more lines than the call.
     { source: 'api.store', target: 'web.main', title: 'keeps models', kind: 'runtime', via: 'HTTP', through: 'models/*.json', seen: 3, seenOf: 'requests', evidence: [{ at: 'web/main.ts:61', line: 61, code: 'fetch(models)' }, { at: 'api/store.mjs:39', line: 39, code: 'writeAtomic(…)' }, { at: 'api/store.mjs:52', line: 52, code: 'writeAtomic(index)' }] },
     // Its title lists the first few names; `names` holds them all.
@@ -432,5 +432,76 @@ describe('returnStrand', () => {
   it('has no strand to return to while a call is open', () => {
     expect(returnStrand({ s: 3, t: 9, call: null }, { s: 3, t: 9, call: 6 })).toBeNull()
     expect(returnStrand({ s: 3, t: 9, call: 5 }, { s: 3, t: 9, call: 6 })).toBeNull()
+  })
+})
+
+describe('a runtime strand steps through matched pairs', () => {
+  const ev = (at: string, code: string) => ({ at, line: Number(at.split(':').pop()), code })
+  // The mapper's three requests, the dev server's three handlers in a config the map shows nowhere,
+  // and the store's two writes with the page's three reads: the self-map's own evidence, lines as they read.
+  const m = new Tree({
+    name: 'm',
+    elements: [el('cli', null), el('cli.zoom', 'cli', { metadata: { path: 'cli/zoom.mjs' } }), el('svc', null), el('svc.store', 'svc', { metadata: { path: 'svc/store.mjs' } }), el('web', null), el('web.main', 'web', { metadata: { path: 'web/main.ts' } })],
+    relations: [
+      { source: 'cli.zoom', target: 'svc.store', title: 'uploads, pulls', kind: 'runtime', via: 'HTTP', evidence: [
+        ev('cli/zoom.mjs:65', "res = await fetch(new URL('/upload', service), { method: 'POST' })"),
+        ev('cli/zoom.mjs:267', 'try { res = await fetch(new URL(`/maps/${encodeURIComponent(a)}.json`, service)) } catch {}'),
+        ev('cli/zoom.mjs:271', 'const p = await fetch(new URL(`/published/${encodeURIComponent(a)}.json`, service))'),
+        ev('vite.config.ts:55', "server.middlewares.use('/upload', (req, res, next) => {"),
+        ev('vite.config.ts:81', "server.middlewares.use('/maps', (req, res, next) => {"),
+        ev('vite.config.ts:90', "server.middlewares.use('/published', (req, res, next) => {"),
+      ] },
+      { source: 'svc.store', target: 'web.main', title: 'keeps models', kind: 'runtime', via: 'HTTP', through: 'models/*.json', evidence: [
+        ev('svc/store.mjs:114', "writeAtomic(at(root, 'public/models', `${name}.json`), models.architecture)"),
+        ev('svc/store.mjs:52', "writeAtomic(at(root, 'public/models', 'index.json'), JSON.stringify(entries))"),
+        ev('web/main.ts:69', 'const res = await fetch(`${import.meta.env.BASE_URL}models/${modelFile}.json`)'),
+        ev('web/main.ts:169', 'const index = await (await fetch(`${import.meta.env.BASE_URL}models/index.json`)).json()'),
+        ev('web/main.ts:2114', 'const res = await fetch(`${import.meta.env.BASE_URL}models/${name}.json?v=${Date.now()}`)'),
+      ] },
+      { source: 'cli.zoom', target: 'svc.store', title: 'pulls one', kind: 'runtime', via: 'HTTP', evidence: [ev('cli/zoom.mjs:300', "fetch('/examples')"), ev('vite.config.ts:9', 'app.get("/different", h)')] },
+    ],
+  })
+  const across = (a: string, b: string, k: number) => strands(m, m.byId.get(a)!, m.byId.get(b)!, [k])[0]
+  const [up, keeps, odd] = [across('cli', 'svc', 0), across('svc', 'web', 1), across('cli', 'svc', 2)]
+  const lines = (x: typeof up) => x.units.map(u => `${u.near == null ? '-' : x.near[u.near].line}>${u.far == null ? '-' : x.far[u.far].line}`)
+
+  it('puts the server’s own handler registrations on the end it reaches, never the caller’s', () => {
+    expect(up.near.map(c => c.path)).toEqual(['cli/zoom.mjs', 'cli/zoom.mjs', 'cli/zoom.mjs'])
+    expect(up.far.map(c => `${c.path}:${c.line}`)).toEqual(['vite.config.ts:55', 'vite.config.ts:81', 'vite.config.ts:90'])
+  })
+
+  it('pairs each request with the handler of its route, and each write with the read of its artifact', () => {
+    expect(lines(up)).toEqual(['65>55', '267>81', '271>90'])
+    expect(lines(keeps)).toEqual(['114>69', '114>2114', '52>169'])
+    expect(up.units.map(u => unitWords(up, u).said)).toEqual(['Matched · POST /upload', 'Matched · /maps/*.json', 'Matched · /published/*.json'])
+    expect(unitWords(up, up.units[0]).full).toBe('The request and the handler both name POST /upload')
+    expect(unitWords(keeps, keeps.units[2])).toEqual({ said: 'Matched · public/models/index.json', full: 'The write and the read both name public/models/index.json' })
+  })
+
+  it('shows a request no cited handler serves alone, its other end saying so', () => {
+    expect(lines(odd)).toEqual(['300>-', '->9'])
+    expect(odd.units.map(u => unitWords(odd, u).said)).toEqual(['Unmatched · no cited handler serves /examples', 'Unmatched · no cited request asks for GET /different'])
+    expect(endOf(m, odd, 'far', odd.units[0].far)).toEqual({ show: 'file', path: 'svc/store.mjs', why: 'Unmatched: no handler cited on this end serves the other end’s request.' })
+    expect(endOf(m, odd, 'near', odd.units[1].near)).toEqual({ show: 'file', path: 'cli/zoom.mjs', why: 'Unmatched: no request cited on this end asks for the route the other end serves.' })
+  })
+
+  it('says nothing of a use’s own lines: they are one end, not pairs', () => {
+    const use = strands(tree, id('web'), id('api'), all).find(x => x.kind === 'code')!
+    expect(use.units).toEqual([{ near: 0, far: null, how: 'end' }, { near: 1, far: null, how: 'end' }])
+    expect(unitWords(use, use.units[0])).toEqual({ said: '', full: '' })
+  })
+
+  it('finds the unit a link names by its two lines; a pair the code no longer makes gives way to its line’s pair now', () => {
+    const u = keeps.units
+    expect(unitNamed(u, null, null)).toBe(0)
+    expect(unitNamed(u, 0, 2)).toBe(1)
+    expect(unitNamed(u, 1, 1)).toBe(2)
+    // Write 114 with the index read was never a pair: the write's own first pair stands in.
+    expect(unitNamed(u, 0, 1)).toBe(0)
+    // The far line alone named, or one no longer cited on the near end.
+    expect(unitNamed(u, null, 2)).toBe(1)
+    expect(unitNamed(u, -1, 1)).toBe(2)
+    expect(unitNamed(u, -1, -1)).toBe(0)
+    expect(unitNamed([], 3, 3)).toBe(0)
   })
 })
