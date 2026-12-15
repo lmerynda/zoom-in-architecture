@@ -207,14 +207,90 @@ export interface ProblemReport {
   unlayered: number
 }
 
+/** A file's name as the reader knows it: main.ts. */
+const fileName = (tree: Tree, i: number) => tree.els[i].metadata!.path!.split('/').pop()!
+
+/** Whether relation k is a use in code the rules leave out only because an entry file makes it. */
+const byEntry = (tree: Tree, k: number) => tree.relKind[k] === 'code' && isFile(tree, tree.rels[k * 2]) && isFile(tree, tree.rels[k * 2 + 1]) && isEntry(tree, tree.rels[k * 2])
+
+/** Why the rules leave relation k out, as a short reason; null when they judge it. */
+export function uncounted(tree: Tree, k: number): string | null {
+  const s = tree.rels[k * 2], t = tree.rels[k * 2 + 1]
+  if (tree.relKind[k] === 'runtime') return 'a call at runtime'
+  if (tree.relKind[k] === 'types') return 'a type-only import'
+  if (!isFile(tree, s) || !isFile(tree, t)) return 'a link drawn, not code'
+  if (byEntry(tree, k)) return `${fileName(tree, s)} is an entry file`
+  return null
+}
+
 /** The uses the rules judge: one file's use in code of another, not made by an entry file; none of `without`. */
 export function judgedRelations(tree: Tree, without?: ReadonlySet<number>): number[] {
   const out: number[] = []
-  for (let k = 0; k < tree.relKind.length; k++) {
-    const s = tree.rels[k * 2], t = tree.rels[k * 2 + 1]
-    if (tree.relKind[k] === 'code' && isFile(tree, s) && isFile(tree, t) && !isEntry(tree, s) && !without?.has(k)) out.push(k)
+  for (let k = 0; k < tree.relKind.length; k++) if (!without?.has(k) && uncounted(tree, k) == null) out.push(k)
+  return out
+}
+
+/** How a relation between a problem's two cards stands with its rule: the uses it flags, the others it counts, and those it leaves out. */
+export type StrandRole = 'flagged' | 'counted' | 'excluded'
+export interface StrandCount { role: StrandRole; why: string }
+
+/**
+ * Each of `rels` (the relations between a problem's two cards) as the problem's rule counts it, with
+ * a word on why: flagged (its uses, the ones to read first), counted (judged, the problem's context:
+ * a cycle's way back), or left out (an entry file's wiring, a call at runtime, a link drawn).
+ */
+export function strandCounts(tree: Tree, p: Problem, rels: number[]): Map<number, StrandCount> {
+  const flagged = new Set(p.kind === 'coupling' ? [] : p.rels)
+  const inside = (root: number, n: number) => n === root || tree.isAncestor(root, n)
+  const out = new Map<number, StrandCount>()
+  for (const k of rels) {
+    const not = uncounted(tree, k)
+    if (not) out.set(k, { role: 'excluded', why: `Not counted: ${not}` })
+    else if (flagged.has(k)) out.set(k, { role: 'flagged', why: p.kind === 'grain' ? 'Flagged: against the grain' : p.both ? 'Flagged: one way of the tangle' : 'Flagged: the use to cut' })
+    else out.set(k, { role: 'counted', why: p.kind === 'coupling' ? 'Counted' : inside(p.a, tree.rels[k * 2]) ? 'Counted: the same way' : 'Counted: the way back' })
   }
   return out
+}
+
+/** One way between a problem's two cards, counted as its rule counts it. */
+export interface WayCount {
+  from: number
+  to: number
+  /** Every relation that way the map holds. */
+  all: number
+  /** Left out because an entry file makes them, and for any other reason (runtime calls, links drawn). */
+  entry: number
+  other: number
+  /** What the rule judges, and what is left of that once the previewed uses are gone. */
+  counted: number
+  after: number
+}
+
+/**
+ * A cycle's arithmetic, way by way, the flagged way first: all its relations, those the rule leaves
+ * out, those it counts, and those left after the previewed removal of `removed`. It says why one use
+ * cut can break a cycle the panel lists four uses of.
+ */
+export function wayCounts(tree: Tree, p: Problem, rels: number[], removed: readonly number[]): [WayCount, WayCount] {
+  const gone = new Set(removed)
+  const inside = (root: number, n: number) => n === root || tree.isAncestor(root, n)
+  const way = (from: number, to: number): WayCount => {
+    const c: WayCount = { from, to, all: 0, entry: 0, other: 0, counted: 0, after: 0 }
+    for (const k of rels) {
+      if (!inside(from, tree.rels[k * 2]) || !inside(to, tree.rels[k * 2 + 1])) continue
+      c.all++
+      if (byEntry(tree, k)) c.entry++
+      else if (uncounted(tree, k)) c.other++
+      else { c.counted++; if (!gone.has(k)) c.after++ }
+    }
+    return c
+  }
+  return [way(p.a, p.b), way(p.b, p.a)]
+}
+
+/** The entry files among `rels` whose uses the rule leaves out, by name: main.ts. */
+export function entryFiles(tree: Tree, rels: number[]): string[] {
+  return [...new Set(rels.filter(k => byEntry(tree, k)).map(k => fileName(tree, tree.rels[k * 2])))].sort()
 }
 
 /**
@@ -558,7 +634,7 @@ export function problemsSection(tree: Tree, report: ProblemReport, here: number,
  * Above an open problem's arrow: which problem it is, why it is listed, the ring it closes, and
  * buttons for the previous, the next and the list (a phone has no ] or [).
  */
-export function problemNote(tree: Tree, p: Problem, k: number, total: number, act: { step: (dir: 1 | -1) => void; list: () => void; whatIf?: (on: boolean) => WhatIf | null }, previewing = false): HTMLElement {
+export function problemNote(tree: Tree, p: Problem, k: number, total: number, act: { step: (dir: 1 | -1) => void; list: () => void; whatIf?: (on: boolean) => WhatIf | null }, previewing = false, across: number[] = []): HTMLElement {
   const box = el('section', `d-problem k-${p.kind}`)
   box.setAttribute('aria-label', `Problem ${k + 1} of ${total}`)
   box.append(el('span', 'd-kindtag', `Problem ${k + 1} of ${total} · ${KIND_ONE[p.kind]}`), el('p', '', p.why))
@@ -582,11 +658,42 @@ export function problemNote(tree: Tree, p: Problem, k: number, total: number, ac
       box.classList.toggle('previewing', !!w)
       if (!w) return void out.replaceChildren()
       const t = whatIfText(tree, p, w)
-      out.replaceChildren(el('p', w.survives ? 'd-whatif-kept' : 'd-whatif-gone', t.verdict), el('p', '', t.level), el('p', 'd-hint', t.caveat))
+      out.replaceChildren(el('p', w.survives ? 'd-whatif-kept' : 'd-whatif-gone', t.verdict), ...(p.kind === 'cycle' && across.length ? countTable(tree, p, across, w.removed) : []), el('p', '', t.level), el('p', 'd-hint', t.caveat))
     }
     toggle.onclick = () => show(toggle.getAttribute('aria-pressed') !== 'true')
     box.append(toggle, out)
     if (previewing) show(true)
   }
   return box
+}
+
+/**
+ * A cycle's counting beside its preview, way by way: all the uses the map holds, those the rule
+ * leaves out (an entry file's wiring, calls at runtime, links drawn), those it counts, and those left
+ * once the previewed uses are gone; then, when an entry file's uses are left out, why.
+ */
+export function countTable(tree: Tree, p: Problem, across: number[], removed: readonly number[]): HTMLElement[] {
+  const ways = wayCounts(tree, p, across, removed)
+  const t = el('table', 'd-count-table')
+  t.append(el('caption', '', 'How this rule counts'))
+  const head = el('tr')
+  head.append(el('th'), ...ways.map(w => { const th = el('th', '', `${tree.els[w.from].title} → ${tree.els[w.to].title}`); th.scope = 'col'; return th }))
+  t.append(head)
+  const entries = entryFiles(tree, across)
+  const row = (name: string, of: (w: WayCount) => number, cls = '') => {
+    const tr = el('tr', cls)
+    const th = el('th', '', name)
+    th.scope = 'row'
+    tr.append(th, ...ways.map(w => el('td', '', String(of(w)))))
+    t.append(tr)
+  }
+  row('All uses on the map', w => w.all)
+  if (ways.some(w => w.entry)) row(`Not counted: ${entries.join(', ')}, entry ${entries.length === 1 ? 'file' : 'files'}`, w => w.entry, 'd-count-out')
+  if (ways.some(w => w.other)) row('Not counted: runtime calls, links drawn', w => w.other, 'd-count-out')
+  row('Counted by this rule', w => w.counted, 'd-count-sum')
+  row('After the preview', w => w.after, 'd-count-sum')
+  const out: HTMLElement[] = [t]
+  const n = ways.reduce((x, w) => x + w.entry, 0)
+  if (n) out.push(el('p', 'd-hint', `An entry file wires every part by design, so this rule leaves out ${entries.join(' and ')}’s ${n} use${n === 1 ? '' : 's'} here.`))
+  return out
 }

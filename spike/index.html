@@ -248,6 +248,8 @@
     .d-actions button { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
     .d-actions button.primary { background: var(--act); border-color: var(--act); color: var(--act-ink); font-weight: 600; }
     .d-actions button:hover { filter: brightness(1.15); }
+    /* The selection's heading holding focus (after a search) says what Enter does there: its way in. */
+    #details:not(.outline):has(> .d-head h2:focus) > .d-actions > .primary::after, #details:not(.outline):has(> .d-head h2:focus) .d-grip-act::after { content: 'Enter'; margin-left: 8px; padding: 0 5px; border: 1px solid currentColor; border-radius: 4px; font-size: 10px; font-weight: 600; letter-spacing: 0.02em; opacity: 0.8; }
     :is(#details, #pinned) p.d-rank { color: var(--text); font-size: 13px; margin: 8px 0 0; }
     .d-rels { margin-top: 14px; }
     .d-rels h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; }
@@ -474,6 +476,8 @@
     .d-problem-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .d-edge li.d-flagged { border-left: 3px solid #f43f5e; background: rgba(244, 63, 94, 0.07); }
     .d-edge li.d-flagged .d-flag { color: #fda4af; font-style: normal; font-size: 11px; }
+    .d-edge li.d-uncounted { opacity: 0.72; border-left: 3px dashed var(--line); }
+    .d-edge li.d-uncounted .d-flag { color: var(--dim); font-style: normal; font-size: 11px; border: 1px dashed currentColor; border-radius: 999px; padding: 0 6px; margin-right: 4px; }
     #arrows button { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); font: inherit; padding: 2px 8px; border-radius: 6px; cursor: pointer; }
     body.reading #arrows { display: none; }
     /* A phone: the legend keeps beside Back at the foot, and steps away while the sheet is up. */

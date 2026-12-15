@@ -306,6 +306,50 @@ try {
   const acmeRest = await restOn(await page.evaluate(() => window.__spike.id('acme.catalog.productDb')), false)
   await shot('06f-acme-leaf-rest')
   check('a real map\'s leaf rests the same way, its readout naming it', acmeRest.whole && Math.abs(acmeRest.fill - 0.66) < 0.03 && acmeRest.crumb === 'Product DB' && acmeRest.readout === 'Database', JSON.stringify(acmeRest))
+  // An ordinary off-centre wheel journey, the pointer never moved toward the middle (the reviewer's
+  // own, at 1440×900): the leaf the last turn stopped on rests, named by the breadcrumb and the
+  // readout, as a centred approach does.
+  await page.setViewport({ width: 1440, height: 900 })
+  await open('model=synthetic&n=10000')
+  for (const [x, y, d, n] of [[303, 373, -125, 5], [303, 373, -125, 6], [239, 623, -120, 6], [822, 535, -121, 5], [831, 540, -122, 6]]) {
+    await page.mouse.move(x, y)
+    for (let k = 0; k < n; k++) { await page.mouse.wheel({ deltaY: d }); await sleep(50) }
+    await sleep(900)
+    await landed()
+  }
+  await sleep(600)
+  await landed()
+  const leafView = () => page.evaluate(() => {
+    const s = window.__spike, R = s.renderer, t = s.tree, i = R.restLeaf, [l, top, r, b] = s.freeFrames()[0]
+    const sm = (() => { for (let k = 1; k < t.size; k++) if (t.els[k].title === 'Search Module' && t.els[t.parent[k]].title === 'Ledger Controller') return k; return -1 })()
+    const [x, y, w, h] = R.screenRectOf(sm)
+    return { crumbs: R.breadcrumb().map(k => t.els[k].title).join(' › '), readout: document.querySelector('#zoombar .z-pct').textContent, rest: i > 0 ? t.els[i].title : '', whole: x >= l - 1 && y >= top - 1 && x + w <= r + 1 && y + h <= b + 1, fill: +Math.max(w / (r - l), h / (b - top)).toFixed(3), dx: Math.round(x + w / 2 - (l + r) / 2), dy: Math.round(y + h / 2 - (top + b) / 2) }
+  })
+  const offCentre = await leafView()
+  await shot('06g-leaf-rest-off-centre')
+  check('an off-centre wheel journey to Search Module rests on it as a centred one does: breadcrumb, readout and framing agree',
+    offCentre.crumbs === 'Orders Area › Pricing Hub › Search API › Ledger Controller › Search Module' && offCentre.readout === 'Module' && offCentre.rest === 'Search Module' && offCentre.whole && Math.abs(offCentre.fill - 0.66) < 0.03 && Math.abs(offCentre.dx) <= 3 && Math.abs(offCentre.dy) <= 3, JSON.stringify(offCentre))
+  // A drag in the pause after the wheel stopped on a leaf is the reader moving on: no rest pulls the view back.
+  const sm = await page.evaluate(() => { const t = window.__spike.tree; for (let k = 1; k < t.size; k++) if (t.els[k].title === 'Search Module' && t.els[t.parent[k]].title === 'Ledger Controller') return k; return -1 })
+  await page.evaluate(i => window.__spike.fly(window.__spike.tree.parent[i]), sm)
+  await landed()
+  let at = [0, 0]
+  for (let k = 0; k < 30; k++) {
+    const [x, y] = await page.evaluate(i => { const r = window.__spike.renderer.screenRectOf(i); return [r[0] + r[2] * 0.15, r[1] + r[3] * 0.2] }, sm)
+    at = [Math.max(5, Math.min(1435, x)), Math.max(70, Math.min(860, y))]
+    await page.mouse.move(...at)
+    await page.mouse.wheel({ deltaY: -200 })
+    await sleep(40)
+  }
+  await page.mouse.down()
+  await page.mouse.move(at[0] + 260, at[1] + 200, { steps: 6 })
+  await sleep(150)
+  await page.mouse.up()
+  await sleep(1200)
+  await landed()
+  const draggedOff = await leafView()
+  check('a drag in the pause after the wheel stops on a leaf keeps where the drag left it, uncentred', Math.hypot(draggedOff.dx, draggedOff.dy) > 120, JSON.stringify(draggedOff))
+  await page.setViewport({ width: 1600, height: 1000 })
   await page.setViewport({ width: 1600, height: 1000 })
   await open('model=knights-of-darkness')
   await page.evaluate(() => window.__spike.fit(window.__spike.id('backend')))
@@ -996,6 +1040,66 @@ try {
   check('the place you are in has a tab, not a band, its name at the place size', !inside.band && inside.placeShown && inside.place >= 24 && inside.place <= 28, JSON.stringify(inside))
   check('the container around the place is framed in view, its name held on the screen', inside.outerShown && inside.outerY >= inside.safeTop - 12 && inside.outerRight <= inside.w, JSON.stringify(inside))
   check('a store is drawn as a drum of layers, not a card', inside.stores.every(Boolean), JSON.stringify(inside))
+
+  // ] steps from the selection to what it uses under the same framing contract as a folded wire:
+  // both cards drawn as themselves and named, and the route between them, every bend and the middle
+  // of every stretch, in the free frame, clear of the inspector and the minimap (Boutique: Checkout → Cart API).
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
+    await page.setViewport(vp)
+    await open('model=boutique')
+    await landed()
+    await page.keyboard.press('/')
+    await sleep(300)
+    await page.keyboard.type('checkout')
+    await sleep(500)
+    await page.keyboard.press('Enter')
+    await landed()
+    await page.keyboard.press(']')
+    await sleep(400); await landed(); await sleep(300)
+    const pair = await page.evaluate(() => {
+      const s = window.__spike, rd = s.renderer, a = rd.selected, b = rd.target, frames = s.freeFrames()
+      if (a <= 0 || b <= 0) return { a, b }
+      const share = r => Math.max(...frames.map(f => { const iw = Math.max(0, Math.min(r[0] + r[2], f[2]) - Math.max(r[0], f[0])), ih = Math.max(0, Math.min(r[1] + r[3], f[3]) - Math.max(r[1], f[1])); return r[2] > 0 && r[3] > 0 ? (iw * ih) / (r[2] * r[3]) : 0 }))
+      const named = i => !!(rd.views[i]?.title?.visible || rd.views[i]?.title2?.visible || rd.tags?.some(t => t.text.visible && t.text.text === s.tree.els[i].title))
+      const ends = [a, b].map(i => ({ id: s.tree.els[i].id, itself: rd.rep(i) === i, named: named(i), share: +share(rd.screenRectOf(i)).toFixed(2) }))
+      const route = rd.router.route(a, b) ?? []
+      const into = (x, y) => frames.some(f => x >= f[0] && x <= f[2] && y >= f[1] && y <= f[3])
+      const out = []
+      for (let j = 2; j + 3 < route.length; j += 2) { const [x, y] = s.cam.toScreen(route[j], route[j + 1]); if (!into(x, y)) out.push(['bend', Math.round(x), Math.round(y)]) }
+      for (let j = 0; j + 3 < route.length; j += 2) { const [x, y] = s.cam.toScreen((route[j] + route[j + 2]) / 2, (route[j + 1] + route[j + 3]) / 2); if (!into(x, y)) out.push(['middle', Math.round(x), Math.round(y)]) }
+      return { ends, bends: route.length / 2, out, intent: s.intent.kind }
+    })
+    await shot(`step-uses-${label.replace('%', '')}`)
+    check(`at ${label}, ] from Checkout shows it and what it uses, named, with the route between, clear of the panels`, !!pair.ends && pair.ends[0].id === 'boutique.frontend.checkout' && pair.ends.every(e => e.itself && e.named && e.share >= 0.9) && pair.bends >= 2 && !pair.out.length && pair.intent === 'cards', JSON.stringify(pair))
+  }
+
+  // A file found by search, from the keyboard alone: ? and Esc, /, its name, Enter selects it with
+  // focus on the panel's heading, which says Enter reads it; the second Enter opens its code, as the
+  // controls sheet promises. On a desktop and at 200%.
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture')
+    await landed()
+    await focusMap()
+    await page.keyboard.press('?'); await sleep(300)
+    await page.keyboard.press('Escape'); await sleep(200)
+    await page.keyboard.press('/'); await sleep(200)
+    await page.keyboard.type('install.ts'); await sleep(400)
+    await page.keyboard.press('Enter'); await sleep(600)
+    await landed()
+    const picked = await page.evaluate(() => {
+      const a = document.activeElement, primary = [...document.querySelectorAll('#details > .d-actions > .primary, #details .d-grip-act')].find(b => b.offsetParent)
+      return { heading: a?.tagName === 'H2' && !!a.closest('#details .d-head'), title: a?.textContent, ring: getComputedStyle(a).outlineStyle !== 'none', hint: primary ? getComputedStyle(primary, '::after').content : null, label: primary?.textContent }
+    })
+    await shot(`17-file-found-${label.replace('%', '')}`)
+    check(`at ${label} a file picked in search has focus on its heading, a ring on it, and its Read code says Enter`, picked.heading && picked.title === 'install' && picked.ring && picked.hint === '"Enter"' && picked.label === 'Read code', JSON.stringify(picked))
+    await page.keyboard.press('Enter'); await sleep(900)
+    const read = await page.evaluate(() => ({ reader: !!document.querySelector('.reader') && !document.querySelector('.reader').hidden, file: document.querySelector('.reader')?.textContent.includes('controls/install.ts'), focus: !!document.activeElement?.closest('.reader') }))
+    await shot(`17-file-read-${label.replace('%', '')}`)
+    check(`at ${label} Enter on the found file's heading reads its code, focus in the reader`, read.reader && read.file && read.focus, JSON.stringify(read))
+    await page.keyboard.press('Escape'); await sleep(400)
+  }
+  await page.setViewport({ width: 1600, height: 1000 })
 } catch (e) {
   failed++
   console.log('FAIL', e.stack ?? e)

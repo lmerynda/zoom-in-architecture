@@ -6,7 +6,8 @@
 // line reads whole, and with the Changed lens and an investigation up the open wire keeps its
 // rectangle; the citation shown survives a reload and Back. A line importing many names offers them
 // as a choice of their own, scrolling and filtered, that folds to one chip once one is chosen; a use
-// opens on a line that uses its name, its import a later citation. Folding a wire lands on both its cards, named, and the route between, however far apart they stand.
+// opens on a line that uses its name, its import a later citation. Folding a wire lands on both its cards, named, and the route between, however far apart they stand,
+// every bend and its label in view (Bigbank), and a linked relation folded on a desktop is framed again, as Changes frames it, when the window shrinks to 200%.
 // usage: node scripts/wire-test.mjs [outDir]   (dev server running)
 import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
@@ -192,13 +193,15 @@ try {
     return page.evaluate(() => {
       const w = document.getElementById('welcome'), r = w.getBoundingClientRect(), b = w.querySelector('.follow')?.getBoundingClientRect()
       const hit = b && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)
-      return { shown: !w.hidden, q: w.querySelector('.w-question')?.textContent, inside: r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1, reachable: !!hit && hit.closest('.follow') !== null }
+      return { shown: !w.hidden, q: w.querySelector('.w-question')?.textContent, promise: w.querySelector('.w-promise')?.textContent, inside: r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1, reachable: !!hit && hit.closest('.follow') !== null }
     })
   }
   for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
     await page.setViewport(vp)
     const w = await firstVisit()
     check(`on ${label}, a first visit asks how the viewer talks to its service, inside the screen, Follow in reach`, w.shown && w.q === 'How does Viewer talk to Viewer service?' && w.inside && w.reachable, JSON.stringify(w))
+    // Only calls are promised an answer: the files the service writes for the viewer are counted apart.
+    check(`on ${label}, the welcome promises an answer only for its calls, the hand-offs counted apart`, w.promise === '2 HTTP calls and 2 hand-offs; follow a call to the line that makes it and the line that answers it.', w.promise)
     await shot(`05-first-${label.replace('%', 'pct')}`)
     await page.click('#welcome .follow')
     await sleep(1500)
@@ -209,6 +212,9 @@ try {
       return { welcome: !document.getElementById('welcome').hidden, seen: localStorage.getItem('zoom.introSeen'), firstCallInReach: !!hit && hit.closest('.w-strand') !== null }
     })
     check(`on ${label}, the first call is in reach, not under the panel`, after.firstCallInReach, JSON.stringify(after))
+    // The demonstration opens on a genuine request and its handler: the /source call leads, the hand-offs after the calls.
+    const lead = await page.evaluate(() => [...document.querySelectorAll('.wire .w-strand')].map(b => ({ title: b.querySelector('b')?.textContent, pair: b.querySelector('.w-pair')?.textContent, hand: !!b.querySelector('.w-hand') })))
+    check(`on ${label}, the first strand is the /source call from the code view to the service, both ends named, the hand-offs last`, lead[0]?.title === "reads a file's uploaded source (/source)" && lead[0].pair === 'code → store' && !lead[0].hand && !lead[1]?.hand && lead.slice(2).every(x => x.hand), JSON.stringify(lead))
     check(`on ${label}, Follow opens the link's 4 calls and puts the welcome away for good`, followed.open && followed.strands.length === 4 && !after.welcome && after.seen === '1', JSON.stringify({ strands: followed.strands, ...after }))
     await shot(`06-followed-${label.replace('%', 'pct')}`)
   }
@@ -257,6 +263,26 @@ try {
     const seen = await citedInView()
     check(`on ${label}, both cited lines of the source call are in view without scrolling`, seen.length === 2 && seen.every(x => x.at && x.inCode && x.onScreen && x.hit), JSON.stringify(seen))
     await shot(`08-cited-${label.replace('%', 'pct')}`)
+    // Both ends named on the trail, the caller and the handler; the handler's answer published whole, not one line.
+    const said = await page.evaluate(() => ({ trail: document.querySelector('.wire .w-trail')?.textContent, heads: [...document.querySelectorAll('.wire .w-pane-head .w-kind')].map(e => e.textContent), handler: [...document.querySelectorAll('.wire .w-far .w-code > span')].map(e => e.querySelector('i')?.textContent.trim()).filter(Boolean) }))
+    check(`on ${label}, the source call names its caller and its handler, and shows the handler's answer`, said.trail === 'Viewer code.ts:336── HTTP ──►Viewer service vite.config.ts:107'.replace('336', nearLine) && said.heads.join() === 'Calls from,Reaches' && said.handler.join() === '107,108,109,110,111,112,113,114', JSON.stringify(said))
+  }
+
+  // The store's models, written then fetched, read as a hand-off: a writer and a reader, never a call and its answer.
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&wire=viewer~service')
+    await sleep(800)
+    const k = await page.evaluate(() => [...document.querySelectorAll('.wire .w-strand b')].findIndex(b => b.textContent.startsWith('keeps models')))
+    const tag = await page.evaluate(k => document.querySelectorAll('.wire .w-strand')[k]?.querySelector('.w-hand')?.textContent, k)
+    await page.evaluate(k => document.querySelectorAll('.wire .w-strand')[k].click(), k)
+    await page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length === 2, { timeout: 15000 }).catch(() => {})
+    await sleep(900)
+    const hand = await page.evaluate(() => ({ back: document.querySelector('.wire .w-back')?.textContent, count: document.querySelector('.wire .w-count')?.textContent, steps: [...document.querySelectorAll('.wire .w-step')].map(b => b.textContent), trail: document.querySelector('.wire .w-trail')?.textContent, heads: [...document.querySelectorAll('.wire .w-pane-head .w-kind')].map(e => e.textContent), label: document.querySelector('.wire .w-label')?.textContent }))
+    check(`on ${label}, the store's models read as a hand-off: written by the service, read by the viewer, over HTTP`, tag === 'Hand-off · models/*.json' && /^Viewer service store\.mjs:\d+── models\/\*\.json, read over HTTP ──►Viewer main\.ts:\d+$/.test(hand.trail) && hand.heads.join() === 'Writes,Reads' && hand.label === 'models/*.json', JSON.stringify({ tag, ...hand }))
+    // Its place among the arrow's strands is counted as a strand, never as a call.
+    check(`on ${label}, an open hand-off counts and steps strands, not calls`, hand.back === '← All 4 strands' && / · strand 3 of 4$/.test(hand.count) && hand.steps.join() === '‹ Previous strand,Next strand ›' && ![hand.back, hand.count, ...hand.steps].some(t => /\bcalls?\b/i.test(t)), JSON.stringify(hand))
+    await shot(`09-handoff-${label.replace('%', 'pct')}`)
   }
 
   // A phone: the wire's frame is the same however it is reached, and no strand runs through a label.
@@ -429,9 +455,12 @@ try {
   await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.investigations~viewer.model&call=viewer.investigations.investigate~viewer.model.changes~code')
   await settled()
   const seenUses = []
-  for (let j = 0; j < 5; j++) {
+  // Every citation, round to the first again: each name's uses, then the import.
+  for (let j = 0; j < 8; j++) {
     if (j) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
-    seenUses.push(await reach())
+    const r = await reach()
+    if (j && r.caller === seenUses[0].caller) break
+    seenUses.push(r)
   }
   await shot('14-use-per-line')
   // The caller lines, found in the served source as they read, not by numbers that move with the code.
@@ -442,7 +471,8 @@ try {
     const r = seenUses.find(u => u.caller === `spike/src/investigate.ts:${line}`), at = await declared('spike/src/changes.ts', name)
     check(`investigate.ts:${line} uses ${name}: its far end is changes.ts:${at}, wired line to line`, !!r && at > 0 && r.far === `spike/src/changes.ts:${at} · declares ${name}` && r.firm && !r.related, JSON.stringify(r))
   }
-  const imports = seenUses.find(u => !Object.keys(want).some(l => u.caller === `spike/src/investigate.ts:${l}`))
+  const importAt = await lineOf(inv, /^import .* from '\.\/changes'/)
+  const imports = seenUses.find(u => u.caller === `spike/src/investigate.ts:${importAt}`)
   check('a caller line that uses several of the names is a related file, its names to choose from, with no line-to-line wire', !!imports && imports.related && /Related file/.test(imports.far) && imports.cands.length > 1 && !imports.firm && imports.loose, JSON.stringify(imports))
   // Round again to the import line, the one that uses several names, and pick one of them.
   for (let j = 0; j < 6 && (await reach()).caller !== imports?.caller; j++) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
@@ -461,6 +491,26 @@ try {
   const entryLine = await lineOf('spike/src/places.ts', /extends View\b/)
   const at31 = viewUse.find(u => u.caller === `spike/src/places.ts:${entryLine}`), viewAt = await declared('spike/src/controls/logic.ts', 'View')
   check(`places.ts:${entryLine} uses View: its far end is controls/logic.ts:${viewAt}, not same`, !!at31 && viewAt > 0 && at31.far === `spike/src/controls/logic.ts:${viewAt} · declares View` && at31.firm, JSON.stringify(viewUse))
+
+  // The fifth review's false citation: ui.ts's `e.title.match(` (a string's own method) was cited first as
+  // a use of logic.ts's match and wired to its declaration. The first citation is now a real call of the
+  // imported match, wired to where logic.ts declares it, and no citation is a string's .match.
+  await open('model=zoom-in-architecture&in=viewer.controls&wire=viewer.controls.ui~viewer.controls.logic&call=viewer.controls.ui~viewer.controls.logic~code')
+  await settled()
+  const uiSrc = (await (await fetch(new URL(`source/zoom-in-architecture?path=${encodeURIComponent('spike/src/controls/ui.ts')}`, base))).text()).replace(/\r/g, '').split('\n')
+  const uiLine = w => uiSrc[Number(w?.match(/^spike\/src\/controls\/ui\.ts:(\d+)$/)?.[1]) - 1] ?? ''
+  const matchAt = await declared('spike/src/controls/logic.ts', 'match')
+  const uiCites = [await reach()]
+  await shot('16-ui-logic-first')
+  for (let j = 1; j < 8; j++) {
+    await page.click('.wire .w-near .w-cites button:last-child'); await settled()
+    const r = await reach()
+    if (r.caller === uiCites[0].caller) break
+    uiCites.push(r)
+  }
+  const uiFirst = uiCites[0], firstText = uiLine(uiFirst.caller)
+  check('UI → Logic leads with a real call of the imported match, wired to where logic.ts declares it', /(^|[^.\w$])match\(/.test(firstText) && matchAt > 0 && uiFirst.far === `spike/src/controls/logic.ts:${matchAt} · declares match` && uiFirst.firm, JSON.stringify({ uiFirst, firstText }))
+  check('no UI → Logic citation is a string’s own .match', uiCites.length > 1 && uiCites.every(u => uiLine(u.caller) && !/\.match\(/.test(uiLine(u.caller))), JSON.stringify(uiCites.map(u => [u.caller, uiLine(u.caller).trim()])))
 
   // A line that imports many names: its far end's names are a choice of their own, in the room the
   // code would take, every name reachable by scrolling or a filter; chosen, they fold to one chip
@@ -689,6 +739,81 @@ try {
   const far = await readerState()
   await shot('reader-far-200')
   check('at 200% the reader of a cited declaration takes the width and no Read file or inspector shows beside it', far.width >= far.vw - 24 && far.reads === 0 && !far.details, JSON.stringify(far))
+  await page.setViewport({ width: 1440, height: 900 })
+
+  // A link's relation folded where the map already shows it stays the camera's subject: the window
+  // shrunk to 720 × 450 (200% at DPR 2, and at DPR 1) frames both cards again, as the toolbar's
+  // Changes would, instead of leaving the camera at a zoom that shows neither (App shell and Model).
+  const framingNow = (a, b) => page.evaluate((a, b) => { const s = window.__spike, f = s.frameCards([s.id(a), s.id(b)]); return { cam: [s.cam.x, s.cam.y, s.cam.z], f: [f.x, f.y, f.z], intent: s.intent.kind } }, a, b)
+  for (const dpr of [2, 1]) {
+    await page.setViewport({ width: 1440, height: 900 })
+    await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.controls~viewer.rendering&call=viewer.controls.install~viewer.rendering.leaf~code')
+    await page.waitForFunction(() => { const w = document.querySelector('.wire'); return w && !w.hidden }, { timeout: 15000 })
+    await sleep(500); await landed()
+    await page.click('.wire .w-close')
+    await sleep(700); await landed()
+    const wide = await relationShown('viewer.controls', 'viewer.rendering'), kept = await framingNow('viewer.controls', 'viewer.rendering')
+    check(`a linked relation folded on a desktop is shown and kept as the camera's subject (DPR ${dpr})`, shown(wide) && kept.intent === 'cards', JSON.stringify({ wide, kept }))
+    await page.setViewport({ width: 720, height: 450, deviceScaleFactor: dpr })
+    await sleep(3000); await landed()
+    const small = await relationShown('viewer.controls', 'viewer.rendering'), now = await framingNow('viewer.controls', 'viewer.rendering')
+    await shot(`resized-link-dpr${dpr}`)
+    check(`resized to 720 × 450 at DPR ${dpr}, the linked relation still shows both cards, named, and the route`, shown(small), JSON.stringify(small))
+    check(`resized at DPR ${dpr}, the camera is where any way into the relation frames it`, sameCam(now.cam, now.f) || (Math.hypot(now.cam[0] - now.f[0], now.cam[1] - now.f[1]) * now.cam[2] < 1 && Math.abs(now.cam[2] / now.f[2] - 1) < 1e-3), JSON.stringify(now))
+  }
+
+  // A route whose bends stand beyond both cards (Bigbank: the customer and the bank, joined round
+  // their left side) is framed whole with its label, not just its two ends, at every size.
+  for (const [label, vp] of [['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['desktop', { width: 1440, height: 900 }]]) {
+    await page.setViewport(vp)
+    await open('model=bigbank&wire=customer~bigbank&call=customer~bigbank.atm~code')
+    await page.waitForFunction(() => { const w = document.querySelector('.wire'); return w && !w.hidden }, { timeout: 15000 })
+    await sleep(500); await landed()
+    await page.click('.wire .w-close')
+    await sleep(700); await landed()
+    const bank = await page.evaluate(() => {
+      const s = window.__spike, rd = s.renderer, e = rd.edge, frames = s.freeFrames()
+      if (!e) return null
+      const route = rd.router.route(rd.rep(e.s), rd.rep(e.t)) ?? []
+      const into = (x, y, m = 0) => frames.some(f => x >= f[0] + m && x <= f[2] - m && y >= f[1] + m && y <= f[3] - m)
+      const out = []
+      for (let j = 2; j + 3 < route.length; j += 2) { const [x, y] = s.cam.toScreen(route[j], route[j + 1]); if (!into(x, y, 4)) out.push(['bend', Math.round(x), Math.round(y)]) }
+      for (let j = 0; j + 3 < route.length; j += 2) { const [x, y] = s.cam.toScreen((route[j] + route[j + 2]) / 2, (route[j + 1] + route[j + 3]) / 2); if (!into(x, y, 4)) out.push(['middle', Math.round(x), Math.round(y)]) }
+      const lab = rd.labels.find(l => l.text.visible && /×7$/.test(l.text.text))
+      const labIn = !!lab && frames.some(f => lab.bg.x >= f[0] && lab.bg.y >= f[1] && lab.bg.x + lab.bg.width <= f[2] && lab.bg.y + lab.bg.height <= f[3])
+      return { ends: [s.tree.els[e.s].id, s.tree.els[e.t].id], bends: route.length / 2, out, label: lab?.text.text ?? null, labIn }
+    })
+    await shot(`bank-route-${label.replace('%', '')}`)
+    // On a phone the route bends round the cards' left side and carries its ×7; wider screens lay them
+    // side by side, a stub too short for a label (render.ts stretches), but a label drawn must be in view.
+    const bent = label === 'phone'
+    check(`at ${label} a folded Bigbank wire shows its route's every bend and its ×7 label`, !!bank && !bank.out.length && (bent ? bank.bends >= 3 && bank.labIn : bank.bends >= 2 && (bank.label == null || bank.labIn)), JSON.stringify(bank))
+  }
+
+  // Back from a call deep in a long list (the cycle's seventh, stepRole) returns focus to its own
+  // strand, the list scrolled where it was left (or, where the frame came back shorter, just enough to
+  // show it), not to the first at the top. At 200% and on a desktop.
+  for (const [label, vp] of [['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['desktop', { width: 1440, height: 900 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&in=viewer&wire=viewer.shell~viewer.controls&problem=cycle~viewer.controls~viewer.shell&whatif=1')
+    await page.waitForFunction(() => document.activeElement?.matches('.wire .w-strand'), { timeout: 10000 })
+    for (let k = 0; k < 6; k++) { await page.keyboard.press('ArrowDown'); await sleep(60) }
+    const where = () => page.evaluate(() => {
+      const a = document.activeElement, r = a.getBoundingClientRect(), boxes = [...document.querySelectorAll('.wire .w-body, .wire .w-strands')].map(e => e.getBoundingClientRect())
+      return { at: [...document.querySelectorAll('.wire .w-strand')].indexOf(a), title: a.querySelector('b')?.textContent, shown: boxes.every(b => r.top >= b.top - 1 && r.bottom <= b.bottom + 1), scroll: [...document.querySelectorAll('.wire .w-body, .wire .w-strands')].map(e => e.scrollTop), room: [...document.querySelectorAll('.wire .w-body, .wire .w-strands')].map(e => e.clientHeight) }
+    })
+    const before = await where()
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => document.querySelector('.wire .w-body.paired'), { timeout: 10000 })
+    await sleep(500)
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => document.querySelector('.wire .w-body.split'), { timeout: 10000 })
+    await sleep(500)
+    const after = await where()
+    await shot(`strand-back-${label.replace('%', '')}`)
+    check(`at ${label} Esc from the seventh call returns focus to its strand, in view, the list scrolled as it was or just enough to show it`,
+      before.at === 6 && before.title === 'stepRole' && after.at === 6 && after.title === 'stepRole' && after.shown && after.scroll.every((y, k) => Math.abs(y - before.scroll[k]) <= 2 || after.room[k] < before.room[k]), JSON.stringify({ before, after }))
+  }
   await page.setViewport({ width: 1440, height: 900 })
 
   check('no page errors', errors.length === 0, errors.join('\n'))

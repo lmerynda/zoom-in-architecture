@@ -4,7 +4,7 @@ import { EdgeRouter } from './edges'
 import { CODE_W, codeBox, type CodeSlot } from './code'
 import { drawGlyph, formOf, glyphOf, GLYPHS, type Form, type Glyph } from './icons'
 import { heatColor, type Lens } from './lens'
-import { CARD_W, HEADER, openScale, PAD, type World } from './layout'
+import { CARD_W, HEADER, openScale, PAD, rankLine, type World } from './layout'
 import { aggregateEdges, arrowLabel, kindName, type EvidenceJson, type ShownEdge, type Tree } from './model'
 import { leafDossier, leafIsPlace, restsAtLeaf } from './leaf'
 import { revealed } from './overlay'
@@ -1036,7 +1036,7 @@ export class Renderer {
     // Rank, how much crosses its boundary, and how many of its siblings it reaches: a hub many use
     // and a part that talks to everything both rank high, and the last number tells them apart.
     const rk = this.ranking, sibs = this.tree.children[this.tree.parent[i]]?.length - 1
-    const place = rk ? `${rankBadge ? '' : `#${rk.rank[i]} · `}${rk.weight[i]} relation${rk.weight[i] === 1 ? '' : 's'}${sibs > 0 ? ` · ${rk.partners[i]} of ${sibs} siblings` : ''}` : ''
+    const place = rk ? rankLine(rankBadge ? null : rk.rank[i], rk.weight[i], rk.partners[i], sibs) : ''
     const subText = [place, kind, this.surface?.(i) ?? '', seenText(el, !!this.tree.traced), el.technology, ...el.tags.map(t => '#' + t)].filter(Boolean).join(' · ')
     const spx = Math.min(tpx * 0.62, META_PX)
     // On a small file card the size line would meet the code preview's top: the preview says it.

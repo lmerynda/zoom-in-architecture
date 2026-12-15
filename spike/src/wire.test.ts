@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson } from './model'
-import { chosenOf, citeFromWords, citeWords, declLine, endOf, matchNames, nameList, provenanceOf, provenanceWords, resolveUse, strands } from './wire'
+import { relWord } from './model'
+import { chosenOf, citeFromWords, citeWords, declLine, endOf, endWord, matchNames, nameList, provenanceOf, provenanceWords, publishedRows, readsName, resolveUse, returnStrand, strands, strandsWord, telling, travel } from './wire'
 
 const el = (id: string, parent: string | null, extra = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const model: ModelJson = {
@@ -12,8 +13,8 @@ const model: ModelJson = {
   relations: [
     // The call and the route that answers it; the route is in a file the map shows nowhere.
     { source: 'web.code', target: 'api.store', title: 'reads source (/source)', kind: 'runtime', via: 'HTTP', evidence: [{ at: 'web/code.ts:230', line: 230, code: 'fetch(`/source`)' }, { at: 'server/config.ts:107', line: 107, code: "use('/source')" }] },
-    // Both ends cited, the far end's line in its own card, listed first.
-    { source: 'api.store', target: 'web.main', title: 'keeps models', kind: 'runtime', via: 'HTTP', seen: 3, seenOf: 'requests', evidence: [{ at: 'web/main.ts:61', line: 61, code: 'fetch(models)' }, { at: 'api/store.mjs:39', line: 39, code: 'writeAtomic(…)' }] },
+    // A hand-off: the store writes the models the page fetches later, both ends cited, more lines than the call.
+    { source: 'api.store', target: 'web.main', title: 'keeps models', kind: 'runtime', via: 'HTTP', through: 'models/*.json', seen: 3, seenOf: 'requests', evidence: [{ at: 'web/main.ts:61', line: 61, code: 'fetch(models)' }, { at: 'api/store.mjs:39', line: 39, code: 'writeAtomic(…)' }, { at: 'api/store.mjs:52', line: 52, code: 'writeAtomic(index)' }] },
     // Its title lists the first few names; `names` holds them all.
     { source: 'web.main', target: 'api.types', title: 'Model, Ünïcode, Kind +1', kind: 'code', names: ['Model', 'Ünïcode', 'Kind', 'helper'], lines: [3, 40] },
   ],
@@ -34,7 +35,7 @@ describe('strands', () => {
 
   it('splits cited lines by the end they are in, whatever order the evidence lists them', () => {
     const keeps = list.find(x => x.title === 'keeps models')!
-    expect(keeps.near.map(c => `${c.path}:${c.line}`)).toEqual(['api/store.mjs:39'])
+    expect(keeps.near.map(c => `${c.path}:${c.line}`)).toEqual(['api/store.mjs:39', 'api/store.mjs:52'])
     expect(keeps.far.map(c => `${c.path}:${c.line}`)).toEqual(['web/main.ts:61'])
   })
 
@@ -53,6 +54,78 @@ describe('strands', () => {
 
   it('carries nothing for an arrow with no relations', () => {
     expect(strands(tree, id('web'), id('api'), [])).toEqual([])
+  })
+})
+
+describe('a hand-off is not a call', () => {
+  const list = strands(tree, id('web'), id('api'), all)
+  const call = list.find(x => x.title.startsWith('reads'))!, keeps = list.find(x => x.title === 'keeps models')!
+
+  it('lists the call and what answers it before a hand-off cited on more lines', () => {
+    expect(list.map(x => x.title)).toEqual(['reads source (/source)', 'keeps models', 'Model, Ünïcode, Kind +1'])
+    expect(keeps.near.length + keeps.far.length).toBeGreaterThan(call.near.length + call.far.length)
+  })
+
+  it('says a hand-off’s ends as a writer and a reader, a call’s as a caller and what it reaches', () => {
+    expect(keeps.through).toBe('models/*.json')
+    expect([endWord(keeps, 'near'), endWord(keeps, 'far')]).toEqual(['Writes', 'Reads'])
+    expect([endWord(call, 'near'), endWord(call, 'far')]).toEqual(['Calls from', 'Reaches'])
+    expect(call.through).toBe('')
+  })
+
+  it('travels as what it passes on, then how it is read; a call as its transport', () => {
+    expect(travel(keeps)).toBe('models/*.json, read over HTTP')
+    expect(travel({ ...keeps, via: '' })).toBe('models/*.json')
+    expect(travel(call)).toBe('HTTP')
+    expect(travel({ ...call, via: '' })).toBe('call at runtime')
+  })
+
+  it('is named in a word apart from a call at runtime', () => {
+    expect(relWord(tree, keeps.k)).toBe('written, then read')
+    expect(relWord(tree, call.k)).toBe('call at runtime')
+  })
+
+  it('is no hand-off on a use in code, whatever the model says', () => {
+    const t = new Tree({ ...model, relations: [{ source: 'web.main', target: 'api.types', title: 'Model', kind: 'code', through: 'x.json', names: ['Model'] }] })
+    expect(t.relThrough).toEqual([''])
+  })
+})
+
+describe('strandsWord', () => {
+  const list = strands(tree, id('web'), id('api'), all)
+  const call = list.find(x => x.title.startsWith('reads'))!, keeps = list.find(x => x.title === 'keeps models')!, use = list.find(x => x.kind === 'code')!
+
+  it('counts an arrow’s strands by what each is: calls, hand-offs, uses in code, in that order', () => {
+    expect(strandsWord(list)).toBe('1 call, 1 hand-off and 1 use in code')
+    expect(strandsWord([keeps, call])).toBe('1 call and 1 hand-off')
+    expect(strandsWord([use, keeps, keeps])).toBe('2 hand-offs and 1 use in code')
+  })
+
+  it('says one kind alone, plural past one, multi-digit counts whole; and nothing as no strands', () => {
+    expect(strandsWord([call])).toBe('1 call')
+    expect(strandsWord(Array(12).fill(call))).toBe('12 calls')
+    expect(strandsWord(Array(10).fill(use))).toBe('10 uses in code')
+    expect(strandsWord([])).toBe('no strands')
+  })
+})
+
+describe('publishedRows', () => {
+  it('numbers each published line from the cited one, the first marked', () => {
+    expect(publishedRows({ path: 'vite.config.ts', line: 107, code: "use('/source', (req, res) => {\n  const url = new URL(req.url)\n  res.end(text)" })).toEqual([
+      { n: 107, text: "use('/source', (req, res) => {", at: true }, { n: 108, text: '  const url = new URL(req.url)', at: false }, { n: 109, text: '  res.end(text)', at: false },
+    ])
+  })
+
+  it('leaves the cut-off note unnumbered, past line 9 into two digits', () => {
+    expect(publishedRows({ path: 'a.ts', line: 9, code: 'a\nb\n… 4 more lines' })).toEqual([{ n: 9, text: 'a', at: true }, { n: 10, text: 'b', at: false }, { n: 0, text: '… 4 more lines', at: false }])
+  })
+
+  it('shows one line, even an empty or unread one, as the cited line', () => {
+    expect(publishedRows({ path: 'a.ts', line: 1, code: 'ünï' })).toEqual([{ n: 1, text: 'ünï', at: true }])
+    expect(publishedRows({ path: 'a.ts', line: 3, code: '' })).toEqual([{ n: 3, text: '', at: true }])
+    expect(publishedRows({ path: 'a.ts', line: 3 })).toEqual([{ n: 3, text: '', at: true }])
+    // A line that only reads like the note, as the first line, is code.
+    expect(publishedRows({ path: 'a.ts', line: 3, code: '… 4 more lines' })).toEqual([{ n: 3, text: '… 4 more lines', at: true }])
   })
 })
 
@@ -114,27 +187,47 @@ describe('endOf', () => {
 describe('resolveUse', () => {
   const names = ['changeItems', 'ghostPairs', 'sinceText', 'ChangeItem']
   it('reaches the one name a caller line uses, telling names apart by case and by length', () => {
-    expect(resolveUse('function row(c: ChangeItem) {', names)).toEqual({ to: 'name', name: 'ChangeItem' })
-    expect(resolveUse('  const items = changeItems(tree)', names)).toEqual({ to: 'name', name: 'changeItems' })
-    expect(resolveUse('  pairs = ghostPairs(a, b)', names)).toEqual({ to: 'name', name: 'ghostPairs' })
+    expect(resolveUse('function row(c: ChangeItem) {', names, 'a.ts')).toEqual({ to: 'name', name: 'ChangeItem' })
+    expect(resolveUse('  const items = changeItems(tree)', names, 'a.ts')).toEqual({ to: 'name', name: 'changeItems' })
+    expect(resolveUse('  pairs = ghostPairs(a, b)', names, 'a.ts')).toEqual({ to: 'name', name: 'ghostPairs' })
   })
   it('establishes nothing for a line that uses several of the names, and offers those', () => {
-    expect(resolveUse("import { ChangeItem, changeItems, ghostPairs } from './changes'", names)).toEqual({ to: 'unknown', why: 'several', names: ['changeItems', 'ghostPairs', 'ChangeItem'] })
+    expect(resolveUse("import { ChangeItem, changeItems, ghostPairs } from './changes'", names, 'a.ts')).toEqual({ to: 'unknown', why: 'several', names: ['changeItems', 'ghostPairs', 'ChangeItem'] })
   })
   it('establishes nothing for a line that uses none of them, nor for a longer name that starts with one, and offers them all', () => {
-    expect(resolveUse('const changeItemsCount = 0', names)).toEqual({ to: 'unknown', why: 'none', names })
-    expect(resolveUse('', names)).toEqual({ to: 'unknown', why: 'none', names })
+    expect(resolveUse('const changeItemsCount = 0', names, 'a.ts')).toEqual({ to: 'unknown', why: 'none', names })
+    expect(resolveUse('', names, 'a.ts')).toEqual({ to: 'unknown', why: 'none', names })
   })
   it('establishes nothing for a line it could not read, unless the use imports one name only', () => {
-    expect(resolveUse(null, names)).toEqual({ to: 'unknown', why: 'unread', names })
-    expect(resolveUse(null, ['View'])).toEqual({ to: 'name', name: 'View' })
+    expect(resolveUse(null, names, 'a.ts')).toEqual({ to: 'unknown', why: 'unread', names })
+    expect(resolveUse(null, ['View'], 'a.ts')).toEqual({ to: 'name', name: 'View' })
   })
   it('offers nothing to choose for a use that names nothing', () => {
-    expect(resolveUse('x()', [])).toEqual({ to: 'unknown', why: 'none', names: [] })
+    expect(resolveUse('x()', [], 'a.ts')).toEqual({ to: 'unknown', why: 'none', names: [] })
   })
   it('reads non-ASCII names and $ as part of a name', () => {
-    expect(resolveUse('let a = Ünïcodeß + Ünïcode', ['Ünïcode', 'Model'])).toEqual({ to: 'name', name: 'Ünïcode' })
-    expect(resolveUse('read($state)', ['$state', 'state'])).toEqual({ to: 'name', name: '$state' })
+    expect(resolveUse('let a = Ünïcodeß + Ünïcode', ['Ünïcode', 'Model'], 'a.ts')).toEqual({ to: 'name', name: 'Ünïcode' })
+    expect(resolveUse('read($state)', ['$state', 'state'], 'a.ts')).toEqual({ to: 'name', name: '$state' })
+  })
+  // The false citation the fifth review found: ui.ts's String.prototype.match tied to logic.ts's match.
+  it('establishes no name from a line that only calls a string’s own match, even where the use imports one name', () => {
+    const line = '    const number = e.metadata?.step ?? e.title.match(/^(\\d+) · /)?.[1]'
+    expect(resolveUse(line, ['fuzzy', 'match', 'searchMap'], 'spike/src/controls/ui.ts')).toEqual({ to: 'unknown', why: 'none', names: ['fuzzy', 'match', 'searchMap'] })
+    expect(resolveUse(line, ['match'], 'spike/src/controls/ui.ts')).toEqual({ to: 'unknown', why: 'none', names: ['match'] })
+    expect(resolveUse('    const s = Math.max(match(q, ep.title), match(q, ep.route))', ['fuzzy', 'match', 'searchMap'], 'ui.ts')).toEqual({ to: 'name', name: 'match' })
+  })
+  it('reads no name that is a member, a key, a target, or in a string or comment; reads a spread, a shorthand and a bare call', () => {
+    const no = ['x.match(y)', 'x?.match(y)', 'x\n.match', '{ match: 1 }', 'a, match: 1', 'match: 1,', 'match?: Ref', 'match = 1', 'match => 1', "'match'", '"use match here"', '`match`', 'f() // match', '/* match */ f()', 'matchéd()', 'ématch()']
+    for (const line of no) expect(readsName(line, 'match', 'a.ts'), line).toBe(false)
+    const yes = ['match(q, w)', 'match(q)?.x', '[...match]', '{ match }', 'c ? match : b', 'a = match', '`${match(q)} found`', "f('x', match)", 'return match', 'x: Match', 'match == 1']
+    for (const line of yes) expect(readsName(line, line.includes('Match') ? 'Match' : 'match', 'a.ts'), line).toBe(true)
+  })
+  it('reads Python the same way, and any other language’s whole word as a use (Go’s store.Open, a C# type)', () => {
+    expect(readsName('m = re.match(p, s)', 'match', 'a.py')).toBe(false)
+    expect(readsName('f(match=1)  # match', 'match', 'a.py')).toBe(false)
+    expect(readsName('return match(p, s)', 'match', 'a.py')).toBe(true)
+    expect(readsName('store.Open(path)', 'Open', 'a.go')).toBe(true)
+    expect(readsName('var c = new Shop.Cart();', 'Cart', 'A.cs')).toBe(true)
   })
 })
 
@@ -196,11 +289,11 @@ describe('the citation in the address', () => {
 })
 
 describe('a chosen name, against what the caller line leaves open', () => {
-  const open = resolveUse("import { ChangeItem, changeItems, sinceText, ghostPairs } from '../changes'", ['ChangeItem', 'changeItems', 'sinceText', 'ghostPairs'])
+  const open = resolveUse("import { ChangeItem, changeItems, sinceText, ghostPairs } from '../changes'", ['ChangeItem', 'changeItems', 'sinceText', 'ghostPairs'], 'a.ts')
   it('keeps a choice that is one of the names left open', () => {
     expect(chosenOf(open, 'ChangeItem')).toBe('ChangeItem')
-    expect(chosenOf(resolveUse(null, ['a', 'b']), 'b')).toBe('b')
-    expect(chosenOf(resolveUse('nothing here', ['a', 'b']), 'a')).toBe('a')
+    expect(chosenOf(resolveUse(null, ['a', 'b'], 'a.ts'), 'b')).toBe('b')
+    expect(chosenOf(resolveUse('nothing here', ['a', 'b'], 'a.ts'), 'a')).toBe('a')
   })
   it('drops a choice the line no longer offers, one of another case, or none at all', () => {
     expect(chosenOf(open, 'Gone')).toBeNull()
@@ -209,11 +302,11 @@ describe('a chosen name, against what the caller line leaves open', () => {
     expect(chosenOf(open, '')).toBeNull()
   })
   it('drops a choice where the line establishes its name itself', () => {
-    expect(chosenOf(resolveUse('const xs: ChangeItem[] = []', ['ChangeItem', 'changeItems']), 'changeItems')).toBeNull()
-    expect(chosenOf(resolveUse('anything', ['only']), 'only')).toBeNull()
+    expect(chosenOf(resolveUse('const xs: ChangeItem[] = []', ['ChangeItem', 'changeItems'], 'a.ts'), 'changeItems')).toBeNull()
+    expect(chosenOf(resolveUse('only()', ['only'], 'a.ts'), 'only')).toBeNull()
   })
   it('keeps only one of the several a line uses', () => {
-    const several = resolveUse('a(b)', ['a', 'b', 'c'])
+    const several = resolveUse('a(b)', ['a', 'b', 'c'], 'a.ts')
     expect(chosenOf(several, 'b')).toBe('b')
     expect(chosenOf(several, 'c')).toBeNull()
   })
@@ -241,5 +334,68 @@ describe('a far end’s names to choose from', () => {
     expect(nameList(['a', 'b', 'c', 'd'])).toBe('a, b, c, d')
     expect(nameList(names)).toBe('9 of the names it imports')
     expect(nameList(Array.from({ length: 18 }, (_, j) => `n${j}`))).toBe('18 of the names it imports')
+  })
+})
+
+describe('a wire followed from a problem', () => {
+  const k = (title: string) => all.find(j => tree.relTitles[j] === title)!
+  it('leads with the flagged call, then those counted, then those left out, each saying so', () => {
+    const counts = new Map([
+      [k('reads source (/source)'), { role: 'excluded' as const, why: 'Not counted: a call at runtime' }],
+      [k('keeps models'), { role: 'counted' as const, why: 'Counted: the way back' }],
+      [k('Model, Ünïcode, Kind +1'), { role: 'flagged' as const, why: 'Flagged: the use to cut' }],
+    ])
+    const list = strands(tree, id('web'), id('api'), all, counts)
+    expect(list.map(x => x.count?.role)).toEqual(['flagged', 'counted', 'excluded'])
+    expect(list[0].title).toBe('Model, Ünïcode, Kind +1')
+    // Without a problem the order is the wire's own, and nothing is marked.
+    expect(strands(tree, id('web'), id('api'), all).map(x => [x.kind, x.count])).toEqual([['runtime', null], ['runtime', null], ['code', null]])
+  })
+})
+
+describe('telling: the cited line that makes a use real', () => {
+  const src = [
+    "import { same, type RankPlace, type View } from './controls/logic'",
+    'export interface Words { rank?: RankPlace | null }',
+    'interface Entry extends View { k: number }',
+    '    if (this.fresh && same(this.fresh, from)) return',
+  ].join('\r\n')
+  const cites = (...lines: number[]) => lines.map(line => ({ path: 'src/places.ts', line }))
+  const names = ['same', 'RankPlace', 'View']
+
+  it('passes over lines naming types only, and the import itself, for the value it calls', () => {
+    expect(telling(src, cites(2, 3, 4, 1), names)).toBe(2)
+    expect(telling(src, cites(1, 2, 4), names)).toBe(2)
+  })
+
+  it('keeps the first line when no import is marked type-only, or no line uses a value', () => {
+    expect(telling(src.replace(/type /g, ''), cites(2, 3, 4), names)).toBe(0)
+    expect(telling(src, cites(2, 3), names)).toBe(0)
+    expect(telling(src, [], names)).toBe(0)
+    expect(telling('', cites(5), names)).toBe(0)
+  })
+
+  it('reads names in any script, and a line past the end of the file is passed over', () => {
+    const u = "import { Ünïcode, type Kïnd } from './k'\nlet a: Kïnd\nÜnïcode()"
+    expect(telling(u, cites(99, 2, 3), ['Ünïcode', 'Kïnd'])).toBe(2)
+  })
+})
+
+describe('returnStrand', () => {
+  const list = (s: number, t: number) => ({ s, t, call: null })
+  it('returns to the call just left when its list comes back', () => {
+    expect(returnStrand({ s: 3, t: 9, call: 6 }, list(3, 9))).toBe(6)
+    expect(returnStrand({ s: 3, t: 9, call: 0 }, list(3, 9))).toBe(0)
+    expect(returnStrand({ s: 3, t: 9, call: 12 }, list(3, 9))).toBe(12)
+  })
+  it('starts a fresh list at its first strand', () => {
+    expect(returnStrand(null, list(3, 9))).toBeNull()
+    expect(returnStrand(list(3, 9), list(3, 9))).toBeNull()
+    expect(returnStrand({ s: 3, t: 8, call: 6 }, list(3, 9))).toBeNull()
+    expect(returnStrand({ s: 9, t: 3, call: 6 }, list(3, 9))).toBeNull()
+  })
+  it('has no strand to return to while a call is open', () => {
+    expect(returnStrand({ s: 3, t: 9, call: null }, { s: 3, t: 9, call: 6 })).toBeNull()
+    expect(returnStrand({ s: 3, t: 9, call: 5 }, { s: 3, t: 9, call: 6 })).toBeNull()
   })
 })

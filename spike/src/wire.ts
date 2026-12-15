@@ -1,5 +1,6 @@
 import { relationsAcross } from './details'
 import { relWord, type RelKind, type RelOrigin, type Tree } from './model'
+import type { StrandCount, StrandRole } from './problems'
 
 /**
  * Following a wire: an arrow is a place you can go into. Picked, it splits into the calls it
@@ -59,12 +60,63 @@ export type Resolution =
   | { to: 'name'; name: string }
   | { to: 'unknown'; why: 'none' | 'several' | 'unread'; names: string[] }
 
-/** The names among `names` that caller line `line` uses (null: the line could not be read). */
-export function resolveUse(line: string | null, names: string[]): Resolution {
-  // A use that imports one name reaches it from every line it cites.
-  if (names.length === 1) return { to: 'name', name: names[0] }
-  if (line == null) return { to: 'unknown', why: 'unread', names }
-  const used = names.filter(n => new RegExp(`(?<![\\p{L}\\p{N}_$])${n.replace(/[$]/g, '\\$')}(?![\\p{L}\\p{N}_$])`, 'u').test(line))
+/** Files whose imported names are bindings: there `x.match` or `{ match: 1 }` is not the import. */
+const BOUND = /\.([cm]?[jt]sx?|vue|svelte|py)$/
+
+/**
+ * Caller line `line` of file `path` with what is not code blanked: in JS and Python its strings,
+ * template text (its `${…}` kept) and comments, so a name standing in them is not read as used.
+ */
+function codeOfLine(line: string, path: string): string {
+  const py = path.endsWith('.py'), out = [...line]
+  const blank = (a: number, b: number) => { for (let k = a; k < Math.min(b, out.length); k++) out[k] = ' ' }
+  for (let i = 0; i < line.length;) {
+    const c = line[i]
+    if (py ? c === '#' : c === '/' && line[i + 1] === '/') { blank(i, line.length); break }
+    if (!py && c === '/' && line[i + 1] === '*') { const e = line.indexOf('*/', i + 2); const j = e < 0 ? line.length : e + 2; blank(i, j); i = j; continue }
+    if (c === '"' || c === "'" || (!py && c === '`')) {
+      let j = i + 1, from = i
+      while (j < line.length && line[j] !== c) {
+        if (line[j] === '\\') { j += 2; continue }
+        // A template's `${…}` is code: blank up to it, skip over it, carry on through the text.
+        if (c === '`' && line[j] === '$' && line[j + 1] === '{') { blank(from, j + 2); let d = 1; j += 2; while (j < line.length && d) { if (line[j] === '{') d++; else if (line[j] === '}') d--; j++ } from = j - 1; continue }
+        j++
+      }
+      blank(from, j + 1); i = j + 1; continue
+    }
+    i++
+  }
+  return out.join('')
+}
+
+/**
+ * Whether caller line `line` of file `path` reads `name` as the bare name a file imports: in JS and
+ * Python not a member (`text.match(`, `x?.match`), a key or label (`{ match: 1 }`), a target
+ * (`match = 1`, `match =>`), nor in a string or comment. Elsewhere (Go's `store.Open`, a C# type) a
+ * whole word is a use.
+ */
+export function readsName(line: string, name: string, path: string): boolean {
+  const bound = BOUND.test(path), code = bound ? codeOfLine(line, path) : line
+  for (const m of code.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_$])${name.replace(/[$]/g, '\\$')}(?![\\p{L}\\p{N}_$])`, 'gu'))) {
+    if (!bound) return true
+    const pre = code.slice(0, m.index).trimEnd(), post = code.slice(m.index + name.length).trimStart()
+    if (pre.endsWith('.') && !pre.endsWith('...')) continue
+    if (/(?:^|[{,;])$/.test(pre) && /^\??:(?!:)/.test(post)) continue
+    if (/^=(?!=)/.test(post)) continue
+    return true
+  }
+  return false
+}
+
+/**
+ * The names among `names` that caller line `line` of file `path` reads (null: the line could not be
+ * read). A line that reads none of them as the bare name (a string's `.match(`, a key) establishes
+ * none, even where the use imports one name: the scan's citation is lexical, and a declaration the
+ * line does not reach is offered to pick, never wired as its destination.
+ */
+export function resolveUse(line: string | null, names: string[], path: string): Resolution {
+  if (line == null) return names.length === 1 ? { to: 'name', name: names[0] } : { to: 'unknown', why: 'unread', names }
+  const used = names.filter(n => readsName(line, n, path))
   if (used.length === 1) return { to: 'name', name: used[0] }
   return used.length ? { to: 'unknown', why: 'several', names: used } : { to: 'unknown', why: 'none', names }
 }
@@ -100,6 +152,11 @@ export interface Strand {
   origin: RelOrigin
   word: string
   via: string
+  /**
+   * What a hand-off passes on ("models/*.json"): the near end writes it and the far end reads it
+   * later, so its ends are a writer and a reader, not a call and what answers it. '' for a call.
+   */
+  through: string
   /** What it names or says: the map link's title, or the names a use imports. */
   title: string
   /** Lines cited in the card the call leaves, and in the card it reaches. */
@@ -108,6 +165,8 @@ export interface Strand {
   /** Names a use in code imports, to find where the far file declares them. */
   names: string[]
   provenance: Provenance[]
+  /** Followed from an open problem: how its rule counts this call (flagged, counted, left out); null otherwise. */
+  count: StrandCount | null
 }
 
 const pathOf = (at: string) => at.replace(/:\d+(-\d+)?$/, '')
@@ -134,8 +193,9 @@ export function provenanceOf(tree: Tree, k: number): Provenance[] {
  * ones a reviewer checks), then uses in code, heaviest file first; each with its cited lines split
  * by the end they are in. A runtime link cites both ends where its evidence does (the fetch and the
  * route it reaches); a use cites its own lines, and its far end is where the names it imports live.
+ * Followed from a problem (`counts`), its flagged calls lead, then those its rule counts, then those it leaves out.
  */
-export function strands(tree: Tree, s: number, t: number, rels: number[]): Strand[] {
+export function strands(tree: Tree, s: number, t: number, rels: number[], counts: ReadonlyMap<number, StrandCount> | null = null): Strand[] {
   const inside = (root: number, n: number) => n === root || tree.isAncestor(root, n)
   const order = { runtime: 0, code: 1, types: 2 }
   const out = rels.map((k): Strand => {
@@ -156,11 +216,34 @@ export function strands(tree: Tree, s: number, t: number, rels: number[]): Stran
     // A line in a file the map shows nowhere (the dev server's route, a config): a link's evidence
     // names the call and then what answers it, so it is the far end's while that end cites nothing.
     for (const c of loose) (kind === 'runtime' && !far.length && near.length ? far : near).push(c)
-    return { k, from: a, to: b, dir, kind, origin: tree.relOrigin[k], word: relWord(tree, k), via: tree.relVia[k], title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, names: tree.relNames[k], provenance: provenanceOf(tree, k) }
+    return { k, from: a, to: b, dir, kind, origin: tree.relOrigin[k], word: relWord(tree, k), via: tree.relVia[k], through: tree.relThrough[k], title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, names: tree.relNames[k], provenance: provenanceOf(tree, k), count: counts?.get(k) ?? null }
   })
+  const role = (x: Strand) => (x.count ? ROLE_ORDER[x.count.role] : 0)
   // A call cited on both ends (what calls and what answers) is the best evidence: it leads its kind.
+  // A hand-off comes after the calls: a file written then read is not a request and its answer.
   const both = (x: Strand) => (x.near.length && x.far.length ? 0 : 1)
-  return out.sort((x, y) => order[x.kind] - order[y.kind] || both(x) - both(y) || (y.near.length + y.far.length) - (x.near.length + x.far.length) || tree.els[x.from].title.localeCompare(tree.els[y.from].title))
+  return out.sort((x, y) => role(x) - role(y) || order[x.kind] - order[y.kind] || Number(!!x.through) - Number(!!y.through) || both(x) - both(y) || (y.near.length + y.far.length) - (x.near.length + x.far.length) || tree.els[x.from].title.localeCompare(tree.els[y.from].title))
+}
+
+const ROLE_ORDER: Record<StrandRole, number> = { flagged: 0, counted: 1, excluded: 2 }
+
+/**
+ * Of a use's cited lines in its own file, the one that best shows the dependency is real: the first
+ * that uses a name imported as a value, not one imported as `type` only, the import line itself
+ * aside (counted from 0). 0 when no line says more, or the source names no type-only import.
+ */
+export function telling(source: string, cites: readonly Cite[], names: readonly string[]): number {
+  const lines = source.replace(/\r/g, '').split('\n')
+  const esc = (n: string) => n.replace(/[$]/g, '\\$')
+  const typeOnly = new Set(names.filter(n => new RegExp(`[{,]\\s*type\\s+${esc(n)}(?![\\p{L}\\p{N}_$])`, 'u').test(source)))
+  if (!typeOnly.size) return 0
+  for (const [j, c] of cites.entries()) {
+    const text = lines[c.line - 1]
+    if (text == null || /^\s*import\b/.test(text)) continue
+    const r = resolveUse(text, [...names], c.path)
+    if (r.to === 'name' && !typeOnly.has(r.name)) return j
+  }
+  return 0
 }
 
 /**
@@ -230,6 +313,8 @@ export interface WireHost {
   onCite: () => void
   /** Folded all the way back: the arrow on the map, between cards s and t, is the selection again. */
   onClose: (s: number, t: number) => void
+  /** How an open problem between cards s and t counts each of `rels`, when the wire is that problem's; null otherwise. */
+  lens?: (s: number, t: number, rels: number[]) => ReadonlyMap<number, StrandCount> | null
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
@@ -266,6 +351,17 @@ export function nameList(names: string[]): string {
 /** Lines of code shown around a cited line on each side. */
 const CONTEXT = 6
 
+type Shown = { s: number; t: number; call: number | null }
+const sameWire = (a: Shown, b: Shown) => a.s === b.s && a.t === b.t
+
+/**
+ * The strand keyboard focus returns to when the list of calls is drawn: the call just left, when
+ * the list comes back from it on the same wire; none (the first strand) for a fresh list.
+ */
+export function returnStrand(was: Shown | null, now: Shown): number | null {
+  return now.call == null && was && sameWire(was, now) && was.call != null ? was.call : null
+}
+
 /**
  * The overlay over the map that holds a followed wire. It covers the free frame (left of a wide
  * screen's panel, above a phone's sheet), grows out of the two cards and folds back into them.
@@ -281,6 +377,11 @@ export class WireView {
   /** The chosen name's chip was pressed: its names are open to choose another. */
   private choosing = false
   private drawn = 0
+  /**
+   * What was drawn last (which wire, which call) and, while the list of calls was up, how far its
+   * scrollers had scrolled: coming back from a call to the list lands on that call's strand, where it was.
+   */
+  private shown: { s: number; t: number; call: number | null; scroll: number[] } | null = null
   /** Counts folds: a wire opened again while one folds up (Back to it) keeps the fold from hiding it. */
   private folds = 0
   private reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -337,7 +438,7 @@ export class WireView {
     const tree = this.host.tree()
     const grow = !this.isOpen
     this.s = s; this.t = t
-    this.list = strands(tree, s, t, rels)
+    this.list = strands(tree, s, t, rels, this.host.lens?.(s, t, rels) ?? null)
     this.call = call == null ? null : Math.max(0, this.list.findIndex(x => x.k === call))
     if (this.call != null && this.call < 0) this.call = null
     this.choosing = false
@@ -355,6 +456,20 @@ export class WireView {
     if (record) this.host.onChange(before, this.state)
   }
 
+  /**
+   * The open wire's calls read again through the page's problem lens (a problem set back after its
+   * wire, or put away): the same calls, ordered and marked as the problem counts them, the open one kept.
+   */
+  relens() {
+    if (!this.isOpen) return
+    const rels = this.list.map(x => x.k), counts = this.host.lens?.(this.s, this.t, rels) ?? null
+    if (this.list.every(x => (x.count?.role ?? null) === (counts?.get(x.k)?.role ?? null))) return
+    const k = this.call == null ? null : this.list[this.call].k
+    this.list = strands(this.host.tree(), this.s, this.t, rels, counts)
+    if (k != null) this.call = this.list.findIndex(x => x.k === k)
+    this.render(false)
+  }
+
   /** One step back: a call to the list of calls (when there is a choice), the list to the map. False when closed. */
   back(record = true): boolean {
     if (!this.isOpen) return false
@@ -370,7 +485,7 @@ export class WireView {
     if (!this.isOpen) return
     const before = this.state
     const fold = ++this.folds
-    const done = () => { if (fold !== this.folds) return; this.root.hidden = true; this.root.replaceChildren(); this.host.onClose(this.s, this.t) }
+    const done = () => { if (fold !== this.folds) return; this.root.hidden = true; this.root.replaceChildren(); this.shown = null; this.host.onClose(this.s, this.t) }
     const ends = [...this.root.querySelectorAll<HTMLElement>('.w-end, .w-pane')]
     if (this.reduced.matches || !ends.length) done()
     else {
@@ -398,11 +513,18 @@ export class WireView {
 
   private pickCall(j: number) {
     const before = this.state
-    this.call = j
-    this.pick = { ...FIRST }
-    this.choosing = false
-    this.render(false, 'pair')
-    this.host.onChange(before, this.state)
+    const x = this.list[j]
+    const settle = (near: number) => {
+      this.call = j
+      this.pick = { ...FIRST, near }
+      this.choosing = false
+      this.render(false, 'pair')
+      this.host.onChange(before, this.state)
+    }
+    // A flagged use opens on the line that makes it real (a value it calls, not a type it names).
+    if (x.count?.role !== 'flagged' || x.near.length < 2) return settle(0)
+    const list = this.list, path = x.near[0].path
+    void this.host.lines(path).then(src => { if (this.list === list && this.isOpen) settle(src ? telling(src.text, x.near, x.names) : 0) })
   }
 
   private render(grow: boolean, step: 'pair' | 'unpair' | null = null) {
@@ -410,17 +532,23 @@ export class WireView {
     const narrow = this.fit()
     const S = tree.els[this.s], T = tree.els[this.t]
     const open = this.call != null ? this.list[this.call] : null
+    const now = { s: this.s, t: this.t, call: this.call }
+    const was = this.shown && sameWire(this.shown, now) ? this.shown : null
+    // Leaving the list for a call keeps where it was scrolled; back from a call, its strand is where focus returns.
+    const scroll = !was ? [] : was.call == null ? this.scrollers().map(e => e.scrollTop) : was.scroll
+    const from = returnStrand(this.shown, now)
+    this.shown = { ...now, scroll }
     const ends = open && { near: endOf(tree, open, 'near', this.pick.near), far: endOf(tree, open, 'far', this.pick.far) }
-    this.root.setAttribute('aria-label', open ? `${open.title}: the code on both ends` : `The calls between ${S.title} and ${T.title}`)
+    this.root.setAttribute('aria-label', open ? `${open.title}: the code on both ends` : `The ${strandsWord(this.list)} between ${S.title} and ${T.title}`)
 
     const head = el('header', 'w-head')
-    const backBtn = el('button', 'w-back', open && this.list.length > 1 ? `← All ${this.list.length} calls` : '← Back to the map')
+    const backBtn = el('button', 'w-back', open && this.list.length > 1 ? `← All ${this.list.length} strands` : '← Back to the map')
     backBtn.onclick = () => this.back()
     const trail = el('div', 'w-trail')
     // The journey across the boundary, as a place: where it leaves, how it travels, where it lands.
     // A hand-written link names its own two ends (the ATM, not the bank that holds it): the trail says those.
     const lead = !open ? [S, T] : open.origin === 'authored' ? [tree.els[open.from], tree.els[open.to]] : open.dir === 1 ? [S, T] : [T, S]
-    const via = open ? (open.via || open.word) : summaryVia(this.list)
+    const via = open ? travel(open) : summaryVia(this.list)
     trail.append(endName(lead[0].title, open?.near[this.pick.near]), el('span', 'w-via', `── ${via} ──►`), endName(lead[1].title, open?.far[this.pick.far]))
     const close = el('button', 'w-close', '✕')
     close.title = 'Back to the map (Esc until the map)'
@@ -432,15 +560,16 @@ export class WireView {
     const foot = el('footer', 'w-foot')
     if (!open) {
       body.append(this.endBox(S, this.s, 'w-s'), this.strandList(), this.endBox(T, this.t, 'w-t'))
-      foot.textContent = narrow ? 'Tap a call for the code on both ends' : 'Pick a call to see the code on both ends · Esc goes back'
+      foot.textContent = narrow ? 'Tap a strand for the code on both ends' : 'Pick a strand to see the code on both ends · Esc goes back'
     } else {
       const [nearCard, farCard] = open.dir === 1 ? [this.s, this.t] : [this.t, this.s]
       body.append(this.pane(open, 'near', nearCard, ends!.near), el('div', 'w-mid'), this.pane(open, 'far', farCard, ends!.far))
+      if (open.count) foot.append(el('span', `w-role r-${open.count.role}`, open.count.why))
       foot.append(...open.provenance.map(badge))
       const n = open.near.length + open.far.length
-      foot.append(el('span', 'w-count', `${n} citation${n === 1 ? '' : 's'}${this.list.length > 1 ? ` · call ${this.call! + 1} of ${this.list.length}` : ''}`))
+      foot.append(el('span', 'w-count', `${n} citation${n === 1 ? '' : 's'}${this.list.length > 1 ? ` · strand ${this.call! + 1} of ${this.list.length}` : ''}`))
       if (this.list.length > 1) {
-        const prev = el('button', 'w-step', '‹ Previous call'), next = el('button', 'w-step', 'Next call ›')
+        const prev = el('button', 'w-step', '‹ Previous strand'), next = el('button', 'w-step', 'Next strand ›')
         prev.onclick = () => this.pickCall((this.call! - 1 + this.list.length) % this.list.length)
         next.onclick = () => this.pickCall((this.call! + 1) % this.list.length)
         foot.append(prev, next)
@@ -455,12 +584,28 @@ export class WireView {
       if (grow) this.growIn()
       if (step === 'pair') this.pairIn()
       if (step === 'unpair') this.splitIn()
-      // Focus follows the step: the first call to choose, or the code just opened (its file once it is known to be there).
+      // Focus follows the step: the call come back from (scrolled where the list was left), the first
+      // call to choose, or the code just opened (its file once it is known to be there).
+      const back = from == null ? null : this.root.querySelectorAll<HTMLElement>('.w-strand')[from]
+      if (back) {
+        this.scrollers().forEach((e, k) => { if (scroll[k] != null) e.scrollTop = scroll[k] })
+        back.focus({ preventScroll: true })
+        // A call reached by stepping (Next call) may lie outside the list as it was left: brought into
+        // view once the list has its height, never scrolled when it shows already.
+        requestAnimationFrame(() => {
+          const r = back.getBoundingClientRect()
+          if (gen === this.drawn && this.scrollers().some(e => { const b = e.getBoundingClientRect(); return r.top < b.top - 1 || r.bottom > b.bottom + 1 })) back.scrollIntoView({ block: 'nearest' })
+        })
+        return
+      }
       const target = this.root.querySelector<HTMLElement>(open ? '.w-pane .w-read:not([hidden]), .w-pane .w-show' : '.w-strand')
       target?.focus({ preventScroll: true })
     })
     if (open) void this.fill(open, ends!, gen)
   }
+
+  /** What scrolls in the list of calls: the list itself, and the body round it where the ends stack (a phone, 200%). */
+  private scrollers() { return [...this.root.querySelectorAll<HTMLElement>('.w-body, .w-strands')] }
 
   /** A card at one end of the split: its name and kind, a way to it on the map. */
   private endBox(e: Tree['els'][number], i: number, cls: string) {
@@ -477,13 +622,15 @@ export class WireView {
   private strandList() {
     const ol = el('ol', 'w-mid w-strands')
     this.list.forEach((x, j) => {
-      const li = el('li', `k-${x.kind}`)
+      const li = el('li', `k-${x.kind}${x.count ? ` r-${x.count.role}` : ''}`)
       const b = el('button', 'w-strand')
       b.dataset.dir = String(x.dir)
+      if (x.count) b.dataset.role = x.count.role
       const tree = this.host.tree()
       b.append(el('b', '', x.title), el('span', 'w-pair', `${tree.els[x.from].title} → ${tree.els[x.to].title}`))
       const tags = el('span', 'w-tags')
-      tags.append(el('span', 'w-tag', x.via || x.word), ...x.provenance.filter(p => p.key !== 'cited').map(badge))
+      if (x.count) tags.append(el('span', `w-role r-${x.count.role}`, x.count.why))
+      tags.append(el('span', 'w-tag', x.via || x.word), ...(x.through ? [handTag(x)] : []), ...x.provenance.filter(p => p.key !== 'cited').map(badge))
       const n = x.near.length + x.far.length
       if (n) tags.append(el('span', 'w-tag', `${n} line${n === 1 ? '' : 's'}`))
       b.append(tags)
@@ -507,7 +654,7 @@ export class WireView {
     const name = el('button', 'w-name', tree.els[card].title)
     name.title = `Go to ${tree.els[card].title} on the map`
     name.onclick = () => this.host.go(card)
-    head.append(el('span', 'w-kind', side === 'near' ? 'Calls from' : 'Reaches'), name)
+    head.append(el('span', 'w-kind', endWord(x, side)), name)
     const where = el('code', 'w-where')
     head.append(where)
     if (cites.length > 1) {
@@ -598,7 +745,7 @@ export class WireView {
   /** Settles each pane on what its end shows, read from the uploaded source: the code around its line, or why there is none. */
   private async fill(x: Strand, ends: { near: End; far: End }, gen: number) {
     // The caller's cited line as written, read with the near end: it says which name a use reaches.
-    let caller: { line: number; text: string | null } | null = null
+    let caller: { line: number; text: string | null; path: string } | null = null
     for (const side of ['near', 'far'] as const) {
       const end = ends[side]
       const pane = this.root.querySelector<HTMLElement>(`.w-${side}`)
@@ -617,7 +764,7 @@ export class WireView {
       }
       if (end.show === 'declaration') {
         const file = path.split('/').pop()
-        const r = resolveUse(caller?.text ?? null, end.names)
+        const r = resolveUse(caller?.text ?? null, end.names, caller?.path ?? '')
         // A chosen name this line does not leave open (a link from before the code moved) is dropped, from the address too.
         const picked = chosenOf(r, this.pick.name)
         if (picked !== this.pick.name) { this.pick.name = picked; this.host.onCite() }
@@ -655,13 +802,17 @@ export class WireView {
         cite = { path, line }
         where.textContent = `${path}:${line} · declares ${name}${r.to === 'unknown' ? ' · your pick' : ''}`
       } else cite = end.cite
-      if (side === 'near') caller = { line: cite.line, text: cite.code ?? src?.text.replace(/\r/g, '').split('\n')[cite.line - 1] ?? null }
+      if (side === 'near') caller = { line: cite.line, path: cite.path, text: cite.code ?? src?.text.replace(/\r/g, '').split('\n')[cite.line - 1] ?? null }
       // Not uploaded (a file the map shows nowhere): the line the map copied when it was published, and nothing to open.
       if (!src) {
         pre.classList.remove('w-none')
-        const at = el('span', 'w-at')
-        at.append(el('i', '', String(cite.line)), cite.code ?? '')
-        pre.replaceChildren(at, el('span', 'w-note', cite.code == null ? 'The file was not uploaded with the map: only its line number is known.' : 'Only this line was published with the map: the file itself was not uploaded.'))
+        const rows = publishedRows(cite)
+        pre.replaceChildren(...rows.map(r => {
+          const row = el('span', r.at ? 'w-at' : '')
+          row.append(el('i', '', r.n ? String(r.n).padStart(String(rows.at(-1)!.n || cite.line).length) : ''), r.text)
+          return row
+        }), el('span', 'w-note', cite.code == null ? 'The file was not uploaded with the map: only its line number is known.'
+          : rows.length > 1 ? 'Only these lines were published with the map: the file itself was not uploaded.' : 'Only this line was published with the map: the file itself was not uploaded.'))
         continue
       }
       offer(cite.line)
@@ -738,9 +889,9 @@ export class WireView {
     if (sBox && tBox) {
       const sr = rel(sBox.getBoundingClientRect()), tr = rel(tBox.getBoundingClientRect())
       for (const b of body.querySelectorAll<HTMLElement>('.w-strand')) {
-        const r = rel(b.getBoundingClientRect()), kind = b.parentElement!.className.replace('k-', '')
+        const r = rel(b.getBoundingClientRect()), kind = [...b.parentElement!.classList].find(c => c.startsWith('k-'))!.slice(2)
         const forward = b.dataset.dir === '1'
-        const cls = `w-line k-${kind}`
+        const cls = `w-line k-${kind}${b.dataset.role ? ` r-${b.dataset.role}` : ''}`
         // Each strand leaves one card and reaches the other through its label; the arrowhead says which way.
         if (narrow) {
           // Stacked, a strand runs down a rail beside the list and turns into its label's side, never through the labels above it.
@@ -777,7 +928,7 @@ export class WireView {
     svgEl.append(line)
     const mid = narrow ? { x: (np.cx + fp.cx) / 2, y: (np.b + fp.t) / 2 } : { x: (np.r + fp.l) / 2, y: (a.cy + b.cy) / 2 }
     const label = svg('text', { class: 'w-label', x: mid.x, y: mid.y - 8, 'text-anchor': 'middle' })
-    label.textContent = x.via || x.word
+    label.textContent = x.through || x.via || x.word
     svgEl.append(label)
     // One pulse along it, from the call to what it reaches: the direction, said once.
     if (!this.reduced.matches) {
@@ -831,8 +982,45 @@ function endName(title: string, cite?: Cite) {
   return s
 }
 
+/**
+ * The rows a cite shows when its file was not uploaded: the lines the map published with it, the
+ * cited one first and marked, each numbered from it; a cut-off note ("… 4 more lines") unnumbered.
+ */
+export function publishedRows(cite: Cite): { n: number; text: string; at: boolean }[] {
+  const lines = (cite.code ?? '').split('\n')
+  return lines.map((text, j) => (j && j === lines.length - 1 && /^… \d+ more lines?$/.test(text) ? { n: 0, text, at: false } : { n: cite.line + j, text, at: j === 0 }))
+}
+
+/** What one end of an open strand is: a call's caller and what it reaches, or a hand-off's writer and reader. */
+export function endWord(x: Strand, side: 'near' | 'far'): string {
+  return x.through ? (side === 'near' ? 'Writes' : 'Reads') : side === 'near' ? 'Calls from' : 'Reaches'
+}
+
+/** How an open strand travels, on its trail: a call's transport; a hand-off's artifact, then how it is read. */
+export function travel(x: Strand): string {
+  return x.through ? `${x.through}${x.via ? `, read over ${x.via}` : ''}` : x.via || x.word
+}
+
+/** A hand-off's tag in the list of strands: what passes, and that it is no request. */
+function handTag(x: Strand) {
+  const t = el('span', 'w-tag w-hand', `Hand-off · ${x.through}`)
+  t.title = `One end writes ${x.through}, the other reads it later: a hand-off, not a request and its answer`
+  return t
+}
+
 /** How an arrow travels, said once: its one transport ("HTTP ×4"), else its kinds. */
 function summaryVia(list: Strand[]) {
   const vias = new Set(list.map(x => x.via || x.word))
-  return vias.size === 1 ? `${[...vias][0]} ×${list.length}` : `${list.length} calls`
+  return vias.size === 1 ? `${[...vias][0]} ×${list.length}` : strandsWord(list)
+}
+
+/**
+ * What an arrow's strands are, counted by what each is: calls at runtime, hand-offs (written, then
+ * read), uses in code (type-only imports among them), in that order, the empty kinds left out.
+ */
+export function strandsWord(list: Strand[]): string {
+  const n = (k: number, one: string, many: string) => (k ? [`${k} ${k === 1 ? one : many}`] : [])
+  const calls = list.filter(x => x.kind === 'runtime' && !x.through).length, hands = list.filter(x => x.kind === 'runtime' && x.through).length
+  const words = [...n(calls, 'call', 'calls'), ...n(hands, 'hand-off', 'hand-offs'), ...n(list.length - calls - hands, 'use in code', 'uses in code')]
+  return words.length ? words.length === 1 ? words[0] : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : 'no strands'
 }

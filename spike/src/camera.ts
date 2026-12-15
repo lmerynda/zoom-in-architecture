@@ -294,6 +294,25 @@ export function shareIn(rect: [number, number, number, number], f: Frame): numbe
 }
 
 /**
+ * Whether a camera (centre x, y and zoom z on a w × h screen) already shows a relation: each box
+ * (world [x0, y0, x1, y1]) at least `k` inside one of `frames`, and its route (flat x, y pairs)
+ * there too, `margin` px clear of a frame's edges: every bend, and the middle of every stretch, where
+ * its label is drawn. The route's two ends stand on the boxes, which answer for them.
+ */
+export function composed(boxes: number[][], route: number[], frames: Frame[], cam: { x: number; y: number; z: number; w: number; h: number }, k = 0.9, margin = 8): boolean {
+  if (!frames.length) return false
+  const sx = (x: number) => (x - cam.x) * cam.z + cam.w / 2, sy = (y: number) => (y - cam.y) * cam.z + cam.h / 2
+  const inside = (x: number, y: number) => frames.some(f => x >= f[0] + margin && x <= f[2] - margin && y >= f[1] + margin && y <= f[3] - margin)
+  for (const b of boxes) {
+    const r: [number, number, number, number] = [sx(b[0]), sy(b[1]), (b[2] - b[0]) * cam.z, (b[3] - b[1]) * cam.z]
+    if (Math.max(...frames.map(f => shareIn(r, f))) < k) return false
+  }
+  for (let j = 2; j + 3 < route.length; j += 2) if (!inside(sx(route[j]), sy(route[j + 1]))) return false
+  for (let j = 0; j + 3 < route.length; j += 2) if (!inside(sx((route[j] + route[j + 2]) / 2), sy((route[j + 1] + route[j + 3]) / 2))) return false
+  return true
+}
+
+/**
  * The camera that shows a composition whole: every box (world [x0, y0, x1, y1]) and every point of
  * `points` (a route, flat x, y pairs) inside frame f of a w × h screen, `margin` px clear of its
  * edges, centred in it, and no closer than `most`. It never overflows the frame: a composition that

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { requestRoute, UNMARKED_ROUTE } from './endpoints'
-import { importance, rankKey, rankParts, ranks, siblingPartners } from './layout'
+import { importance, rankKey, rankLine, rankParts, ranks, siblingPartners } from './layout'
 import { Tree, type ModelJson } from './model'
 import { offsetPath, revealed } from './overlay'
-import { rankWords, rival } from './rank'
+import { compareWords, rankWords, rival } from './rank'
+import type { RankParts } from './layout'
 
 const el = (id: string, parent: string | null, extra: Record<string, unknown> = {}) => ({ id, parent, title: id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
 const rel = (source: string, target: string, n = 1, extra: Record<string, unknown> = {}) => Array.from({ length: n }, () => ({ source, target, title: '', kind: 'code', ...extra }))
@@ -112,5 +113,63 @@ describe('overlay geometry', () => {
     const o = offsetPath([0, 0, 10, 0, 10, 10], 2)
     expect(o.map(v => Math.round(v * 1000) / 1000)).toEqual([0, 2, 8, 2, 8, 10])
     expect(offsetPath([0, 0, 10, 0], 0)).toEqual([0, 0, 10, 0])
+  })
+})
+
+describe('comparing two ranks says what decides, and a tie as a tie', () => {
+  // Two people using one bank: each reaches its one sibling with the same seven relations.
+  const tie = new Tree({
+    name: 'bank',
+    elements: [el('customer', null, { title: 'Personal Banking Customer' }), el('bank', null, { title: 'Big Bank plc' })],
+    relations: [...rel('customer', 'bank', 4), ...rel('bank', 'customer', 3)],
+  } as ModelJson)
+
+  it('says an exact tie is one, and that the map’s order puts the first first', () => {
+    const key = rankKey(tie), rank = ranks(tie, key)
+    const [c, b] = [tie.byId.get('customer')!, tie.byId.get('bank')!]
+    const pc = rankParts(tie, c, undefined, key, rank), pb = rankParts(tie, b, undefined, key, rank)
+    expect([pc.score, pc.relations, pc.partners.length]).toEqual([pb.score, pb.relations, pb.partners.length])
+    const words = 'Both reach 1 of 1 sibling and have 7 relations. Their coupling scores are equal; original map order puts Personal Banking Customer first.'
+    expect(compareWords(tie, pc, c, pb, b)).toBe(words)
+    // The same from the second card's Why.
+    expect(compareWords(tie, pb, b, pc, c)).toBe(words)
+    expect(compareWords(tie, pc, c, pb, b)).not.toMatch(/decides/)
+  })
+
+  // Parts as rankParts returns them, for the cases a small map cannot set exactly.
+  const parts = (rank: number, reached: number, relations: number, breadth: number, volume: number, peers = 5): RankParts =>
+    ({ rank, peers, partners: Array.from({ length: reached }, (_, j) => ({ sibling: j + 1, count: 1 })), breadth, relations, volume, busiest: 100, score: breadth + volume })
+  const [i, j] = [tie.byId.get('customer')!, tie.byId.get('bank')!]
+
+  it('says breadth decides, and whether volume agreed, was equal or was outweighed', () => {
+    expect(compareWords(tie, parts(1, 3, 9, 0.75, 0.3), i, parts(2, 2, 7, 0.5, 0.2), j)).toBe('#1 Personal Banking Customer reaches more of its siblings (3 of 4 siblings against 2) and has more relations (9 relations against 7).')
+    expect(compareWords(tie, parts(1, 3, 7, 0.75, 0.2), i, parts(2, 2, 7, 0.5, 0.2), j)).toBe('#1 Personal Banking Customer reaches more of its siblings (3 of 4 siblings against 2), with 7 relations each.')
+    expect(compareWords(tie, parts(1, 3, 1, 0.75, 0.05), i, parts(2, 2, 40, 0.5, 0.25), j)).toBe("#1 Personal Banking Customer reaches more of its siblings (3 of 4 siblings against 2), which outweighs #2 Big Bank plc's larger volume (1 relation against 40).")
+  })
+
+  it('says when volume outweighs breadth: the first reaches fewer siblings', () => {
+    expect(compareWords(tie, parts(2, 3, 3, 0.75, 0.15), j, parts(1, 2, 100, 0.5, 0.5), i)).toBe('#1 Personal Banking Customer reaches fewer of its siblings (2 of 4 siblings against 3), but its larger volume outweighs that (100 relations against 3).')
+  })
+
+  it('says volume decides only when breadth is equal and the volumes differ', () => {
+    expect(compareWords(tie, parts(1, 2, 9, 0.5, 0.3), i, parts(2, 2, 7, 0.5, 0.2), j)).toBe('Both reach 2 of 4 siblings; volume decides: 9 relations against 7.')
+  })
+
+  it('says a tie of unequal parts is still a tie, and a difference only past two decimals', () => {
+    expect(compareWords(tie, parts(1, 3, 1, 0.75, 0), i, parts(2, 2, 40, 0.5, 0.25), j)).toBe('Personal Banking Customer reaches 3 of 4 siblings and Big Bank plc 2 of 4 siblings, with 1 relation against 40, and they weigh the same. Their coupling scores are equal; original map order puts Personal Banking Customer first.')
+    expect(compareWords(tie, parts(1, 2, 9, 0.5, 0.204), i, parts(2, 2, 8, 0.5, 0.201), j)).toBe('Both reach 2 of 4 siblings; volume decides: 9 relations against 8. Their scores differ only past two decimals: 0.704 against 0.701.')
+  })
+
+  it('says nothing is reached when neither reaches a sibling, and still calls the tie', () => {
+    expect(compareWords(tie, parts(1, 0, 0, 0, 0, 1), i, parts(2, 0, 0, 0, 0, 1), j)).toBe('Both reach 0 of 0 siblings and have 0 relations. Their coupling scores are equal; original map order puts Personal Banking Customer first.')
+  })
+})
+
+describe("a card's rank line", () => {
+  it('counts relations and siblings in the singular and the plural, and leaves siblings out with none', () => {
+    expect(rankLine(2, 7, 1, 1)).toBe('#2 · 7 relations · 1 of 1 sibling')
+    expect(rankLine(null, 1, 2, 12)).toBe('1 relation · 2 of 12 siblings')
+    expect(rankLine(1, 0, 0, 0)).toBe('#1 · 0 relations')
+    expect(rankLine(10, 1234, 0, 3)).toBe('#10 · 1234 relations · 0 of 3 siblings')
   })
 })
