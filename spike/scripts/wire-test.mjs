@@ -6,7 +6,8 @@
 // line reads whole, and with the Changed lens and an investigation up the open wire keeps its
 // rectangle; the citation shown survives a reload and Back. A line importing many names offers them
 // as a choice of their own, scrolling and filtered, that folds to one chip once one is chosen; a use
-// opens on a line that uses its name, its import a later citation. Folding a wire lands on both its cards, named, and the route between, however far apart they stand.
+// opens on a line that uses its name, its import a later citation. Folding a wire lands on both its cards, named, and the route between, however far apart they stand,
+// every bend and its label in view (Bigbank), and a linked relation folded on a desktop is framed again, as Changes frames it, when the window shrinks to 200%.
 // usage: node scripts/wire-test.mjs [outDir]   (dev server running)
 import { launch } from './browser.mjs'
 import { mkdirSync } from 'node:fs'
@@ -676,6 +677,56 @@ try {
     const changed = picked ? await relationShown(...picked) : null
     await shot(`closed-change-${label.replace('%', '')}`)
     check(`at ${label} Changes, the change, its link followed and folded lands on both cards and the route`, !!picked && shown(changed), JSON.stringify({ picked, ...changed }))
+  }
+  await page.setViewport({ width: 1440, height: 900 })
+
+  // A link's relation folded where the map already shows it stays the camera's subject: the window
+  // shrunk to 720 × 450 (200% at DPR 2, and at DPR 1) frames both cards again, as the toolbar's
+  // Changes would, instead of leaving the camera at a zoom that shows neither (App shell and Model).
+  const framingNow = (a, b) => page.evaluate((a, b) => { const s = window.__spike, f = s.frameCards([s.id(a), s.id(b)]); return { cam: [s.cam.x, s.cam.y, s.cam.z], f: [f.x, f.y, f.z], intent: s.intent.kind } }, a, b)
+  for (const dpr of [2, 1]) {
+    await page.setViewport({ width: 1440, height: 900 })
+    await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.controls~viewer.rendering&call=viewer.controls.install~viewer.rendering.leaf~code')
+    await page.waitForFunction(() => { const w = document.querySelector('.wire'); return w && !w.hidden }, { timeout: 15000 })
+    await sleep(500); await landed()
+    await page.click('.wire .w-close')
+    await sleep(700); await landed()
+    const wide = await relationShown('viewer.controls', 'viewer.rendering'), kept = await framingNow('viewer.controls', 'viewer.rendering')
+    check(`a linked relation folded on a desktop is shown and kept as the camera's subject (DPR ${dpr})`, shown(wide) && kept.intent === 'cards', JSON.stringify({ wide, kept }))
+    await page.setViewport({ width: 720, height: 450, deviceScaleFactor: dpr })
+    await sleep(3000); await landed()
+    const small = await relationShown('viewer.controls', 'viewer.rendering'), now = await framingNow('viewer.controls', 'viewer.rendering')
+    await shot(`resized-link-dpr${dpr}`)
+    check(`resized to 720 × 450 at DPR ${dpr}, the linked relation still shows both cards, named, and the route`, shown(small), JSON.stringify(small))
+    check(`resized at DPR ${dpr}, the camera is where any way into the relation frames it`, sameCam(now.cam, now.f) || (Math.hypot(now.cam[0] - now.f[0], now.cam[1] - now.f[1]) * now.cam[2] < 1 && Math.abs(now.cam[2] / now.f[2] - 1) < 1e-3), JSON.stringify(now))
+  }
+
+  // A route whose bends stand beyond both cards (Bigbank: the customer and the bank, joined round
+  // their left side) is framed whole with its label, not just its two ends, at every size.
+  for (const [label, vp] of [['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['desktop', { width: 1440, height: 900 }]]) {
+    await page.setViewport(vp)
+    await open('model=bigbank&wire=customer~bigbank&call=customer~bigbank.atm~code')
+    await page.waitForFunction(() => { const w = document.querySelector('.wire'); return w && !w.hidden }, { timeout: 15000 })
+    await sleep(500); await landed()
+    await page.click('.wire .w-close')
+    await sleep(700); await landed()
+    const bank = await page.evaluate(() => {
+      const s = window.__spike, rd = s.renderer, e = rd.edge, frames = s.freeFrames()
+      if (!e) return null
+      const route = rd.router.route(rd.rep(e.s), rd.rep(e.t)) ?? []
+      const into = (x, y, m = 0) => frames.some(f => x >= f[0] + m && x <= f[2] - m && y >= f[1] + m && y <= f[3] - m)
+      const out = []
+      for (let j = 2; j + 3 < route.length; j += 2) { const [x, y] = s.cam.toScreen(route[j], route[j + 1]); if (!into(x, y, 4)) out.push(['bend', Math.round(x), Math.round(y)]) }
+      for (let j = 0; j + 3 < route.length; j += 2) { const [x, y] = s.cam.toScreen((route[j] + route[j + 2]) / 2, (route[j + 1] + route[j + 3]) / 2); if (!into(x, y, 4)) out.push(['middle', Math.round(x), Math.round(y)]) }
+      const lab = rd.labels.find(l => l.text.visible && /×7$/.test(l.text.text))
+      const labIn = !!lab && frames.some(f => lab.bg.x >= f[0] && lab.bg.y >= f[1] && lab.bg.x + lab.bg.width <= f[2] && lab.bg.y + lab.bg.height <= f[3])
+      return { ends: [s.tree.els[e.s].id, s.tree.els[e.t].id], bends: route.length / 2, out, label: lab?.text.text ?? null, labIn }
+    })
+    await shot(`bank-route-${label.replace('%', '')}`)
+    // On a phone the route bends round the cards' left side and carries its ×7; wider screens lay them
+    // side by side, a stub too short for a label (render.ts stretches), but a label drawn must be in view.
+    const bent = label === 'phone'
+    check(`at ${label} a folded Bigbank wire shows its route's every bend and its ×7 label`, !!bank && !bank.out.length && (bent ? bank.bends >= 3 && bank.labIn : bank.bends >= 2 && (bank.label == null || bank.labIn)), JSON.stringify(bank))
   }
   await page.setViewport({ width: 1440, height: 900 })
 

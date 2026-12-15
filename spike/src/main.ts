@@ -1,5 +1,5 @@
 import { Application } from 'pixi.js'
-import { Camera, frameAll, shareIn, type Frame } from './camera'
+import { Camera, composed, frameAll, shareIn, type Frame } from './camera'
 import { changeCount, renderChanges, sinceText } from './changes'
 import { CodeView, READ_LH, lineHtml, splitLines, type Cite, type Offer } from './code'
 import { langOf, tokenize } from './syntax'
@@ -378,9 +378,11 @@ async function main() {
    * framing names (Back, a feature). The camera follows a framing wherever it is worked out again:
    * a resize, the bar settling, the map laid out again, a live update moving into place (each step
    * of it, a repeated update included), and a flight to it under way. It ends only when the reader
-   * moves the camera themselves (Camera.onHand) or asks for something else.
+   * moves the camera themselves (Camera.onHand) or asks for something else. Cards the map already
+   * showed when they were asked for (showCards) are framed where they stood: `still` names the free
+   * frame and layout that was in (frameKey), and the camera stays until those change.
    */
-  type Intent = { kind: 'card'; id: string } | { kind: 'whole' } | { kind: 'cards'; ids: string[] } | { kind: 'free' }
+  type Intent = { kind: 'card'; id: string } | { kind: 'whole' } | { kind: 'cards'; ids: string[]; still: string | null } | { kind: 'free' }
   let intent: Intent = { kind: 'free' }
   /** The card the reader asked to see, in the current tree: 0 for the whole map, -1 for none. */
   const intended = () => (intent.kind === 'whole' ? 0 : intent.kind === 'card' ? tree.byId.get(intent.id) ?? -1 : -1)
@@ -394,13 +396,20 @@ async function main() {
    * 200%, cards at opposite corners), the framing holds those containers open (render.ts hold), so
    * each card is still drawn as itself and named, rather than favouring one and losing the other.
    */
-  const frameCards = (nodes: number[]) => {
-    const r = world.rect, box = (n: number) => [r[n * 4], r[n * 4 + 1], r[n * 4] + r[n * 4 + 2], r[n * 4 + 1] + r[n * 4 + 3]]
-    const most = Math.min(...nodes.map(n => frameFor(n).z))
-    // A card is drawn as itself, its arrows ending at it, once its parent is half open (render.ts rep()).
+  const cardBox = (n: number) => { const r = world.rect; return [r[n * 4], r[n * 4 + 1], r[n * 4] + r[n * 4 + 2], r[n * 4 + 1] + r[n * 4 + 3]] }
+  /** The zoom from which cards are drawn as themselves, their arrows ending at them: each one's parent half open (render.ts rep()). */
+  const drawnFrom = (nodes: number[]) => {
     let least = 0
     for (const n of nodes) for (let c = tree.parent[n]; c > 0; c = tree.parent[c]) least = Math.max(least, ((OPEN_A + OPEN_B) / 2 + 6) / (CARD_W * openScale(world, c)))
-    const route = nodes.length === 2 ? renderer.router.route(nodes[0], nodes[1]) ?? [] : []
+    return least
+  }
+  /** The route drawn between two cards, every bend of it: none for one card or several. */
+  const routeOf = (nodes: number[]) => (nodes.length === 2 ? renderer.router.route(nodes[0], nodes[1]) ?? [] : [])
+  const frameCards = (nodes: number[]) => {
+    const r = world.rect, box = cardBox
+    const most = Math.min(...nodes.map(n => frameFor(n).z))
+    const least = drawnFrom(nodes)
+    const route = routeOf(nodes)
     // The part they share keeps its top-left corner, where its name is, in view: past it, its name
     // would be held over the top of the frame, on the cards themselves.
     const home = nodes.reduce((a, n) => tree.lca(a, n))
@@ -415,7 +424,7 @@ async function main() {
    * (a phone's sheet opens with an arrow), so the frame keeps clear of it.
    */
   const flyToCards = (nodes: number[]) => {
-    const asked: Intent = { kind: 'cards', ids: nodes.map(n => tree.els[n].id) }
+    const asked: Intent = { kind: 'cards', ids: nodes.map(n => tree.els[n].id), still: null }
     intent = asked
     queueMicrotask(() => { const f = intent === asked && framed(); if (f) flyFrame(f) })
   }
@@ -464,7 +473,40 @@ async function main() {
   const framed = (): Framing | null => {
     if (intent.kind !== 'cards') { const i = intended(); return i < 0 ? null : frameNow(i) }
     const nodes = intent.ids.map(id => tree.byId.get(id) ?? -1).filter(n => n > 0)
-    return nodes.length ? frameCards(nodes) : null
+    if (!nodes.length) return null
+    // Cards the map showed where they stood when asked for: they stay there while the free frame
+    // and the layout do; once either changes (a resize, a panel, the map laid out again), there too
+    // if the camera as it now is still shows them whole (composed), else framed as any cards are.
+    if (intent.still != null) {
+      const key = frameKey()
+      if (key !== intent.still) intent.still = drawnFrom(nodes) <= cam.z && composed(nodes.map(cardBox), routeOf(nodes), freeFrames(false), cam) ? key : null
+      if (intent.still != null) return { x: cam.x, y: cam.y, z: cam.z }
+    }
+    return frameCards(nodes)
+  }
+  /** What a framing is worked out from besides the map: the screen, the free frames, the layout's shape. */
+  const frameKey = () => JSON.stringify([cam.w, cam.h, freeFrames(false), rootAspect])
+  /**
+   * Whether the map shows cards together as they are now drawn: each drawn as itself, nine tenths in
+   * view with its name, below the bars and the place's held tab and clear of the panels, and between
+   * two, the route's every bend and the middle of every stretch, where its label goes (composed).
+   * The minimap, a corner over the map, counts as covering only what it covers.
+   */
+  const cardsShown = (nodes: number[]) => {
+    const frames = freeFrames(true).map(([l, top, r, b]): Frame => [l, Math.max(top, renderer.clipTop), r, b])
+    const seen = (r: [number, number, number, number] | null, k: number) => !!r && Math.max(...frames.map(f => shareIn(r, f))) >= k
+    return nodes.every(i => renderer.rep(i) === i && seen(renderer.nameRect(i), 0.99)) && composed(nodes.map(cardBox), routeOf(nodes), frames, cam)
+  }
+  /**
+   * Shows cards together, the contract every way into a relation keeps (a folded wire, a key
+   * stepping to what the selection uses): the camera stays when the map already shows them
+   * (cardsShown), else flies to them framed together (flyToCards). Either way they are what the
+   * reader asked to see from then on, framed again as the screen or the panels change.
+   */
+  const showCards = (nodes: number[]) => {
+    if (!cardsShown(nodes)) return flyToCards(nodes)
+    intent = { kind: 'cards', ids: nodes.map(n => tree.els[n].id), still: frameKey() }
+    renderer.hold = null
   }
   /**
    * Works the camera out again from what the reader asked to see, for the map and the screen as
@@ -885,11 +927,13 @@ async function main() {
     onClose: (s, t) => { if (document.activeElement === document.body || !document.activeElement) focusHeading(); showRelation(s, t) },
   })
   /**
-   * A folded wire lands on a map that shows the relation it was about: both cards, each drawn as
-   * itself and named, and the route between them whole in the free frame. The map does not move when
-   * it already shows both, each nine tenths in view with its name (folding up lands where the wire opened); when it does not (a link
-   * opened inside a part, a phone, 200%) the two cards are framed together (frameCards), held open
-   * however far apart they stand, and stay framed through a resize or a panel moving.
+   * A folded wire lands on a map that shows the relation it was about (showCards): both cards, each
+   * drawn as itself and named, and the route between them, every bend and its label, in the free
+   * frame. The map does not move when it already shows that (folding up lands where the wire opened);
+   * when it does not (a link opened inside a part, a phone, 200%, a route bending past the screen's
+   * edge) the two cards are framed together (frameCards), held open however far apart they stand.
+   * Either way the pair is the camera's subject from then on, so a resize or a panel moving frames it
+   * again: a link and the toolbar's Changes end on the same composition.
    * Not when the fold made way for something else: a card gone to, another arrow, a flight.
    */
   const showRelation = (s: number, t: number) => {
@@ -897,15 +941,9 @@ async function main() {
     if (wire.isOpen || cam.flying || renderer.selected > 0 || !e || s <= 0 || t <= 0) return
     // The arrow in the panel is this one, or one rolled up from it (its ends stood for by cards holding them when it was picked).
     if (!(e.s === s || tree.isAncestor(e.s, s)) || !(e.t === t || tree.isAncestor(e.t, t))) return
-    // Judged below the bars and the place's held tab and clear of the panels; the minimap, a corner
-    // over the map, does not move a map that shows the relation round it.
-    const frames = freeFrames(true).map(([l, top, r, b]): Frame => [l, Math.max(top, renderer.clipTop), r, b])
-    // Each drawn as itself, nine tenths in view, and its name on it in view: what the reader saw when they opened the wire still says it.
-    const seen = (r: [number, number, number, number] | null, k: number) => !!r && Math.max(...frames.map(f => shareIn(r, f))) >= k
-    if ([s, t].every(i => renderer.rep(i) === i && seen(renderer.screenRectOf(i), 0.9) && seen(renderer.nameRect(i), 0.99))) return
     // The arrow is named by the cards themselves, as an opened change's: whatever stood for them before.
     renderer.edge = { s, t }
-    flyToCards([s, t])
+    showCards([s, t])
   }
   const followWire = (s: number, t: number, rels: number[]) => {
     // A phone's sheet folds to its bar, so the wire has the screen.
@@ -1644,7 +1682,7 @@ async function main() {
   }, () => cam.w)
   const overview = new Overview(cam, { tree: () => tree, here: () => renderer.breadcrumb().at(-1) ?? 0, frame: i => frameNow(i), now, blocked: () => reader.isOpen || wire.isOpen })
   controls = installControls({
-    app, tree, world, cam, renderer, minimap, overview, lenses, coupling, setLens, select, frameCards: flyToCards, freeFrames: () => freeFrames(), fit, now, zoomLimit, zoomFloor, read, code, rows: () => rows, places, pickEdge: l => pickEdge(l, { follow: true }), edgeOpen, stepProblem, focusPanel: () => focusHeading(),
+    app, tree, world, cam, renderer, minimap, overview, lenses, coupling, setLens, select, frameCards: flyToCards, showCards, freeFrames: () => freeFrames(), fit, now, zoomLimit, zoomFloor, read, code, rows: () => rows, places, pickEdge: l => pickEdge(l, { follow: true }), edgeOpen, stepProblem, focusPanel: () => focusHeading(),
     // One layer at a time: the reader, then a followed wire a step at a time.
     // then an investigation preview or journey.
     closeTop: () => { if (reader.isOpen) { reader.close(); return true } return wire.back() || inv.escape() },
@@ -1904,7 +1942,7 @@ async function main() {
     // Cards framed together: those this version still has, framed together; none, and the camera is the reader's.
     if (intent.kind === 'cards') {
       const ids = intent.ids.filter(id => next.byId.has(id))
-      intent = ids.length ? { kind: 'cards', ids } : { kind: 'free' }
+      intent = ids.length ? { kind: 'cards', ids, still: null } : { kind: 'free' }
     }
     if (anchor > 0) {
       const o = world.rect, n = target.rect, a = next.byId.get(tree.els[anchor].id)!
@@ -2142,6 +2180,8 @@ async function main() {
       get problems() { return problems }, get problemAt() { return problemAt }, openProblem, inv,
       /** Which pages call which endpoints: an open feature's panel is drawn for the last time once this settles. */
       pageCalls,
+      /** The framing cards shown together get (frameCards), and what the camera is following. */
+      frameCards, get intent() { return intent },
       code, fit, safeTop, freeFrames, fly: (i: number) => controls.go(i), select, setLens, unhover: () => { renderer.pointer = null }, last: () => last, id: (s: string) => tree.byId.get(s) ?? -1,
       frames: () => ({ cpu: values(cpu), delta: values(delta) }),
       resetFrames: () => { cpu.k = delta.k = 0; cpu.full = delta.full = false },

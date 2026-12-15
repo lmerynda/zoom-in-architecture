@@ -32,6 +32,8 @@ export interface Ctx {
   select: (i: number) => void
   /** Flight to cards framed together in the screen's free frame, each drawn as itself (no history). */
   frameCards: (nodes: number[]) => void
+  /** Cards shown together as a folded wire shows a relation: left where they are when the map shows them, the route and its label too, else framed together (frameCards); either way the camera's subject. */
+  showCards: (nodes: number[]) => void
   /** The screen's free frames, as [left, top, right, bottom]: what the bar, the panels and the minimap leave. */
   freeFrames: () => [number, number, number, number][]
   /** Flight to an element, framing it (no history; use `go`). */
@@ -208,8 +210,9 @@ export function installControls(c: Ctx) {
     const n = list[cycle.k]
     renderer.target = n
     rows.mark(dir === 'out' ? 'uses' : 'usedBy', cycle.k)
-    // Both cards already in view: the camera stays, the panel row and the card light up.
-    if (!inView(sel) || !inView(n)) frame([sel, n])
+    // Shown as a folded wire shows a relation: the camera stays when both cards, named, and the
+    // route between are in the free frame, else they are framed together, clear of the panel and the minimap.
+    c.showCards([sel, n])
     toast.show(`${dir === 'out' ? 'Uses' : 'Used by'} ${cycle.k + 1}/${list.length} · ${tree.els[n].title}`, 'Enter goes there')
   }
   const clearTarget = () => { if (cycle) c.rows().mark(cycle.dir === 'out' ? 'uses' : 'usedBy', -1); renderer.target = -1; cycle = null }

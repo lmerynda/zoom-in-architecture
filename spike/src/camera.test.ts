@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { frameAll, shareIn, type Frame } from './camera'
+import { composed, frameAll, shareIn, type Frame } from './camera'
 
 /** Where world point (x, y) lands on a w × h screen under camera c. */
 const toScreen = (c: { x: number; y: number; z: number }, w: number, h: number, x: number, y: number) => [(x - c.x) * c.z + w / 2, (y - c.y) * c.z + h / 2]
@@ -83,5 +83,52 @@ describe('frameAll: a closed wire lands on both its cards and the route between'
   it('a frame thinner than its margins still gives a finite, positive zoom', () => {
     const c = frameAll([controls, investigations], route, [0, 0, 20, 20], W, H, 10, 0, 16)
     expect(Number.isFinite(c.z) && c.z > 0).toBe(true)
+  })
+})
+
+describe('composed: whether the camera already shows a relation, its route and label included', () => {
+  // A phone below its bar and above its sheet. Two cards stacked, the route leaving each to the left
+  // and joined by a vertical stretch beyond them (Bigbank: Customer → Big Bank plc).
+  const W = 390, H = 844, f: Frame = [0, 60, 390, 776]
+  const customer = [100, 100, 300, 200], bank = [100, 300, 300, 400], route = [100, 150, 40, 150, 40, 350, 100, 350]
+  const at = (x: number, y: number, z: number) => ({ x, y, z, w: W, h: H })
+
+  it('is true when both cards, every bend and every stretch middle stand inside the frame', () => {
+    expect(composed([customer, bank], route, [f], at(170, 250, 1))).toBe(true)
+  })
+  it('is false when both cards show but the bends beyond them leave the screen (the white arrows from nowhere)', () => {
+    // Zoomed onto the cards: they fill the frame's width, the vertical stretch at x = 40 is off its left edge.
+    const z = 390 / 220, c = at(200, 250, z)
+    for (const b of [customer, bank]) expect(shareIn([(b[0] - c.x) * z + W / 2, (b[1] - c.y) * z + H / 2, (b[2] - b[0]) * z, (b[3] - b[1]) * z], f)).toBeCloseTo(1)
+    expect(composed([customer, bank], route, [f], c)).toBe(false)
+  })
+  it('is false when a bend stands inside the frame but within the margin its label needs', () => {
+    // The vertical stretch exactly 4 px from the left edge: inside the frame, not clear of it by 8.
+    const c = at(40 + (W / 2 - 4), 250, 1)
+    expect(composed([customer, bank], route, [f], c, 0.9, 0)).toBe(true)
+    expect(composed([customer, bank], route, [f], c)).toBe(false)
+  })
+  it('a card under nine tenths in view is not shown, however the route stands', () => {
+    // Customer's top 15% above the frame's top.
+    const c = at(170, 115 - 60 + H / 2, 1)
+    expect(composed([customer, bank], [], [f], c)).toBe(false)
+    expect(composed([customer, bank], [], [f], c, 0.8)).toBe(true)
+  })
+  it('counts a part as in view in whichever free frame holds it (round the minimap)', () => {
+    const left: Frame = [0, 60, 200, 776], top: Frame = [0, 60, 390, 300]
+    // Customer in the top strip, Big Bank plc and the bends in the left column.
+    const c = at(195, H / 2, 1), r2 = [10, 400, 150, 500]
+    expect(composed([[200, 100, 350, 200], r2], [], [left, top], c)).toBe(true)
+    expect(composed([[200, 100, 350, 200], r2], [], [left], c)).toBe(false)
+  })
+  it('is false with no free frame at all, and true for a lone card with no route', () => {
+    expect(composed([customer], [], [], at(200, 150, 1))).toBe(false)
+    expect(composed([customer], [], [f], at(200, 150, 1))).toBe(true)
+  })
+  it('a framing frameAll makes for cards and their route is one composed accepts, on a phone and at 200%', () => {
+    for (const [w, h, fr] of [[W, H, f], [720, 450, [0, 116, 416, 422] as Frame]] as const) {
+      const c = frameAll([customer, bank], route, fr, w, h, 10)
+      expect(composed([customer, bank], route, [fr], { ...c, w, h })).toBe(true)
+    }
   })
 })
