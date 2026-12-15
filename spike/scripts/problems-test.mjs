@@ -250,10 +250,36 @@ async function cycleCounting() {
   await page.setViewport({ width: 1600, height: 1000 })
 }
 
+/**
+ * Bigbank's two people tie exactly on the coupling rank: the comparison says so, and that the map's
+ * order puts one first, never that volume decides, on a desktop, a phone and at 200%.
+ */
+async function honestTie() {
+  for (const [name, vp] of SIZES) {
+    await page.setViewport(vp)
+    await page.goto(`${base}?model=bigbank&layout=coupling&at=customer&rank=compare`, { waitUntil: 'load' })
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await landed()
+    await sleep(400)
+    const tie = await page.evaluate(() => {
+      const t = document.querySelector('.d-rank-table'), hint = t?.parentElement.querySelector('.d-hint')
+      const rows = t ? [...t.querySelectorAll('tr')].map(tr => [...tr.children].map(c => c.textContent)) : []
+      const r = hint?.getBoundingClientRect(), d = document.getElementById('details').getBoundingClientRect()
+      return { rows, hint: hint?.textContent ?? null, bold: t?.querySelectorAll('td.more').length ?? -1, inView: !!r && r.top >= Math.max(0, d.top) - 1 && r.bottom <= Math.min(innerHeight, d.bottom) + 1 }
+    })
+    if (!tie.inView) await page.evaluate(() => document.querySelector('.d-rank-table')?.parentElement.querySelector('.d-hint')?.scrollIntoView({ block: 'center' }))
+    await shot(`bigbank-tie-${name}`)
+    const score = tie.rows.find(r => r[0] === 'Score')
+    check(`${name}: an exact tie is said as one, the map's order putting the first first`, !!score && score[1] === score[2] && tie.hint === 'Both reach 1 of 1 sibling and have 7 relations. Their coupling scores are equal; original map order puts Personal Banking Customer first.' && tie.bold === 0, JSON.stringify(tie))
+  }
+  await page.setViewport({ width: 1600, height: 1000 })
+}
+
 try {
   await problemInAddress()
   await previewDrawnAfterBack()
   await cycleCounting()
+  await honestTie()
   // Knights of Darkness: a game server whose parts use each other.
   // Not asked for, no panel takes room; the bar's problems button opens the outline on the list.
   await page.goto(`${base}?model=knights-of-darkness`, { waitUntil: 'load' })

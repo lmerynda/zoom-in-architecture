@@ -429,3 +429,9 @@ export function placeWorld(tree: Tree, local: Map<number, LocalLayout>): World {
   }
   return world
 }
+
+/** A card's rank line under its title: its rank (null when a badge shows it), the relations crossing its edge, and how many of its siblings it reaches. */
+export function rankLine(rank: number | null, relations: number, reached: number, siblings: number): string {
+  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`
+  return `${rank == null ? '' : `#${rank} · `}${n(relations, 'relation')}${siblings > 0 ? ` · ${reached} of ${n(siblings, 'sibling')}` : ''}`
+}
