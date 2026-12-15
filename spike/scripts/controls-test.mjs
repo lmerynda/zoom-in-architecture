@@ -996,6 +996,39 @@ try {
   check('the place you are in has a tab, not a band, its name at the place size', !inside.band && inside.placeShown && inside.place >= 24 && inside.place <= 28, JSON.stringify(inside))
   check('the container around the place is framed in view, its name held on the screen', inside.outerShown && inside.outerY >= inside.safeTop - 12 && inside.outerRight <= inside.w, JSON.stringify(inside))
   check('a store is drawn as a drum of layers, not a card', inside.stores.every(Boolean), JSON.stringify(inside))
+
+  // ] steps from the selection to what it uses under the same framing contract as a folded wire:
+  // both cards drawn as themselves and named, and the route between them, every bend and the middle
+  // of every stretch, in the free frame, clear of the inspector and the minimap (Boutique: Checkout → Cart API).
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
+    await page.setViewport(vp)
+    await open('model=boutique')
+    await landed()
+    await page.keyboard.press('/')
+    await sleep(300)
+    await page.keyboard.type('checkout')
+    await sleep(500)
+    await page.keyboard.press('Enter')
+    await landed()
+    await page.keyboard.press(']')
+    await sleep(400); await landed(); await sleep(300)
+    const pair = await page.evaluate(() => {
+      const s = window.__spike, rd = s.renderer, a = rd.selected, b = rd.target, frames = s.freeFrames()
+      if (a <= 0 || b <= 0) return { a, b }
+      const share = r => Math.max(...frames.map(f => { const iw = Math.max(0, Math.min(r[0] + r[2], f[2]) - Math.max(r[0], f[0])), ih = Math.max(0, Math.min(r[1] + r[3], f[3]) - Math.max(r[1], f[1])); return r[2] > 0 && r[3] > 0 ? (iw * ih) / (r[2] * r[3]) : 0 }))
+      const named = i => !!(rd.views[i]?.title?.visible || rd.views[i]?.title2?.visible || rd.tags?.some(t => t.text.visible && t.text.text === s.tree.els[i].title))
+      const ends = [a, b].map(i => ({ id: s.tree.els[i].id, itself: rd.rep(i) === i, named: named(i), share: +share(rd.screenRectOf(i)).toFixed(2) }))
+      const route = rd.router.route(a, b) ?? []
+      const into = (x, y) => frames.some(f => x >= f[0] && x <= f[2] && y >= f[1] && y <= f[3])
+      const out = []
+      for (let j = 2; j + 3 < route.length; j += 2) { const [x, y] = s.cam.toScreen(route[j], route[j + 1]); if (!into(x, y)) out.push(['bend', Math.round(x), Math.round(y)]) }
+      for (let j = 0; j + 3 < route.length; j += 2) { const [x, y] = s.cam.toScreen((route[j] + route[j + 2]) / 2, (route[j + 1] + route[j + 3]) / 2); if (!into(x, y)) out.push(['middle', Math.round(x), Math.round(y)]) }
+      return { ends, bends: route.length / 2, out, intent: s.intent.kind }
+    })
+    await shot(`step-uses-${label.replace('%', '')}`)
+    check(`at ${label}, ] from Checkout shows it and what it uses, named, with the route between, clear of the panels`, !!pair.ends && pair.ends[0].id === 'boutique.frontend.checkout' && pair.ends.every(e => e.itself && e.named && e.share >= 0.9) && pair.bends >= 2 && !pair.out.length && pair.intent === 'cards', JSON.stringify(pair))
+  }
+  await page.setViewport({ width: 1600, height: 1000 })
 } catch (e) {
   failed++
   console.log('FAIL', e.stack ?? e)
