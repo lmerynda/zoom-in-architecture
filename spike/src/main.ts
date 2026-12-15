@@ -86,7 +86,7 @@ const INTRO_SEEN = 'zoom.introSeen'
 /** Set for the rest of the visit (the tab) once the reader went somewhere with the welcome up: it does not come back, on the other view either. */
 const INTRO_RETIRED = 'zoom.introRetired'
 /** The address words that name a destination (places.ts): a place, a selection, code, a lens, a followed arrow, a request, a problem. */
-const DESTINATION = ['at', 'in', 'file', 'line', 'lens', 'wire', 'call', 'req', 'problem', 'whatif', 'rank']
+const DESTINATION = ['at', 'in', 'file', 'line', 'lens', 'change', 'wire', 'call', 'req', 'problem', 'whatif', 'rank']
 /** Set while the page crosses to another view, so the new page focuses what it opens at. */
 const CROSSED = 'zoom.crossed'
 /** What the first visit can offer: a connection to follow (coach.ts), else a part to go into; the API; and putting it away. */
@@ -595,7 +595,8 @@ async function main() {
     },
     frame: nodes => { controls.leave(); flyToCards(nodes) },
     requests: () => (view === 'requests' ? raw : other), cardOf: (p, near) => cardOf(p, near),
-    requestsHref: id => placeUrl(`?model=${encodeURIComponent(modelName)}&view=requests`, { at: id }),
+    // The stop and the request it is on: a stop outside the endpoint (the caller) says the request too.
+    requestsHref: (at, req) => placeUrl(`?model=${encodeURIComponent(modelName)}&view=requests`, { at, req: at === req ? null : req }),
     toast: (s, hint) => controls.toast.show(s, hint), announce: s => { $('announce').textContent = s },
   })
   new ResizeObserver(() => {
@@ -1629,8 +1630,8 @@ async function main() {
   const places = new Places(v => {
     const r = reading && (v.selected === reading.id || v.here === reading.id) ? reading : null
     const path = r ? tree.els[tree.byId.get(r.id) ?? 0]?.metadata?.path : null
-    // The request carried from the Requests view stays in the other views' address; Requests names its own.
-    return { at: v.selected, in: v.here, file: path, line: r?.line, lens: renderer.lens?.name ?? null, req: view === 'requests' ? null : undefined, ...wireWords(v.wire ?? null), problem: v.problem?.key ?? null, whatif: v.problem?.whatIf, rank: v.rank }
+    // The request carried from the Requests view stays in the other views' address; Requests names the one it follows where the selection does not.
+    return { at: v.selected, in: v.here, file: path, line: r?.line, lens: renderer.lens?.name ?? null, change: inv.changeWord(), req: view === 'requests' ? inv.routeWord(v.selected) : undefined, ...wireWords(v.wire ?? null), problem: v.problem?.key ?? null, whatif: v.problem?.whatIf, rank: v.rank }
   }, () => cam.w)
   const overview = new Overview(cam, { tree: () => tree, here: () => renderer.breadcrumb().at(-1) ?? 0, frame: i => frameNow(i), now, blocked: () => reader.isOpen || wire.isOpen })
   controls = installControls({
@@ -1770,6 +1771,11 @@ async function main() {
     const framed = inside > 0 ? inside : target
     if (framed > 0) setFrame(framed)
     if (target > 0 && file && line) void openCode(target, line, null)
+    // The request being followed, where the selection is a stop outside it (its caller): its route comes back with the stop.
+    if (view === 'requests' && q.get('req')) inv.follow(q.get('req'))
+    // The change gone to under the Changed lens, wherever the list has it now; said when the list has it no more.
+    const change = q.get('change')
+    if (change && renderer.lens?.name === 'changed' && !inv.goChangeWord(change)) controls.toast.show('The change this link named is no longer in the list of what changed')
     // An arrow being followed, with its call open, as the link names it.
     const w = wireFromWords(q.get('wire'), q.get('call'), q.get('cite'))
     if (w) restoreWire(w)
@@ -1798,7 +1804,7 @@ async function main() {
     const subject = tree.byId.get(v.selected ?? v.here ?? '') ?? -1
     const file = subject > 0 ? tree.els[subject].metadata?.path ?? null : null
     const lens = renderer.lens?.name ?? null
-    const req = view === 'requests' ? (subject > 0 && requestOf(subject) > 0 ? tree.els[subject].id : null) : new URLSearchParams(location.search).get('req')
+    const req = view === 'requests' ? (subject > 0 && requestOf(subject) > 0 ? tree.els[subject].id : inv.routeWord(v.selected)) : new URLSearchParams(location.search).get('req')
     // Into Requests, from a part or file of this view.
     const intoRequests = (): PlaceWords => {
       const api = surface.api
