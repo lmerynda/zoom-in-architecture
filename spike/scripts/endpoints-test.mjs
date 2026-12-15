@@ -341,6 +341,95 @@ try {
   await sleep(300)
   check('Esc leaves the route', !(await route()).shown)
 
+  // A request relation cites its own call and handler, not every call its two files share: POST
+  // /kingdom/build's strand from the game client opens on its POST call and its @PostMapping, and
+  // every pair the cited-line arrows step through names /build, on a desktop, a phone and at 200%.
+  const sizes = [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]
+  const ends = () => page.evaluate(() => {
+    const side = s => ({ at: document.querySelector(`.wire .w-${s} .w-at`)?.textContent ?? '', where: document.querySelector(`.wire .w-${s} .w-where`)?.textContent ?? '', of: document.querySelector(`.wire .w-${s} .w-cites span`)?.textContent ?? '1 of 1' })
+    return { near: side('near'), far: side('far') }
+  })
+  const endsShown = () => page.waitForFunction(() => document.querySelector('.wire .w-near .w-at') && document.querySelector('.wire .w-far .w-at'), { timeout: 15000 }).then(() => sleep(300)).catch(() => {})
+  for (const [label, vp] of sizes) {
+    await page.setViewport(vp)
+    await page.goto(`${base}?${map}&view=requests&in=backend.kingdom.e2&wire=browser~backend.kingdom.e2.s1&call=browser~backend.kingdom.e2.s1~runtime`, { waitUntil: 'load' })
+    await ready()
+    await endsShown()
+    const first = await ends()
+    await shot(`10-build-post-${label.replace('%', 'pct')}`)
+    check(`${label}: POST /kingdom/build opens on its own POST call and its @PostMapping handler`, /post\("\/kingdom\/build"/.test(first.near.at) && /@PostMapping\("\/build"\)/.test(first.far.at), JSON.stringify(first))
+    const count = s => Number(s.of.split(' of ')[1])
+    const n = count(first.near), m = count(first.far), pairs = []
+    for (let a = 0; a < n; a++) {
+      for (let b = 0; b < m; b++) {
+        pairs.push(await ends())
+        if (m > 1) { await page.click('.wire .w-far .w-cites button[aria-label="Next cited line"]'); await endsShown() }
+      }
+      if (n > 1) { await page.click('.wire .w-near .w-cites button[aria-label="Next cited line"]'); await endsShown() }
+    }
+    check(`${label}: every pair of cited lines it steps through names /build (${n} × ${m})`, n >= 1 && m >= 1 && n * m <= 4 && pairs.every(p => /\/build(?![\w-])/.test(p.near.at) && /\/build(?![\w-])/.test(p.far.at)), JSON.stringify({ n, m, pairs: pairs.map(p => [p.near.at.trim(), p.far.at.trim()]) }))
+  }
+
+  // GET /kingdom has two callers, each calling it on its own: the bar shows them as a fork, one
+  // followed at a time, its steps counted with the path; Next goes from the caller into the handler,
+  // never from one caller to the other, and no arrow joins them on the map. The caller chosen is
+  // part of the place: a reload and Back keep it.
+  const fork = () => page.evaluate(() => {
+    const j = document.getElementById('journey'), s = window.__spike, id = i => s.tree.els[i]?.id
+    const f = j.querySelector('.j-fork')
+    return {
+      shown: !j.hidden, title: j.querySelector('.j-title')?.textContent,
+      options: f ? [...f.querySelectorAll('.j-stop, .j-alt')].map(b => `${b.classList.contains('j-stop') ? '*' : ''}${b.querySelector('.j-label').textContent}`) : null,
+      stops: [...j.querySelectorAll('.j-stop')].map(b => b.querySelector('.j-label').textContent),
+      current: [...j.querySelectorAll('.j-stop')].findIndex(b => b.getAttribute('aria-current') === 'step'),
+      pos: j.querySelector('.j-pos')?.textContent, sel: id(s.renderer.selected),
+      routes: s.inv.drawn.routes.map(r => [id(r.a), id(r.b), !!r.ghost]),
+      q: Object.fromEntries(new URLSearchParams(location.search)),
+    }
+  })
+  const forkUp = () => page.waitForFunction(() => document.querySelector('#journey .j-fork'), { timeout: 15000 }).then(() => sleep(400)).catch(() => {})
+  const next = async () => { await page.click('#journey .j-next'); await landed() }
+  const joined = (rs, a, b) => rs.some(([x, y]) => (x === a && y === b) || (x === b && y === a))
+  for (const [label, vp] of sizes) {
+    const tag = label.replace('%', 'pct')
+    await page.setViewport(vp)
+    await page.goto(`${base}?${map}&view=requests&at=backend.kingdom.e1`, { waitUntil: 'load' })
+    await ready()
+    await forkUp()
+    const opened = await fork()
+    const path = opened.stops.length - 1
+    check(`${label}: GET /kingdom's two callers stand as alternatives on the bar, the step count one caller plus the path`, opened.title === 'GET /kingdom' && JSON.stringify(opened.options) === JSON.stringify(['*Game client', 'Development tools']) && opened.stops[0] === 'Game client' && !opened.stops.includes('Development tools') && path >= 1 && opened.pos === `${opened.stops.length} stops`, JSON.stringify(opened))
+    await next()
+    const onCaller = await fork()
+    await next()
+    const second = await fork()
+    await shot(`11-callers-fork-${tag}`)
+    check(`${label}: Next twice goes Game client, then into the handler, not to Development tools`, onCaller.sel === 'browser' && onCaller.current === 0 && second.current === 1 && second.sel === 'backend.kingdom.e1.s1' && /getKingdom/.test(second.stops[1]), JSON.stringify({ onCaller: [onCaller.sel, onCaller.current], second: [second.sel, second.current, second.stops[1]] }))
+    check(`${label}: on the map no arrow joins the two callers; the one not followed only forks into the handler, dashed`, !joined(onCaller.routes, 'browser', 'devtools') && onCaller.routes.some(([a, b, g]) => a === 'browser' && b === 'backend.kingdom.e1.s1' && !g) && onCaller.routes.some(([a, b, g]) => a === 'devtools' && b === 'backend.kingdom.e1.s1' && g), JSON.stringify(onCaller.routes))
+    // Development tools instead: chosen on the bar, then on into the handler; the address names it.
+    await page.evaluate(() => document.querySelector('#journey .j-fork .j-alt').click())
+    await landed()
+    const dev = await fork()
+    await next()
+    const devStep = await fork()
+    await shot(`12-callers-dev-${tag}`)
+    check(`${label}: choosing Development tools follows the route from it, the other caller now the alternative`, dev.sel === 'devtools' && JSON.stringify(dev.options) === JSON.stringify(['Game client', '*Development tools']) && dev.current === 0 && devStep.current === 1 && devStep.stops.length === opened.stops.length && devStep.q.from === 'devtools' && !joined(dev.routes, 'browser', 'devtools'), JSON.stringify({ dev, devStep: devStep.q }))
+    await page.reload({ waitUntil: 'load' })
+    await ready()
+    await forkUp()
+    const reloaded = await fork()
+    check(`${label}: a reload keeps Development tools as the caller followed, on the handler's stop`, reloaded.options?.[1] === '*Development tools' && reloaded.current === 1 && reloaded.sel === 'backend.kingdom.e1.s1', JSON.stringify(reloaded))
+    await page.evaluate(() => document.querySelector('#stage canvas').focus())
+    await page.goBack()
+    await landed()
+    const back1 = await fork()
+    await page.goBack()
+    await landed()
+    const back2 = await fork()
+    check(`${label}: Back returns to Development tools chosen, then to the handler followed from Game client`, back1.sel === 'devtools' && back1.options?.[1] === '*Development tools' && back2.sel === 'backend.kingdom.e1.s1' && back2.options?.[0] === '*Game client' && !back2.q.from?.includes('devtools'), JSON.stringify({ back1: [back1.sel, back1.options, back1.q], back2: [back2.sel, back2.options, back2.q] }))
+  }
+  await page.setViewport({ width: 1600, height: 1000 })
+
   // The request being followed is part of the place: on its first stop, its caller (outside the
   // endpoint), the address names the request too, and a reload comes back to that stop on that
   // route, on a phone, at 200% and on a desktop. Architecture's Resume at that stop says the same.

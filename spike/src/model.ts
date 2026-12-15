@@ -1,4 +1,6 @@
 import { newRelations, parseChanges, type Changes } from './changes'
+import { endpointOf } from './endpoints'
+import { endpointEvidence, type EndpointRoute, type Route } from './routeEvidence'
 
 export interface ElementJson {
   id: string
@@ -229,6 +231,27 @@ export class Tree {
     const top = (i: number) => { while (this.depth[i] > 1) i = this.parent[i]; return i }
     const ran = new Set<number>()
     if (this.traced) for (let i = 1; i < n; i++) if (ranInTests(this.els[i].metadata?.seen)) ran.add(top(i))
+    // A link into a request (the Requests view): its evidence is the lines about that endpoint, its
+    // own call and its handler's mapping, not every call its two files share (routeEvidence.ts). Maps
+    // published before the mapper split it read the same way.
+    const routes = new Map<number, EndpointRoute>()
+    const routeOf = (i: number): EndpointRoute | null => {
+      for (let a = i; a > 0; a = this.parent[a]) {
+        const known = routes.get(a)
+        if (known) return known
+        const mr = endpointOf(this.els[a], this.els[this.parent[a]].title)
+        if (!mr) continue
+        const first = this.children[a].map(k => this.els[k]).find(c => c.metadata?.role === 'step' && c.metadata.step === '1' && c.metadata.path)
+        // The handler's mapping: the route mark the mapper puts first on its card.
+        const line = Number(first?.metadata?.marks?.split(' ').find(m => m.endsWith(':route'))?.split(':')[0]) || 0
+        const r: EndpointRoute = { ...mr, handler: first && line ? { path: first.metadata!.path, line } : null }
+        routes.set(a, r)
+        return r
+      }
+      return null
+    }
+    let all: Route[] | null = null
+    const allRoutes = () => (all ??= this.els.flatMap((e, i) => { const mr = i > 0 ? endpointOf(e, this.els[this.parent[i]].title) : null; return mr ? [mr] : [] }))
     for (const r of model.relations) {
       const kind: RelKind = r.kind ?? (r.evidence ? 'runtime' : 'code')
       if (kind === 'types' && !types) continue
@@ -237,7 +260,8 @@ export class Tree {
       if (this.isAncestor(s, t) || this.isAncestor(t, s)) continue
       pairs.push(s, t)
       this.relTitles.push(r.title)
-      this.relEvidence.push(r.evidence)
+      const into = r.evidence ? routeOf(t) : null
+      this.relEvidence.push(into && routeOf(s) !== into ? endpointEvidence(r.evidence!, into, allRoutes()) : r.evidence)
       this.relKind.push(kind)
       this.relLines.push(r.lines ?? [])
       this.relNames.push(r.names ?? [])

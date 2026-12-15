@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { requestRoute, UNMARKED_ROUTE } from './endpoints'
+import { requestRoute, routeWalk, UNMARKED_ROUTE, type RouteStop } from './endpoints'
 import { importance, rankKey, rankLine, rankParts, ranks, siblingPartners } from './layout'
 import { Tree, type ModelJson } from './model'
 import { offsetPath, revealed } from './overlay'
@@ -64,7 +64,7 @@ describe("a request's route", () => {
   it('runs caller, numbered steps in order with line and stores, then the answer; types are not stops', () => {
     const r = requestRoute(model(true), 'api.e1')!
     expect(r.title).toBe('GET /api/orders')
-    expect(r.stops.map(s => [s.kind, s.label, s.line, s.stores.join(), s.seen])).toEqual([
+    expect([...r.callers, ...r.path].map(s => [s.kind, s.label, s.line, s.stores.join(), s.seen])).toEqual([
       ['caller', 'Storefront', 0, '', null],
       ['step', 'OrderController.all', 12, '', true],
       ['step', 'OrderRepository', 5, 'PostgreSQL · orders', false],
@@ -80,7 +80,7 @@ describe("a request's route", () => {
     const old = model(false)
     old.elements = old.elements.map(e => (e.metadata?.role ? { ...e, metadata: Object.fromEntries(Object.entries(e.metadata).filter(([k]) => k !== 'role' && k !== 'step')) } : e))
     const r = requestRoute(old, 'api.e1')!
-    expect(r.stops.filter(s => s.kind === 'step')).toEqual([])
+    expect(r.path.filter(s => s.kind === 'step')).toEqual([])
     expect(r.gap).toBe(UNMARKED_ROUTE)
     expect(r.gap).toMatch(/older version of the tool.*Publishing the map again/)
   })
@@ -92,9 +92,54 @@ describe("a request's route", () => {
   })
 
   it('says nothing of what ran on a map not traced, and nothing for an id that is no endpoint', () => {
-    expect(requestRoute(model(false), 'api.e1')!.stops.map(s => s.seen)).toEqual([null, null, null, null])
+    const plain = requestRoute(model(false), 'api.e1')!
+    expect([...plain.callers, ...plain.path].map(s => s.seen)).toEqual([null, null, null, null])
     expect(requestRoute(model(true), 'api.e1.s1')).toBe(null)
     expect(requestRoute(model(true), 'nope')).toBe(null)
+  })
+})
+
+describe("a request's callers as a fork", () => {
+  const stop = (id: string, kind: RouteStop['kind'] = 'caller'): RouteStop => ({ id, kind, label: id, path: null, line: 0, stores: [], seen: null })
+  const path = [stop('api.e1.s1', 'step'), stop('api.e1.s2', 'step'), stop('api.e1.response', 'response')]
+  const ids = (s: RouteStop[]) => s.map(x => x.id)
+
+  it('walks one caller straight into the path, with no fork', () => {
+    const w = routeWalk({ callers: [stop('web')], path }, null)
+    expect(ids(w.stops)).toEqual(['web', 'api.e1.s1', 'api.e1.s2', 'api.e1.response'])
+    expect(w.fork).toBe(null)
+  })
+
+  it('takes one of two callers at a time: the chosen one then the shared path, the other only offered beside it', () => {
+    const callers = [stop('browser'), stop('devtools')]
+    const first = routeWalk({ callers, path }, null)
+    // Never one caller after the other: the walk counts the chosen caller plus the path.
+    expect(ids(first.stops)).toEqual(['browser', 'api.e1.s1', 'api.e1.s2', 'api.e1.response'])
+    expect(first.fork).toEqual({ options: callers, chosen: 0 })
+    const dev = routeWalk({ callers, path }, 'devtools')
+    expect(ids(dev.stops)).toEqual(['devtools', 'api.e1.s1', 'api.e1.s2', 'api.e1.response'])
+    expect(dev.fork?.chosen).toBe(1)
+    // A caller this request does not have (one chosen on another request) falls back to the first.
+    expect(ids(routeWalk({ callers, path }, 'cli').stops)[0]).toBe('browser')
+  })
+
+  it('walks the path alone when nothing calls it, and an empty route as nothing', () => {
+    expect(routeWalk({ callers: [], path }, 'devtools')).toEqual({ stops: path, fork: null })
+    expect(routeWalk({ callers: [], path: [] }, null)).toEqual({ stops: [], fork: null })
+  })
+
+  it('reads two callers of one endpoint from the model as alternatives, not consecutive stops', () => {
+    const m = {
+      name: 'k · requests',
+      elements: [el('browser', null, { title: 'Game client' }), el('devtools', null, { title: 'Development tools' }), el('api', null),
+        el('api.e1', 'api', { title: 'GET /kingdom', metadata: { method: 'GET', route: '/kingdom' } }),
+        el('api.e1.s1', 'api.e1', { title: '1 · getKingdom()', metadata: { role: 'step', step: '1', path: 'K.java', span: '46-50' } })],
+      relations: [...rel('browser', 'api.e1.s1', 1, { kind: 'runtime' }), ...rel('devtools', 'api.e1.s1', 1, { kind: 'runtime' })],
+    } as ModelJson
+    const r = requestRoute(m, 'api.e1')!
+    expect(r.callers.map(c => c.label)).toEqual(['Game client', 'Development tools'])
+    expect(r.path.map(s => s.label)).toEqual(['getKingdom'])
+    expect(routeWalk(r, 'devtools').stops.map(s => s.label)).toEqual(['Development tools', 'getKingdom'])
   })
 })
 

@@ -638,7 +638,7 @@ async function main() {
     frame: nodes => { controls.leave(); flyToCards(nodes) },
     requests: () => (view === 'requests' ? raw : other), cardOf: (p, near) => cardOf(p, near),
     // The stop and the request it is on: a stop outside the endpoint (the caller) says the request too.
-    requestsHref: (at, req) => placeUrl(`?model=${encodeURIComponent(modelName)}&view=requests`, { at, req: at === req ? null : req }),
+    requestsHref: (at, req, from) => placeUrl(`?model=${encodeURIComponent(modelName)}&view=requests`, { at, req: at === req ? null : req, from: from === at ? null : from }),
     toast: (s, hint) => controls.toast.show(s, hint), announce: s => { $('announce').textContent = s },
   })
   new ResizeObserver(() => {
@@ -1718,7 +1718,7 @@ async function main() {
 
   const places = new Places(v => {
     // The request carried from the Requests view stays in the other views' address; Requests names the one it follows where the selection does not.
-    return { at: v.selected, in: v.here, file: v.read?.path, line: v.read?.line, lens: renderer.lens?.name ?? null, change: inv.changeWord(), req: view === 'requests' ? inv.routeWord(v.selected) : undefined, ...wireWords(v.wire ?? null), problem: v.problem?.key ?? null, whatif: v.problem?.whatIf, rank: v.rank }
+    return { at: v.selected, in: v.here, file: v.read?.path, line: v.read?.line, lens: renderer.lens?.name ?? null, change: inv.changeWord(), req: view === 'requests' ? inv.routeWord(v.selected) : undefined, from: view === 'requests' ? (v.caller === v.selected ? null : v.caller ?? null) : undefined, ...wireWords(v.wire ?? null), problem: v.problem?.key ?? null, whatif: v.problem?.whatIf, rank: v.rank }
   }, () => cam.w)
   const overview = new Overview(cam, { tree: () => tree, here: () => renderer.breadcrumb().at(-1) ?? 0, frame: i => frameNow(i), now, blocked: () => reader.isOpen || wire.isOpen })
   controls = installControls({
@@ -1728,6 +1728,7 @@ async function main() {
     closeTop: () => { if (reader.isOpen) { reader.close(); return true } return wire.back() || inv.escape() },
     wireState: () => wire.state, restoreWire, readState: () => reader.reading, restoreRead, problemState, restoreProblem: p => restoreProblem(p, false), leaveJourney: () => inv.leave(),
     rankState: () => (coupling ? inv.rankPlace() : null), restoreRank: r => restoreRank(r, false),
+    callerState: () => inv.callerWord(), restoreCaller: id => inv.chooseCaller(id),
     api: () => surface.api, requests: view === 'requests', endpoint: id => openEndpoint(id), list: f => showApi(f), showFeature,
   })
   resize()
@@ -1796,7 +1797,7 @@ async function main() {
     refreshSurface()
     intro(true)
     // Back from Requests with its card (`req`): that request's route stays on the journey bar.
-    if (view !== 'requests') inv.follow(new URLSearchParams(location.search).get('req'))
+    if (view !== 'requests') { inv.chooseCaller(new URLSearchParams(location.search).get('from')); inv.follow(new URLSearchParams(location.search).get('req')) }
   })()
   // The heading and the browser tab both name the map and how it is shown.
   $('title').textContent = document.title = `${mapTitle()}: ${shownAs}`
@@ -1866,6 +1867,8 @@ async function main() {
     const readCard = !file || !line || w ? -1 : target > 0 && tree.els[target].metadata?.path === file ? target : cardOf(file, target > 0 ? target : inside)
     if (readCard > 0) void openCode(readCard, line, null, false, true)
     // The request being followed, where the selection is a stop outside it (its caller): its route comes back with the stop.
+    // The caller it is followed from, where several call it: the place keeps which.
+    inv.chooseCaller(q.get('from'))
     if (view === 'requests' && q.get('req')) inv.follow(q.get('req'))
     // The change gone to under the Changed lens, wherever the list has it now; said when the list has it no more.
     const change = q.get('change')

@@ -12,7 +12,7 @@ export type RankPlace = 'why' | 'compare'
  * `rank`: the selected card's Why open, or its comparison. `read`: the file open in the reader over it all, and
  * its line: the reader is a place of its own, so Back closes it and Forward opens it again.
  */
-export interface View { x: number; y: number; z: number; selected: string | null; here?: string | null; wire?: WireState | null; problem?: ProblemPlace | null; rank?: RankPlace | null; read?: ReadPlace | null }
+export interface View { x: number; y: number; z: number; selected: string | null; here?: string | null; wire?: WireState | null; problem?: ProblemPlace | null; rank?: RankPlace | null; read?: ReadPlace | null; caller?: string | null }
 
 /** A file open in the reader, by its path, at the line it was left on. */
 export interface ReadPlace { path: string; line: number }
@@ -25,7 +25,7 @@ export const sameWire = (a?: WireState | null, b?: WireState | null) => wireKey(
 
 /** Whether two views are the same place: one selection, about the same zoom and spot. */
 export function same(a: View, b: View, viewportW: number) {
-  return a.selected === b.selected && sameWire(a.wire, b.wire) && (a.problem?.key ?? '') === (b.problem?.key ?? '') && (a.rank ?? null) === (b.rank ?? null) && (a.read?.path ?? '') === (b.read?.path ?? '') && Math.abs(Math.log(a.z / b.z)) < 0.2 && Math.hypot(a.x - b.x, a.y - b.y) * a.z < viewportW * 0.15
+  return a.selected === b.selected && sameWire(a.wire, b.wire) && (a.problem?.key ?? '') === (b.problem?.key ?? '') && (a.rank ?? null) === (b.rank ?? null) && (a.read?.path ?? '') === (b.read?.path ?? '') && (a.caller ?? null) === (b.caller ?? null) && Math.abs(Math.log(a.z / b.z)) < 0.2 && Math.hypot(a.x - b.x, a.y - b.y) * a.z < viewportW * 0.15
 }
 
 /**

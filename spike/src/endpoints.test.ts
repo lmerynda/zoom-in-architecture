@@ -460,6 +460,11 @@ describe('placeUrl', () => {
     expect(placeUrl('?model=m&req=r1', { at: null, req: null })).toBe('?model=m')
     expect(placeUrl('?model=m', { at: null, file: 'src/a b.ts', req: 'r2' })).toBe('?model=m&file=src/a+b.ts&req=r2')
   })
+  it('names the caller a request is followed from beside it, carried like the request and dropped where asked', () => {
+    expect(placeUrl('?model=m&view=requests', { at: 'e1.s1', from: 'devtools' })).toBe('?model=m&view=requests&at=e1.s1&from=devtools')
+    expect(placeUrl('?model=m&from=devtools&req=e1', { at: 'x' })).toBe('?model=m&from=devtools&req=e1&at=x')
+    expect(placeUrl('?model=m&from=devtools', { at: 'e1.s1', from: null })).toBe('?model=m&at=e1.s1')
+  })
   it('names a followed call’s citation only with its call, and drops the one it left', () => {
     expect(placeUrl('?model=m&cite=40.k3f9~-', { at: null, wire: 'a~b', call: 'a~b~code', cite: '52.k3f9~-' })).toBe('?model=m&wire=a~b&call=a~b~code&cite=52.k3f9~-')
     expect(placeUrl('?model=m&cite=52.k3f9~-', { at: null, wire: 'a~b', call: null, cite: '52.k3f9~-' })).toBe('?model=m&wire=a~b')
