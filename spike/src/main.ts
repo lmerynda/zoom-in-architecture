@@ -684,6 +684,8 @@ async function main() {
    */
   type SheetPos = 'collapsed' | 'half' | 'full'
   const SHEET_POS: SheetPos[] = ['collapsed', 'half', 'full']
+  /** How the sheet stood when a followed wire folded it (followWire), to give back when the wire folds up; null when the wire did not fold it. */
+  let sheetBeforeWire: SheetPos | null = null
   let focusInPanel = false
   details.addEventListener('focusin', () => { focusInPanel = true })
   details.addEventListener('focusout', ev => { if (!details.contains(ev.relatedTarget as Node | null)) focusInPanel = false })
@@ -964,7 +966,13 @@ async function main() {
       return p && ((p.a === s && p.b === t) || (p.a === t && p.b === s)) ? strandCounts(tree, p, rels) : null
     },
     // Folded up: the arrow stays in the panel, where Esc puts it down, and on the map in view.
-    onClose: (s, t) => { if (document.activeElement === document.body || !document.activeElement) focusHeading(); showRelation(s, t) },
+    onClose: (s, t) => {
+      // The sheet the wire folded comes back as it stood, before the map frames the relation in the room it leaves.
+      if (sheetBeforeWire && matchMedia(SHEET).matches && !details.hidden) setSheetPos(sheetBeforeWire)
+      sheetBeforeWire = null
+      if (document.activeElement === document.body || !document.activeElement) focusHeading()
+      showRelation(s, t)
+    },
   })
   /**
    * A folded wire lands on a map that shows the relation it was about (showCards): both cards, each
@@ -985,9 +993,17 @@ async function main() {
     renderer.edge = { s, t }
     showCards([s, t])
   }
+  /**
+   * Followed, the wire owns the investigation space: a phone's sheet, at any height but folded, folds
+   * to its bar before the wire takes its frame, so the evidence reads whole in the first frame (the
+   * half sheet stood at exactly half the screen, and a test on "below the middle" let it stay up over
+   * the far end's line). How it stood is kept, and given back when the wire folds up.
+   */
   const followWire = (s: number, t: number, rels: number[]) => {
-    // A phone's sheet folds to its bar, so the wire has the screen.
-    if (details.getBoundingClientRect().top > cam.h / 2) setSheet(false)
+    if (matchMedia(SHEET).matches && !details.hidden && sheetPos() !== 'collapsed') {
+      if (!wire.isOpen) sheetBeforeWire = sheetPos()
+      setSheetPos('collapsed')
+    }
     wire.open(s, t, rels)
   }
   /** A place's followed arrow, set back: the arrow in the panel and its wire, or folded up when the place has none. */
