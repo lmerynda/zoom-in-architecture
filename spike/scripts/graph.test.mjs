@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { splitLines } from '../src/code.ts'
-import { buildGraph, entryPointsOf, hintsOf, lineCount, referenceLines, summary, useLines } from './graph.mjs'
+import { buildGraph, codeOnly, entryPointsOf, hintsOf, lineCount, referenceLines, summary, useLines } from './graph.mjs'
 import { folderText, graphText } from './zoom.mjs'
 
 const g = buildGraph(join(import.meta.dirname, '../test/fixtures/polyglot'))
@@ -298,6 +298,24 @@ describe('useLines', () => {
   it('takes a use outside a shadowing scope, and a parameter default that reads the import', () => {
     const src = ["import { match } from './logic'", 'function a() {', '  const match = 1', '}', 'const b = match(1)', 'const c = (x = match) => x'].join('\n')
     expect(referenceLines(src, 'match', 'js')).toEqual([5, 6])
+  })
+  it('reads TSX as code: a non-null assertion before a division and a JSX closing tag start no regular expression', () => {
+    const src = [
+      "import { Panel, cols, plural } from './parts'",
+      'const cell = [slot! % cols, Math.floor(slot! / cols)]',
+      'const a = <p>{n}</p>, b = plural(n)',
+      'const c = <Loading error={error} />, d = plural(m)',
+      'const v = (',
+      '  <Panel>',
+      '  </Panel>',
+      ')',
+    ].join('\n')
+    // Past the import (its quoted path is blanked), every line reads as written.
+    expect(codeOnly(src, 'js').split('\n').slice(1)).toEqual(src.split('\n').slice(1))
+    expect(referenceLines(src, 'cols', 'js')).toEqual([2])
+    expect(referenceLines(src, 'plural', 'js')).toEqual([3, 4])
+    // The closing tag repeats the opening one: it is no use of its own.
+    expect(referenceLines(src, 'Panel', 'js')).toEqual([6])
   })
   it('tells non-ASCII identifiers apart from the name, and reads one as the name itself', () => {
     const src = ["import { match, café } from './logic'", 'const x = ématch(1) + matché(2)', 'café(match)'].join('\n')

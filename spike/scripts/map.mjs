@@ -208,7 +208,7 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
   // Each says what kind it is and why it exists: the lines of the using file that name what it
   // brings in. Type-only imports are compile-time coupling, not use: kept, marked `types`, so the
   // viewer draws them apart and can hide them. A map link is a call at runtime (below).
-  const relations = graph.edges.map(e => ({ source: fileId.get(e.from), target: fileId.get(e.to), title: e.names.length > 3 ? `${e.names.slice(0, 3).join(', ')} +${e.names.length - 3}` : e.names.join(', '), kind: e.types ? 'types' : 'code', names: e.names, ...(e.lines?.length ? { lines: e.lines } : {}) }))
+  const relations = graph.edges.map(e => ({ source: fileId.get(e.from), target: fileId.get(e.to), title: e.names.length > 3 ? `${e.names.slice(0, 3).join(', ')} +${e.names.length - 3}` : e.names.join(', '), kind: e.types ? 'types' : 'code', names: e.names, ...(e.lines?.length ? { lines: e.lines } : {}), ...(e.unsure?.length ? { unsure: e.unsure } : {}) }))
   const endOf = s => (nodes.has(s) ? s : fileId.get(s))
   const kindOf = s => nodes.get(s)?.kind ?? 'code'
   // Whether a file is a link end, or under the node that is one.

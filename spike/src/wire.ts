@@ -9,8 +9,11 @@ import type { StrandCount, StrandRole } from './problems'
  * strand, then calls, then the arrow on the map, the camera where it was.
  */
 
-/** A line some relation cites: a runtime link's evidence, or a use's own line in its file. */
-export interface Cite { path: string; line: number; code?: string }
+/**
+ * A line some relation cites: a runtime link's evidence, or a use's own line in its file; `unsure`:
+ * the scan could not settle which binding the line's name reaches, so it says where to look only.
+ */
+export interface Cite { path: string; line: number; code?: string; unsure?: true }
 
 /**
  * One fact about how a call is known, in the order a reviewer weighs them: who says it exists (its
@@ -54,11 +57,12 @@ export type End =
 /**
  * Which declaration one cited caller line of a use reaches: the one `name` it uses, or `unknown`
  * with the names to choose from and why no single one is established (the line uses `none` of them
- * by name, uses `several`, or could not be `unread`). Only a `name` earns a line-to-line wire.
+ * by name, uses `several`, could not be `unread`, or the scan was `unsure` the name there is the
+ * import and not one the file binds itself). Only a `name` earns a line-to-line wire.
  */
 export type Resolution =
   | { to: 'name'; name: string }
-  | { to: 'unknown'; why: 'none' | 'several' | 'unread'; names: string[] }
+  | { to: 'unknown'; why: 'none' | 'several' | 'unread' | 'unsure'; names: string[] }
 
 /** Files whose imported names are bindings: there `x.match` or `{ match: 1 }` is not the import. */
 const BOUND = /\.([cm]?[jt]sx?|vue|svelte|py)$/
@@ -112,11 +116,13 @@ export function readsName(line: string, name: string, path: string): boolean {
  * The names among `names` that caller line `line` of file `path` reads (null: the line could not be
  * read). A line that reads none of them as the bare name (a string's `.match(`, a key) establishes
  * none, even where the use imports one name: the scan's citation is lexical, and a declaration the
- * line does not reach is offered to pick, never wired as its destination.
+ * line does not reach is offered to pick, never wired as its destination. A line the scan marked
+ * `unsure` establishes none either: the name it reads there may be one the file binds itself.
  */
-export function resolveUse(line: string | null, names: string[], path: string): Resolution {
+export function resolveUse(line: string | null, names: string[], path: string, unsure = false): Resolution {
+  const used = line == null ? [] : names.filter(n => readsName(line, n, path))
+  if (unsure) return { to: 'unknown', why: 'unsure', names: used.length ? used : names }
   if (line == null) return names.length === 1 ? { to: 'name', name: names[0] } : { to: 'unknown', why: 'unread', names }
-  const used = names.filter(n => readsName(line, n, path))
   if (used.length === 1) return { to: 'name', name: used[0] }
   return used.length ? { to: 'unknown', why: 'several', names: used } : { to: 'unknown', why: 'none', names }
 }
@@ -204,7 +210,8 @@ export function strands(tree: Tree, s: number, t: number, rels: number[], counts
     const [nearCard, farCard] = dir === 1 ? [s, t] : [t, s]
     const near: Cite[] = [], far: Cite[] = []
     const fromPath = tree.els[a].metadata?.path
-    if (fromPath) for (const line of tree.relLines[k]) near.push({ path: fromPath, line })
+    const unsure = new Set(tree.relUnsure[k])
+    if (fromPath) for (const line of tree.relLines[k]) near.push({ path: fromPath, line, ...(unsure.has(line) ? { unsure: true as const } : {}) })
     const kind = tree.relKind[k], loose: Cite[] = []
     for (const ev of tree.relEvidence[k] ?? []) {
       if (ev.code == null) continue
@@ -240,7 +247,7 @@ export function telling(source: string, cites: readonly Cite[], names: readonly 
   for (const [j, c] of cites.entries()) {
     const text = lines[c.line - 1]
     if (text == null || /^\s*import\b/.test(text)) continue
-    const r = resolveUse(text, [...names], c.path)
+    const r = resolveUse(text, [...names], c.path, c.unsure)
     if (r.to === 'name' && !typeOnly.has(r.name)) return j
   }
   return 0
@@ -860,7 +867,7 @@ export class WireView {
   /** Settles each pane on what its end shows, read from the uploaded source: the code around its line, or why there is none. */
   private async fill(x: Strand, ends: { near: End; far: End }, gen: number) {
     // The caller's cited line as written, read with the near end: it says which name a use reaches.
-    let caller: { line: number; text: string | null; path: string } | null = null
+    let caller: { line: number; text: string | null; path: string; unsure?: true } | null = null
     for (const side of ['near', 'far'] as const) {
       const end = ends[side]
       const pane = this.root.querySelector<HTMLElement>(`.w-${side}`)
@@ -879,7 +886,7 @@ export class WireView {
       }
       if (end.show === 'declaration') {
         const file = path.split('/').pop()
-        const r = resolveUse(caller?.text ?? null, end.names, caller?.path ?? '')
+        const r = resolveUse(caller?.text ?? null, end.names, caller?.path ?? '', caller?.unsure)
         // A chosen name this line does not leave open (a link from before the code moved) is dropped, from the address too.
         const picked = chosenOf(r, this.pick.name)
         if (picked !== this.pick.name) { this.pick.name = picked; this.host.onCite() }
@@ -893,6 +900,7 @@ export class WireView {
             const list = nameList(r.names), any = r.names.length > 4 ? `the ${r.names.length} names it imports` : list, at = caller ? `Line ${caller.line}` : ''
             const why = !r.names.length ? 'The map lists no names this use imports, so which declaration it reaches is not established.'
               : r.why === 'several' ? `${at} uses ${list}: which one this link follows is not established. Pick one to see where ${file} declares it.`
+                : r.why === 'unsure' ? `${at} may read ${r.names.length === 1 ? `a ${r.names[0]}` : 'a name'} the file binds itself, not the import: the scan could not tell which, so the declaration in ${file} it reaches is not established. Pick one to look.`
                 : r.why === 'none' ? `${at} uses none of ${any} by name, so which declaration in ${file} it reaches is not established. Pick one to look.`
                   : `${caller ? `${at} could not be read` : 'No caller line is cited'}, so which of ${any} it reaches is not established. Pick one to look.`
             if (r.names.length) pre.replaceWith(this.chooser(r.names, picked, file ?? path, why))
@@ -917,7 +925,7 @@ export class WireView {
         cite = { path, line }
         where.textContent = `${path}:${line} · declares ${name}${r.to === 'unknown' ? ' · your pick' : ''}`
       } else cite = end.cite
-      if (side === 'near') caller = { line: cite.line, path: cite.path, text: cite.code ?? src?.text.replace(/\r/g, '').split('\n')[cite.line - 1] ?? null }
+      if (side === 'near') caller = { line: cite.line, path: cite.path, text: cite.code ?? src?.text.replace(/\r/g, '').split('\n')[cite.line - 1] ?? null, ...(cite.unsure ? { unsure: true as const } : {}) }
       // Not uploaded (a file the map shows nowhere): the line the map copied when it was published, and nothing to open.
       if (!src) {
         pre.classList.remove('w-none')

@@ -55,6 +55,12 @@ describe('strands', () => {
   it('carries nothing for an arrow with no relations', () => {
     expect(strands(tree, id('web'), id('api'), [])).toEqual([])
   })
+
+  it('marks the lines the scan could not settle, and only those', () => {
+    const t = new Tree({ ...model, relations: [{ source: 'web.main', target: 'api.types', title: 'match', kind: 'code', names: ['match'], lines: [4, 7, 1], unsure: [4] }] })
+    const [use] = strands(t, t.byId.get('web')!, t.byId.get('api')!, [0])
+    expect(use.near).toEqual([{ path: 'web/main.ts', line: 4, unsure: true }, { path: 'web/main.ts', line: 7 }, { path: 'web/main.ts', line: 1 }])
+  })
 })
 
 describe('a hand-off is not a call', () => {
@@ -201,6 +207,12 @@ describe('resolveUse', () => {
   it('establishes nothing for a line it could not read, unless the use imports one name only', () => {
     expect(resolveUse(null, names, 'a.ts')).toEqual({ to: 'unknown', why: 'unread', names })
     expect(resolveUse(null, ['View'], 'a.ts')).toEqual({ to: 'name', name: 'View' })
+  })
+  it('establishes nothing for a line the scan could not settle, offering the names it reads there', () => {
+    expect(resolveUse('    return match(1)', ['match'], 'web/ui.js', true)).toEqual({ to: 'unknown', why: 'unsure', names: ['match'] })
+    expect(resolveUse('  x = match(fuzzy)', names.concat('match', 'fuzzy'), 'a.ts', true)).toEqual({ to: 'unknown', why: 'unsure', names: ['match', 'fuzzy'] })
+    expect(resolveUse(null, ['View'], 'a.ts', true)).toEqual({ to: 'unknown', why: 'unsure', names: ['View'] })
+    expect(resolveUse('', ['View'], 'a.ts', true)).toEqual({ to: 'unknown', why: 'unsure', names: ['View'] })
   })
   it('offers nothing to choose for a use that names nothing', () => {
     expect(resolveUse('x()', [], 'a.ts')).toEqual({ to: 'unknown', why: 'none', names: [] })

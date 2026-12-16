@@ -533,8 +533,9 @@ export function renderEdge(panel: HTMLElement, tree: Tree, s: number, t: number,
       // The lines that make it: a use's own lines in its file, a runtime call's cited lines.
       for (const line of tree.relLines[k]) {
         if (!path) break
-        const b2 = el('button', 'cite', `line ${line}`)
-        b2.title = `${path}:${line}: open the code here`
+        const unsure = tree.relUnsure[k].includes(line)
+        const b2 = el('button', 'cite', `line ${line}${unsure ? ' · unsure' : ''}`)
+        b2.title = `${path}:${line}: open the code here${unsure ? '. The scan could not tell whether this line reads the import or a name the file binds itself' : ''}`
         b2.onclick = () => act.openPath(path, line, a)
         why.append(b2)
       }

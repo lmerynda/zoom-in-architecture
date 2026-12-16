@@ -6,7 +6,7 @@
     { "id": "repo", "kind": "external", "title": "Mapped repository", "description": "The codebase being mapped, on the project's side: its files and git history are read, its own tests run under tracing, and only its map file is written." },
 
     { "id": "mapper", "kind": "app", "title": "Mapper", "technology": "Node.js", "description": "Runs beside the mapped project: turns it into a bundle (the file graph from code, the map from the agent) and uploads it to the viewer service." },
-    { "id": "mapper.graph", "kind": "component", "title": "File graph", "description": "Application files reached from entry points, and the references between them, in JS/TS, C#, Java, Rust, Go and Python, with each file's churn from git.", "files": ["spike/scripts/graph.mjs"] },
+    { "id": "mapper.graph", "kind": "component", "title": "File graph", "description": "Application files reached from entry points, and the references between them, in JS/TS, C#, Java, Rust, Go and Python, with each file's churn from git; in JS/TS and Python a use is a read of the imported binding that no inner scope binds again.", "files": ["spike/scripts/graph.mjs", "spike/scripts/scope.mjs"] },
     { "id": "mapper.publish", "kind": "component", "title": "Map bundling", "description": "Checks a map against the graph and builds the bundle: the viewer model and every shown file's source; also extracts the LikeC4 samples.", "files": ["spike/scripts/map.mjs", "spike/scripts/extract-likec4.mjs"] },
     { "id": "mapper.requests", "kind": "component", "title": "Request flows", "description": "Reads each backend endpoint and the path its requests take, and builds the Requests view from them.", "files": ["spike/scripts/routes.mjs", "spike/scripts/requests.mjs"] },
     { "id": "mapper.traces", "kind": "component", "title": "Test traces", "description": "Runs a project's own end-to-end tests with an OpenTelemetry agent attached, receives the spans, and marks what ran: endpoints, files, store links, tables, the pages a browser made each request from and the tests that made it.", "files": ["spike/scripts/trace.mjs", "spike/scripts/otlp.mjs", "spike/scripts/observed.mjs"] },
@@ -47,7 +47,7 @@
     { "from": "developer", "to": "viewer", "title": "browses maps" },
     { "from": "agent", "to": "mapper.cli", "title": "runs graph, check, publish" },
     { "from": "spike/scripts/graph.mjs", "to": "repo", "title": "reads files and git history", "via": "File",
-      "evidence": ["spike/scripts/graph.mjs:47", "spike/scripts/graph.mjs:940"] },
+      "evidence": ["spike/scripts/graph.mjs:48", "spike/scripts/graph.mjs:881"] },
     { "from": "spike/scripts/map.mjs", "to": "repo", "title": "reads the commit a bundle is built from", "via": "Process",
       "evidence": ["spike/scripts/map.mjs:323"] },
     { "from": "spike/scripts/trace.mjs", "to": "repo", "title": "runs the project's own end-to-end tests, lists its Java sources", "via": "Process",
