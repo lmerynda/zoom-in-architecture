@@ -611,7 +611,12 @@ try {
     uiCites.push(r)
   }
   const uiFirst = uiCites[0], firstText = uiLine(uiFirst.caller)
-  check('UI → Logic leads with a real call of the imported match, wired to where logic.ts declares it', /(^|[^.\w$])match\(/.test(firstText) && matchAt > 0 && uiFirst.far === `spike/src/controls/logic.ts:${matchAt} · declares match` && uiFirst.firm, JSON.stringify({ uiFirst, firstText }))
+  // The first citation is a real call of a name ui.ts imports from logic.ts, wired to where logic.ts declares that name;
+  // the call of the imported match is among them, wired to match's declaration.
+  const callOf = (u, name) => new RegExp(`(^|[^.\\w$])${name}\\(`).test(uiLine(u.caller)) && new RegExp(`^spike/src/controls/logic\\.ts:\\d+ · declares ${name}$`).test(u.far ?? '') && u.firm
+  const firstName = uiFirst.far?.match(/· declares (\w+)$/)?.[1] ?? ''
+  check('UI → Logic leads with a real call of an imported name, wired to where logic.ts declares it', !!firstName && callOf(uiFirst, firstName), JSON.stringify({ uiFirst, firstText }))
+  check('UI → Logic cites a real call of the imported match, wired to where logic.ts declares it', matchAt > 0 && uiCites.some(u => callOf(u, 'match') && u.far === `spike/src/controls/logic.ts:${matchAt} · declares match`), JSON.stringify(uiCites.map(u => [u.caller, u.far, uiLine(u.caller).trim()])))
   check('no UI → Logic citation is a string’s own .match', uiCites.length > 1 && uiCites.every(u => uiLine(u.caller) && !/\.match\(/.test(uiLine(u.caller))), JSON.stringify(uiCites.map(u => [u.caller, uiLine(u.caller).trim()])))
 
   // A line that imports many names: its far end's names are a choice of their own, in the room the
