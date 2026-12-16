@@ -1073,6 +1073,48 @@ try {
     check(`at ${label}, ] from Checkout shows it and what it uses, named, with the route between, clear of the panels`, !!pair.ends && pair.ends[0].id === 'boutique.frontend.checkout' && pair.ends.every(e => e.itself && e.named && e.share >= 0.9) && pair.bends >= 2 && !pair.out.length && pair.intent === 'cards', JSON.stringify(pair))
   }
 
+  // A relation framed whole across the whole of a large map (Synthetic 10k: Search Module → Consent
+  // Mapper) is past legibility: its two cards are specks. Both names are pinned at a readable size
+  // inside the free frame, the route is drawn above every other, every bend of it in the free frame,
+  // and the rest recedes. Enter goes to Consent Mapper; Back returns to the place and camera ] left.
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
+    await page.setViewport(vp)
+    await page.goto(`${base}?model=synthetic&n=10000`, { waitUntil: 'load' })
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 120000 })
+    await landed()
+    await page.keyboard.press('/'); await sleep(300)
+    await page.keyboard.type('Search Module'); await sleep(600)
+    await page.keyboard.press('Enter'); await sleep(600); await landed(); await sleep(500)
+    const start = await page.evaluate(() => ({ cam: [window.__spike.cam.x, window.__spike.cam.y, window.__spike.cam.z], url: location.search, sel: window.__spike.tree.els[window.__spike.renderer.selected]?.title }))
+    await page.keyboard.press(']')
+    await sleep(500); await landed(); await sleep(1200)
+    const far = await page.evaluate(() => {
+      const s = window.__spike, rd = s.renderer, sub = rd.subject, frames = s.freeFrames()
+      if (!sub) return { sub: null }
+      const into = (x, y) => frames.some(f => x >= f[0] && x <= f[2] && y >= f[1] && y <= f[3])
+      const boxIn = p => frames.some(f => p.x >= f[0] && p.y >= f[1] && p.x + p.w <= f[2] && p.y + p.h <= f[3])
+      const tags = rd.tags.filter(t => t.text.visible).map(t => ({ text: t.text.text, px: +(t.text.scale.y * 32).toFixed(1) }))
+      const out = []
+      for (let j = 0; j + 1 < sub.route.length; j += 2) if (!into(sub.route[j], sub.route[j + 1])) out.push([Math.round(sub.route[j]), Math.round(sub.route[j + 1])])
+      const layer = o => rd.stage.children.indexOf(o)
+      return {
+        ends: sub.ends.map(i => s.tree.els[i].title), past: sub.past, target: s.tree.els[rd.target]?.title,
+        pins: sub.pins.map(p => ({ name: p.name, px: p.px, inFrame: boxIn(p), edge: p.edge })), tags,
+        bends: sub.route.length / 2, out, above: layer(rd.subjectG) > Math.max(layer(rd.edgeG), layer(rd.hotEdgeG)), recede: rd.edgeG.alpha,
+      }
+    })
+    await shot(`step-far-${label.replace('%', '')}`)
+    check(`at ${label}, ] from Search Module on Synthetic 10k names both ends at a readable size inside the free frame`, far.past && far.target === 'Consent Mapper' && far.pins?.length === 2 && far.pins.every(p => p.px >= 12 && p.inFrame) && ['Search Module', 'Consent Mapper'].every(n => far.tags.some(t => t.text === n && t.px >= 12)), JSON.stringify(far))
+    check(`at ${label}, the far relation's route is drawn above every other, every bend in the free frame, the rest receded`, far.bends >= 3 && !far.out.length && far.above && far.recede < 1, JSON.stringify(far))
+    await page.keyboard.press('Enter'); await sleep(500); await landed(); await sleep(600)
+    const there = await page.evaluate(() => ({ sel: window.__spike.tree.els[window.__spike.renderer.selected]?.title, sub: window.__spike.renderer.subject }))
+    await page.keyboard.press('Backspace'); await sleep(500); await landed(); await sleep(600)
+    const back = await page.evaluate(() => ({ cam: [window.__spike.cam.x, window.__spike.cam.y, window.__spike.cam.z], url: location.search, sel: window.__spike.tree.els[window.__spike.renderer.selected]?.title }))
+    await shot(`step-far-back-${label.replace('%', '')}`)
+    const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * a[2] < 2 && Math.abs(a[2] / b[2] - 1) < 1e-3
+    check(`at ${label}, Enter goes to Consent Mapper with no subject left drawn, and Back returns to Search Module's place and camera`, there.sel === 'Consent Mapper' && !there.sub && back.sel === 'Search Module' && back.url === start.url && near(back.cam, start.cam), JSON.stringify({ start, there, back }))
+  }
+
   // A file found by search, from the keyboard alone: ? and Esc, /, its name, Enter selects it with
   // focus on the panel's heading, which says Enter reads it; the second Enter opens its code, as the
   // controls sheet promises. On a desktop and at 200%.
