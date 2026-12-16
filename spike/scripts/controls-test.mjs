@@ -1162,7 +1162,7 @@ try {
     const first = await page.evaluate(() => ({ groups: [...document.querySelectorAll('.palette .group')].map(g => g.textContent), status: document.querySelector('.palette [role=status]').textContent }))
     let r = await rows()
     check(`at ${label} search for Search Module says 12 of the map's 44, and a More row offers the rest`, local.exact === 44 && first.groups.includes('Features and parts · 12 of 44') && /^12 of 44 results$/.test(first.status) && r.length === 13 && r.at(-1).kind === 'more' && r.slice(0, 12).every(x => x.label === 'Search Module'), JSON.stringify({ local, first, r: r.slice(-2) }))
-    check(`at ${label} the Search Module in the place you are in ranks first, named by its ancestry`, local.here === 'n4.n7.n3.n3' && r[0].sub === local.path && new Set(r.slice(0, 12).map(x => x.sub)).size === 12, JSON.stringify({ local, top: r.slice(0, 3) }))
+    check(`at ${label} the Search Module in the place you are in ranks first, named by its ancestry`, local.here === 'n4.n7.n3.n3.n2' && r[0].sub === local.path && new Set(r.slice(0, 12).map(x => x.sub)).size === 12, JSON.stringify({ local, top: r.slice(0, 3) }))
     // Typing latency on the 10k map: one search and its rows, per key.
     const ms = await page.evaluate(() => { const i = document.querySelector('.palette input'), v = i.value, out = []; for (const q of ['S', 'Se', 'Search M', 'Search Modul', 'Search Module']) { i.value = q; const t0 = performance.now(); i.dispatchEvent(new Event('input')); out.push(performance.now() - t0) } i.value = v; i.dispatchEvent(new Event('input')); return out.sort((a, b) => a - b) })
     console.log(`  at ${label} search per key on 10k, ms (sorted): ${ms.map(x => x.toFixed(1)).join(' ')}`)
@@ -1238,7 +1238,7 @@ try {
         window.__trips = 0
         const push = history.pushState.bind(history)
         history.pushState = (...a) => { window.__trips++; return push(...a) }
-        return { url: location.search, at: new URLSearchParams(location.search).get('at') }
+        return { url: location.search, at: new URLSearchParams(location.search).get('at'), req: new URLSearchParams(location.search).get('req') }
       })
       // The keys open search from the map's controls; the reader (a dialog) opens it from the bar's Search, focus staying where it was.
       if (reading) await page.evaluate(() => document.getElementById('travel').click())
@@ -1252,12 +1252,13 @@ try {
       await shot(`18-search-from-${who.replace(/W+/g, '-')}-${label.replace('%', '')}`)
       await page.goBack(); await sleep(1500)
       await landed()
-      const back = await page.evaluate(() => new URLSearchParams(location.search).get('at'))
+      // Back names the place it returns to whole: its selection, and in Requests the request followed there.
+      const [back, backReq] = await page.evaluate(() => [new URLSearchParams(location.search).get('at'), new URLSearchParams(location.search).get('req')])
       // Search from over the reader puts it away at the place picked; Back reads the file again.
       const reread = await page.evaluate(() => !!document.querySelector('.reader:not([hidden])'))
       // The heading names what was picked: GET /alliance, or the file install.ts as its card install.
       const named = picked.split(' ').pop().split('.')[0]
-      check(`at ${label} one Enter in search opened from ${who} is one trip, to ${picked}, and Back returns to where it opened`, !!picked && after.trips === 1 && after.heading.includes(named) && !after.reader && back === before.at && reread === reading, JSON.stringify({ picked, before, after, back, reread }))
+      check(`at ${label} one Enter in search opened from ${who} is one trip, to ${picked}, and Back returns to where it opened`, !!picked && after.trips === 1 && after.heading.includes(named) && !after.reader && back === before.at && backReq === before.req && reread === reading, JSON.stringify({ picked, before, after, back, backReq, reread }))
     }
   }
   await page.setViewport({ width: 1600, height: 1000 })
