@@ -154,6 +154,10 @@ body:has(#thumb-back:not([hidden])) .wire .w-foot { padding-left: 60px; }
 .wire .w-role.r-flagged { color: #fda4af; font-weight: 600; }
 .wire .w-role.r-counted { color: var(--text); }
 .wire .w-role.r-excluded { color: var(--dim); border-style: dashed; }
+/* How the two lines shown correspond: a matched pair plain, the link's only two lines muted, one line alone dashed like its wire. */
+.wire .w-match { color: var(--text); }
+.wire .w-match.m-only { color: var(--dim); }
+.wire .w-match.m-unmatched { color: #fcd34d; border: 1px dashed currentColor; border-radius: 999px; padding: 0 7px; }
 .wire .r-flagged .w-strand { border: 1px solid #f43f5e; border-left-width: 4px; background: rgba(244, 63, 94, 0.1); }
 .wire .r-excluded .w-strand { border-style: dashed; background: rgba(15, 23, 42, 0.72); }
 .wire .r-excluded .w-strand b { color: var(--dim); font-weight: 500; }

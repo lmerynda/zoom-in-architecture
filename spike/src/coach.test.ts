@@ -47,7 +47,7 @@ describe('the demonstration opens on a call and what answers it', () => {
   ]
   // The store writes models the page fetches later, cited on six lines: a hand-off, not a call.
   const handoff = { source: 'svc.store', target: 'web.main', title: 'keeps models', kind: 'runtime' as const, via: 'HTTP', through: 'models/*.json', evidence: ['svc/store.mjs:39', 'svc/store.mjs:52', 'web/main.ts:69', 'web/main.ts:169', 'web/main.ts:180', 'web/main.ts:1704'].map(a => ev(a, 'x')) }
-  const source = { source: 'web.code', target: 'svc.store', title: 'reads a file’s source (/source)', kind: 'runtime' as const, via: 'HTTP', evidence: [ev('web/code.ts:336', 'fetch(`source/…`)'), ev('vite.config.ts:107-114', "use('/source', …)")] }
+  const source = { source: 'web.code', target: 'svc.store', title: 'reads a file’s source (/source)', kind: 'runtime' as const, via: 'HTTP', evidence: [ev('web/code.ts:336', 'fetch(`${base}source/${model}?path=${path}`)'), ev('vite.config.ts:107-114', "server.middlewares.use('/source', (req, res) => {")] }
   const upload = { source: 'cli.zoom', target: 'svc.store', title: 'uploads bundles', kind: 'runtime' as const, via: 'HTTP', evidence: [ev('cli/zoom.mjs:65', 'fetch(upload)')] }
   const model = (relations: ModelJson['relations']): ModelJson => ({ name: 'm', elements, relations })
 
@@ -66,7 +66,7 @@ describe('the demonstration opens on a call and what answers it', () => {
   })
 
   it('says a link with no hand-off as its calls alone, in the plural past one', () => {
-    const tree = new Tree(model([source, { ...source, source: 'web.main', title: 'reads cited lines (/source)', evidence: [ev('web/main.ts:970', 'fetch(source)'), ev('vite.config.ts:107', "use('/source')")] }]))
+    const tree = new Tree(model([source, { ...source, source: 'web.main', title: 'reads cited lines (/source)', evidence: [ev('web/main.ts:970', 'fetch(source)'), ev('vite.config.ts:107', "server.middlewares.use('/source', (req, res) => {")] }]))
     const d = demoWire(tree)!
     expect(d.handoffs).toBe(0)
     expect(demoWords(tree, d).promise).toBe('2 HTTP calls; follow a call to the line that makes it and the line that answers it.')

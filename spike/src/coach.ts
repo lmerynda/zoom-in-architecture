@@ -33,7 +33,8 @@ export function demoWire(tree: Tree): Demo | null {
   for (const [s, t] of pairs.values()) {
     const rels = relationsAcross(tree, s, t)
     const list = strands(tree, s, t, rels).filter(x => x.kind === 'runtime' && !x.through)
-    const both = list.filter(x => x.near.length && x.far.length).length
+    // A call shown with what answers it: a request and the handler its route reaches, not two lines that merely stand on both ends.
+    const both = list.filter(x => x.units.some(u => u.near != null && u.far != null)).length
     const cited = list.filter(x => x.near.length || x.far.length).length
     const sc = both * 1000 + cited * 10 + list.length
     if (sc <= score) continue
