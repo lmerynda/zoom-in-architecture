@@ -24,7 +24,7 @@ import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './
 import { synthetic } from './synthetic'
 import { citeFromWords, citeWords, WireView, type WireState } from './wire'
 import { sameWire, type ProblemPlace, type RankPlace, type ReadPlace, type View } from './controls/logic'
-import { demoWire, demoWords, startPart, wentOn, type Bearing, type Demo } from './coach'
+import { coachLesson, demoWire, demoWords, startPart, wentOn, type Bearing, type Demo } from './coach'
 import './endpoints.css'
 import './wire.css'
 
@@ -686,6 +686,8 @@ async function main() {
    */
   type SheetPos = 'collapsed' | 'half' | 'full'
   const SHEET_POS: SheetPos[] = ['collapsed', 'half', 'full']
+  /** How the sheet stood when a followed wire folded it (followWire), to give back when the wire folds up; null when the wire did not fold it. */
+  let sheetBeforeWire: SheetPos | null = null
   let focusInPanel = false
   details.addEventListener('focusin', () => { focusInPanel = true })
   details.addEventListener('focusout', ev => { if (!details.contains(ev.relatedTarget as Node | null)) focusInPanel = false })
@@ -966,7 +968,13 @@ async function main() {
       return p && ((p.a === s && p.b === t) || (p.a === t && p.b === s)) ? strandCounts(tree, p, rels) : null
     },
     // Folded up: the arrow stays in the panel, where Esc puts it down, and on the map in view.
-    onClose: (s, t) => { if (document.activeElement === document.body || !document.activeElement) focusHeading(); showRelation(s, t) },
+    onClose: (s, t) => {
+      // The sheet the wire folded comes back as it stood, before the map frames the relation in the room it leaves.
+      if (sheetBeforeWire && matchMedia(SHEET).matches && !details.hidden) setSheetPos(sheetBeforeWire)
+      sheetBeforeWire = null
+      if (document.activeElement === document.body || !document.activeElement) focusHeading()
+      showRelation(s, t)
+    },
   })
   /**
    * A folded wire lands on a map that shows the relation it was about (showCards): both cards, each
@@ -987,11 +995,48 @@ async function main() {
     renderer.edge = { s, t }
     showCards([s, t])
   }
+  /**
+   * Followed, the wire owns the investigation space: a phone's sheet, at any height but folded, folds
+   * to its bar before the wire takes its frame, so the evidence reads whole in the first frame (the
+   * half sheet stood at exactly half the screen, and a test on "below the middle" let it stay up over
+   * the far end's line). How it stood is kept, and given back when the wire folds up.
+   */
   const followWire = (s: number, t: number, rels: number[]) => {
-    // A phone's sheet folds to its bar, so the wire has the screen.
-    if (details.getBoundingClientRect().top > cam.h / 2) setSheet(false)
+    if (matchMedia(SHEET).matches && !details.hidden && sheetPos() !== 'collapsed') {
+      if (!wire.isOpen) sheetBeforeWire = sheetPos()
+      setSheetPos('collapsed')
+    }
     wire.open(s, t, rels)
   }
+  /**
+   * An open wire owns its frame as the reader owns its room: no Tab stop sits under it. Each control
+   * outside the wire whose middle hit-tests into the wire (Fit and the zoom buttons under its footer at
+   * 200%, the map's canvas under its body) leaves the Tab order while the wire stands, and is hidden
+   * (index.html) unless it is the map itself; folding the wire gives each its own tabindex back.
+   * Measured again whenever the wire is drawn, moved, resized or starts to fold.
+   */
+  const UNDER = 'data-under-wire'
+  const underWire = () => {
+    for (const e of document.querySelectorAll<HTMLElement>(`[${UNDER}]`)) {
+      const was = e.getAttribute(UNDER)!
+      if (was === '') e.removeAttribute('tabindex'); else e.setAttribute('tabindex', was)
+      e.removeAttribute(UNDER)
+    }
+    if (!wire.isOpen || wire.root.classList.contains('closing')) return
+    for (const e of document.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, summary, [tabindex]')) {
+      if (e.tabIndex < 0 || wire.root.contains(e) || !e.checkVisibility()) continue
+      const r = e.getBoundingClientRect()
+      if (!r.width || !r.height) continue
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      if (!hit || !wire.root.contains(hit)) continue
+      e.setAttribute(UNDER, e.getAttribute('tabindex') ?? '')
+      e.tabIndex = -1
+    }
+  }
+  let underFrame = 0
+  const measureUnder = () => { cancelAnimationFrame(underFrame); underFrame = requestAnimationFrame(underWire) }
+  new MutationObserver(measureUnder).observe(wire.root, { childList: true, attributes: true, attributeFilter: ['hidden', 'style', 'class'] })
+  addEventListener('resize', measureUnder)
   /** A place's followed arrow, set back: the arrow in the panel and its wire, or folded up when the place has none. */
   const restoreWire = (w: WireState | null) => {
     if (!w) return wire.close(false)
@@ -1728,6 +1773,7 @@ async function main() {
     // One layer at a time: the reader, then a followed wire a step at a time.
     // then an investigation preview or journey.
     closeTop: () => { if (reader.isOpen) { reader.close(); return true } return wire.back() || inv.escape() },
+    readerAway: () => { if (!reader.isOpen) return; reader.close('away'); places.update(controls.view()) },
     wireState: () => wire.state, restoreWire, readState: () => reader.reading, restoreRead, problemState, restoreProblem: p => restoreProblem(p, false), leaveJourney: () => inv.leave(),
     rankState: () => (coupling ? inv.rankPlace() : null), restoreRank: r => restoreRank(r, false),
     callerState: () => inv.callerWord(), restoreCaller: id => inv.chooseCaller(id),
@@ -1780,10 +1826,11 @@ async function main() {
     if (!guiding) return
     // A hand-off is no call: one side writes what the other reads later, and the coach says so.
     const through = to?.call != null ? tree.relThrough[to.call] : ''
-    if (to && to.call == null) controls.toast.show(`Each strand is one call${guiding.handoffs ? ' or hand-off' : ''}: pick one to see the code on both ends`)
-    else if (to && through) controls.toast.show(`What one side writes, and where the other reads it (${through}) · back a step at a time`, 'Esc')
-    else if (to) controls.toast.show('The call, and what answers it · back a step at a time', 'Esc')
-    else { guiding = null; controls.toast.show('Back where you started: scroll for depth, click an arrow to follow it · every control', '?') }
+    // Said in the wire's own head while it is open (never a toast over the evidence); the way back onto the map, as a toast.
+    const l = coachLesson(to, through, guiding.handoffs)
+    if (l.where === 'wire') return wire.teach(l.text, l.key)
+    guiding = null
+    controls.toast.show(l.text, l.key)
   }
   refreshSurface()
   // A link that names where to open is its own introduction: the welcome stays away on that visit,

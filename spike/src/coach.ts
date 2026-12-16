@@ -86,3 +86,16 @@ export interface Bearing { at: string | null; in: string | null; wire: string | 
 export function wentOn(from: Bearing, to: Bearing): boolean {
   return (Object.keys(from) as (keyof Bearing)[]).some(k => from[k] !== to[k])
 }
+
+/**
+ * What the coach says at each step of a followed first link, and where. While the wire is open the
+ * lesson is said in the wire's own head (`wire`), so nothing transient stands over the highlighted
+ * lines or their navigation; only the step back onto the map, the wire gone, is a toast.
+ * `call`: the open call's index, null on the list of strands; `through`: what a hand-off passes ('' for a call).
+ */
+export function coachLesson(to: { call: number | null } | null, through: string, handoffs: number): { text: string; key: string; where: 'wire' | 'toast' } {
+  if (to && to.call == null) return { text: `Each strand is one call${handoffs ? ' or hand-off' : ''}: pick one to see the code on both ends`, key: '', where: 'wire' }
+  if (to && through) return { text: `What one side writes, and where the other reads it (${through}) · back a step at a time`, key: 'Esc', where: 'wire' }
+  if (to) return { text: 'The call, and what answers it · back a step at a time', key: 'Esc', where: 'wire' }
+  return { text: 'Back where you started: scroll for depth, click an arrow to follow it · every control', key: '?', where: 'toast' }
+}

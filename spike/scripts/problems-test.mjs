@@ -181,6 +181,17 @@ async function previewDrawnAfterBack() {
   await page.setViewport({ width: 1600, height: 1000 })
 }
 
+/** Each highlighted line of the open call: its height, how much of it shows inside its pane and the wire, and how many of its points another element covers. */
+const evidenceSeen = () => ({
+  sheet: document.getElementById('details').className,
+  lines: [...document.querySelectorAll('.wire:not([hidden]) .w-pane .w-code .w-at')].map(a => {
+    const r = a.getBoundingClientRect(), c = a.closest('.w-code').getBoundingClientRect(), w = a.closest('.wire').getBoundingClientRect()
+    const top = Math.max(r.top, c.top, w.top, 0), bottom = Math.min(r.bottom, c.bottom, w.bottom, innerHeight)
+    let covered = 0
+    for (let y = Math.ceil(top) + 2; y < bottom - 2; y += 4) { const h = document.elementFromPoint(r.left + Math.min(60, r.width / 2), y); if (!h || !a.contains(h)) covered++ }
+    return { h: Math.round(r.height), visible: Math.max(0, Math.round(bottom - top)), covered }
+  }),
+})
 const SIZES = [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]
 
 /**
@@ -218,6 +229,8 @@ async function cycleCounting() {
     check(`${name}: main.ts's wiring is named as left out, and why`, !!counted.entry && counted.entry[0] > 0 && /^An entry file wires every part by design, so this rule leaves out main\.ts’s \d+ uses? here\.$/.test(counted.hint ?? ''), JSON.stringify(counted))
     check(`${name}: the table fits the panel`, counted.fits, JSON.stringify(counted))
     check(`${name}: the panel marks each use left out as not counted, apart from the flagged one`, counted.uncounted.length === counted.out[0] + counted.out[1] && counted.uncounted.every(x => x === 'not counted') && counted.flaggedRows === counted.flagged, JSON.stringify(counted))
+    // The sheet as it stood before the wire took the screen: given back when the wire folds up.
+    const sheetBefore = await page.evaluate(() => document.getElementById('details').className)
     // Follow this link: the flagged call leads, focused, then the calls counted, then those left out.
     await page.evaluate(() => [...document.querySelectorAll('#details button')].find(b => b.textContent.startsWith('Follow this link')).click())
     await sleep(900)
@@ -246,6 +259,16 @@ async function cycleCounting() {
     }))
     await shot(`cycle-flagged-call-${name}`)
     check(`${name}: Enter opens the flagged use on its call of a value, and its declaration`, /places\.ts:\d+$/.test(call.near ?? '') && /same\(/.test(call.at ?? '') && /declares same$/.test(call.far ?? '') && call.role === 'Flagged: the use to cut', JSON.stringify(call))
+    // The wire owns the investigation space: both highlighted lines read whole, clipped by nothing and
+    // under nothing, in the first settled frame; on a phone the sheet folds to its bar for it.
+    const seen = await page.evaluate(evidenceSeen)
+    check(`${name}: both highlighted lines of the flagged use read whole as it opens${name === 'phone' ? ', the sheet folded under the wire' : ''}`, seen.lines.length === 2 && seen.lines.every(l => l.visible >= l.h - 1 && l.covered === 0) && (name !== 'phone' || seen.sheet.includes('collapsed')), JSON.stringify(seen))
+    // Back a step at a time to the map: the sheet as it was before the wire.
+    await page.keyboard.press('Escape'); await sleep(500)
+    await page.keyboard.press('Escape'); await sleep(900)
+    await landed()
+    const after = await page.evaluate(() => ({ wire: !!document.querySelector('.wire:not([hidden])'), sheet: document.getElementById('details').className }))
+    check(`${name}: folding the wire gives the sheet back as it was`, !after.wire && after.sheet === sheetBefore, JSON.stringify({ sheetBefore, ...after }))
   }
   await page.setViewport({ width: 1600, height: 1000 })
 }

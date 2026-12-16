@@ -54,6 +54,8 @@ export interface SearchActions {
   listSize: () => number
   /** The place you are in: its matches, then its neighbours', rank first among equal ones. */
   here: () => number
+  /** A pick has taken you there: what stood over the map where it was opened (the reader) is put away. */
+  arrived: () => void
 }
 
 /** `keep`: running it changes what the search shows, and the box stays open. */
@@ -101,8 +103,10 @@ export class Palette {
     this.input.addEventListener('keydown', e => {
       if (e.key === 'ArrowDown') { this.move(1); e.preventDefault() }
       if (e.key === 'ArrowUp') { this.move(-1); e.preventDefault() }
-      if (e.key === 'Enter') this.runItem(this.items[this.active])
-      if (e.key === 'Escape') this.close(true)
+      // The Enter is the pick's alone: focus goes back to the opener before the key's default runs, so
+      // left to run it would activate the opener (a Next, a link) too, a second trip behind the one picked.
+      if (e.key === 'Enter') { e.preventDefault(); this.runItem(this.items[this.active]) }
+      if (e.key === 'Escape') { e.preventDefault(); this.close(true) }
       e.stopPropagation()
     })
     // A click outside closes it; a click on a row runs that row first (mousedown, below).
@@ -136,6 +140,7 @@ export class Palette {
     if (it.keep) return it.run()
     this.close(true)
     it.run()
+    this.act.arrived()
   }
 
   open(prefix = '') {

@@ -20,10 +20,13 @@ body:has(.wire:not([hidden]):not(.closing)) :is(#arrows, .lens-legend) { display
 .wire .w-loose { stroke-dasharray: 6 6; opacity: 0.6; }
 .wire .w-label { fill: var(--runtime); font: 600 13px system-ui, sans-serif; paint-order: stroke; stroke: var(--canvas); stroke-width: 4px; }
 
-.wire .w-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); min-width: 0; }
+.wire .w-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); min-width: 0; }
 .wire .w-head button { background: none; border: 0; color: var(--focus); font: inherit; cursor: pointer; padding: 6px 4px; white-space: nowrap; min-height: 32px; }
 .wire .w-close { margin-left: auto; font-size: 15px; }
-.wire .w-trail { display: flex; align-items: baseline; gap: 10px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 15px; }
+.wire .w-trail { flex: 1 1 0; display: flex; align-items: baseline; gap: 10px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 15px; }
+/* The coach's line: a first visit is taught here, in the wire's own head, never over the evidence. */
+.wire .w-lesson { flex-basis: 100%; margin: 2px 0 0; color: var(--dim); font-size: 13px; line-height: 1.4; display: flex; align-items: baseline; gap: 8px; }
+.wire .w-lesson kbd { font: 11px ui-monospace, Consolas, monospace; color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
 .wire .w-endname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .wire .w-endname b { color: var(--text); font-weight: 650; }
 .wire .w-endname code { color: var(--runtime); font: 13px ui-monospace, Consolas, monospace; }
