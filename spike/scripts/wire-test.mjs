@@ -62,6 +62,23 @@ const state = () => page.evaluate(() => {
 })
 const sameCam = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 * Math.abs(a[0] || 1) + 1e-9 && Math.abs(a[1] - b[1]) < 1e-6 * Math.abs(a[1] || 1) + 1e-9 && Math.abs(a[2] / b[2] - 1) < 1e-6
 
+// Folding a wire lands on a map that shows the relation: both its cards, each drawn as itself
+// and mostly in the free frame, and the route between them, on a phone, at 200% and on a desktop.
+// Opened from a link inside Viewer, and from the toolbar's Changes, the change, and its link followed.
+const relationShown = (a = 'viewer.controls', b = 'viewer.investigations') => page.evaluate((a, b) => {
+  const s = window.__spike, rd = s.renderer, f = s.freeFrames()[0]
+  const share = r => { const iw = Math.max(0, Math.min(r[0] + r[2], f[2]) - Math.max(r[0], f[0])), ih = Math.max(0, Math.min(r[1] + r[3], f[3]) - Math.max(r[1], f[1])); return r[2] > 0 && r[3] > 0 ? (iw * ih) / (r[2] * r[3]) : 0 }
+  // Named: its own title drawn on it, or a tag beside it with its name.
+  const named = i => !!(rd.views[i]?.title?.visible || rd.views[i]?.title2?.visible || rd.tags?.some(t => t.text.visible && t.text.text === s.tree.els[i].title))
+  const ends = [a, b].map(id => { const i = s.id(id); return { id, itself: rd.rep(i) === i, named: named(i), share: +share(rd.screenRectOf(i)).toFixed(2) } })
+  const route = rd.router.route(s.id(a), s.id(b)) ?? []
+  let routeIn = route.length > 0
+  for (let j = 0; j < route.length; j += 2) { const [x, y] = s.cam.toScreen(route[j], route[j + 1]); if (x < f[0] - 2 || x > f[2] + 2 || y < f[1] - 2 || y > f[3] + 2) routeIn = false }
+  const w = document.querySelector('.wire')
+  const title = id => s.tree.els[s.id(id)]?.title ?? id
+  return { ends, routeIn, open: !!w && !w.hidden, arrow: document.querySelector('#details h2')?.textContent ?? '', titles: [title(a), title(b)] }
+}, a, b)
+const shown = r => !r.open && r.routeIn && r.ends.every(e => e.itself && e.named && e.share >= 0.9) && r.titles.every(t => r.arrow.includes(t))
 try {
   await open('model=zoom-in-architecture')
   await landed()
@@ -132,7 +149,11 @@ try {
   await sleep(900)
   st = await state()
   check('Esc again folds the wire into the map, the arrow still in the panel', !st.open && st.arrow === 'Arrow', JSON.stringify(st))
-  check('the camera is where the wire was opened', sameCam(st.cam, cam0), JSON.stringify([st.cam, cam0]))
+  const folded = await relationShown('viewer', 'service')
+  check('folded, the map shows the relation: both cards, named, and the route between', shown(folded), JSON.stringify(folded))
+  // Where the map did not show the relation when the wire opened (a route bending past the free frame), folding frames it;
+  // folded again from there, where it already shows, the camera stays (checked below, after Back).
+  const camFolded = st.cam
 
   // Back reopens it as it was, a step at a time.
   await page.keyboard.press('Backspace')
@@ -143,6 +164,12 @@ try {
   await sleep(1200)
   st = await state()
   check('Back again reopens the call on its code', st.open && st.at.includes(nearLine), JSON.stringify(st))
+  await page.keyboard.press('Escape')
+  await sleep(700)
+  await page.keyboard.press('Escape')
+  await sleep(900)
+  st = await state()
+  check('folded again where the map already shows the relation, the camera stays', !st.open && sameCam(st.cam, camFolded), JSON.stringify([st.cam, camFolded]))
 
   // A link opens the call itself.
   await open('model=zoom-in-architecture&wire=viewer~service&call=viewer.code.code~service.store~runtime')
@@ -695,23 +722,6 @@ try {
   }
   await page.setViewport({ width: 1440, height: 900 })
 
-  // Folding a wire lands on a map that shows the relation: both its cards, each drawn as itself
-  // and mostly in the free frame, and the route between them, on a phone, at 200% and on a desktop.
-  // Opened from a link inside Viewer, and from the toolbar's Changes, the change, and its link followed.
-  const relationShown = (a = 'viewer.controls', b = 'viewer.investigations') => page.evaluate((a, b) => {
-    const s = window.__spike, rd = s.renderer, f = s.freeFrames()[0]
-    const share = r => { const iw = Math.max(0, Math.min(r[0] + r[2], f[2]) - Math.max(r[0], f[0])), ih = Math.max(0, Math.min(r[1] + r[3], f[3]) - Math.max(r[1], f[1])); return r[2] > 0 && r[3] > 0 ? (iw * ih) / (r[2] * r[3]) : 0 }
-    // Named: its own title drawn on it, or a tag beside it with its name.
-    const named = i => !!(rd.views[i]?.title?.visible || rd.views[i]?.title2?.visible || rd.tags?.some(t => t.text.visible && t.text.text === s.tree.els[i].title))
-    const ends = [a, b].map(id => { const i = s.id(id); return { id, itself: rd.rep(i) === i, named: named(i), share: +share(rd.screenRectOf(i)).toFixed(2) } })
-    const route = rd.router.route(s.id(a), s.id(b)) ?? []
-    let routeIn = route.length > 0
-    for (let j = 0; j < route.length; j += 2) { const [x, y] = s.cam.toScreen(route[j], route[j + 1]); if (x < f[0] - 2 || x > f[2] + 2 || y < f[1] - 2 || y > f[3] + 2) routeIn = false }
-    const w = document.querySelector('.wire')
-    const title = id => s.tree.els[s.id(id)]?.title ?? id
-    return { ends, routeIn, open: !!w && !w.hidden, arrow: document.querySelector('#details h2')?.textContent ?? '', titles: [title(a), title(b)] }
-  }, a, b)
-  const shown = r => !r.open && r.routeIn && r.ends.every(e => e.itself && e.named && e.share >= 0.9) && r.titles.every(t => r.arrow.includes(t))
   for (const [label, vp] of [['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['desktop', { width: 1440, height: 900 }]]) {
     await page.setViewport(vp)
     await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.controls~viewer.investigations&call=viewer.controls.install~viewer.investigations.rank~code')
