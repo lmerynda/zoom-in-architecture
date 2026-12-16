@@ -1778,6 +1778,7 @@ async function main() {
     wireState: () => wire.state, restoreWire, readState: () => reader.reading, restoreRead, problemState, restoreProblem: p => restoreProblem(p, false), leaveJourney: () => inv.leave(),
     rankState: () => (coupling ? inv.rankPlace() : null), restoreRank: r => restoreRank(r, false),
     callerState: () => inv.callerWord(), restoreCaller: id => inv.chooseCaller(id),
+    requestState: () => (view === 'requests' ? inv.requestWord() : null), restoreRequest: id => { if (view === 'requests') inv.follow(id) },
     api: () => surface.api, requests: view === 'requests', endpoint: id => openEndpoint(id), list: f => showApi(f), showFeature,
   })
   resize()

@@ -24,6 +24,9 @@ describe('same', () => {
     // Opening a card's Why or its comparison where you stand is another place, for Back to return from.
     expect(same({ x: 0, y: 0, z: 1, selected: 'a', rank: 'compare' }, { x: 0, y: 0, z: 1, selected: 'a', rank: 'why' }, 1000)).toBe(false)
     expect(same({ x: 0, y: 0, z: 1, selected: 'a', rank: null }, { x: 0, y: 0, z: 1, selected: 'a' }, 1000)).toBe(true)
+    // A caller's stop followed for one request is another place than the same stop followed for another.
+    expect(same({ x: 0, y: 0, z: 1, selected: 'browser', req: 'backend.kingdom.e1' }, { x: 0, y: 0, z: 1, selected: 'browser', req: 'backend.alliance.e1' }, 1000)).toBe(false)
+    expect(same({ x: 0, y: 0, z: 1, selected: 'browser', req: null }, { x: 0, y: 0, z: 1, selected: 'browser' }, 1000)).toBe(true)
   })
   it('reads a file opened in the reader as a place of its own, whichever line it is scrolled to', () => {
     const v = { x: 0, y: 0, z: 1, selected: null }

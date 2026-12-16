@@ -69,6 +69,9 @@ export interface Ctx {
   /** Of a followed request's several callers, the one followed, for the place; and setting it back (null: the first). */
   callerState: () => string | null
   restoreCaller: (id: string | null) => void
+  /** In Requests, the request followed (its endpoint's id), for the place; and following it again from a place (null: as it stands). */
+  requestState: () => string | null
+  restoreRequest: (id: string | null) => void
   /** The file open in the reader, for the place; and opening or closing it from a place (history), recording nothing. */
   readState: () => ReadPlace | null
   restoreRead: (r: ReadPlace | null) => void
@@ -111,7 +114,7 @@ export function installControls(c: Ctx) {
 
   const view = (): View => {
     const path = renderer.breadcrumb(), here = path[path.length - 1] ?? 0
-    return { x: cam.x, y: cam.y, z: cam.z, selected: renderer.selected > 0 ? tree.els[renderer.selected].id : null, here: here > 0 ? tree.els[here].id : null, wire: c.wireState(), problem: c.problemState(), rank: c.rankState(), read: c.readState(), caller: c.callerState() }
+    return { x: cam.x, y: cam.y, z: cam.z, selected: renderer.selected > 0 ? tree.els[renderer.selected].id : null, here: here > 0 ? tree.els[here].id : null, wire: c.wireState(), problem: c.problemState(), rank: c.rankState(), read: c.readState(), caller: c.callerState(), req: c.requestState() }
   }
   /**
    * Moving by hand (wheel, drag, arrow keys) is a trip too: where it started is recorded once the
@@ -158,6 +161,8 @@ export function installControls(c: Ctx) {
     c.restoreRank(v.rank ?? null)
     // A file read there opens again over it, where it was left; one read here and not there closes.
     c.restoreRead(v.read ?? null)
+    // The request followed there comes back with it: a caller's stop lies outside every endpoint, so its selection alone does not name it.
+    c.restoreRequest(v.req ?? null)
     c.restoreCaller(v.caller ?? null)
   }
   const back = () => { settle(true); if (!c.places.back()) toast.show('No earlier place') }

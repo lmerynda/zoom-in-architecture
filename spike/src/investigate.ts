@@ -121,6 +121,9 @@ export class Investigations {
     this.dismissed = null
   }
 
+  /** The endpoint followed, by its Requests id, for the place; null when none is. */
+  requestWord(): string | null { return this.route?.endpoint ?? null }
+
   /** The followed route as one walk: the caller chosen, then the shared path (routeWalk). */
   private walk(): RouteWalk | null { return this.route ? routeWalk(this.route, this.caller) : null }
 
