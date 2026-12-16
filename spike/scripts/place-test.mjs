@@ -198,6 +198,70 @@ async function readingThreshold(name, viewport) {
  * stored, lands on what it names with no welcome over it, and still gets the welcome on a plain
  * visit later.
  */
+/**
+ * A leaf the map ends at, rested on by the wheel, is a place to share: its address names the leaf,
+ * and that address reloaded (and opened fresh) lands in the leaf, framed as the wheel rested it, the
+ * breadcrumb ending at it, not at its parent. On a desktop by review six's own wheel sequence
+ * (Synthetic 10k, Search Module), and on every size by a wheel on the leaf from its parent.
+ */
+async function leafPlaceSurvivesReload() {
+  const leaf = 'n0.n4.n4.n2.n1'
+  const where = () => page.evaluate(() => {
+    const s = window.__spike, path = s.renderer.breadcrumb(), tail = path.at(-1) ?? 0
+    return { in: new URLSearchParams(location.search).get('in'), tail: tail > 0 ? s.tree.els[tail].id : null, title: tail > 0 ? s.tree.els[tail].title : null, z: s.cam.z, intent: s.intent.kind }
+  })
+  const away = async () => { await page.mouse.move(4, 600); await sleep(1500); await landed() }
+  const reloadAndRead = async () => { await page.reload({ waitUntil: 'load' }); await ready(); await landed(); await away(); return where() }
+  // Review six, section 1.9: five runs of wheel notches at those points, on a 1440 × 900 desktop.
+  await page.setViewport({ width: 1440, height: 900 })
+  await open('model=synthetic&n=10000')
+  await landed()
+  for (const [x, y, d, n] of [[303, 373, -125, 5], [303, 373, -125, 6], [239, 623, -120, 6], [822, 535, -121, 5], [831, 540, -122, 6]]) {
+    await page.mouse.move(x, y)
+    for (let k = 0; k < n; k++) { await page.mouse.wheel({ deltaY: d }); await sleep(40) }
+    await sleep(700)
+  }
+  await landed()
+  await away()
+  const wheeled = await where()
+  await shot('leaf-wheeled-desktop')
+  const back = await reloadAndRead()
+  await shot('leaf-reloaded-desktop')
+  check('desktop: review six\'s wheel sequence rests on Search Module, its address names it, and a reload lands in it again', wheeled.in === leaf && wheeled.tail === leaf && back.in === leaf && back.tail === leaf && back.title === 'Search Module', JSON.stringify({ wheeled, back }))
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    // From its parent: the wheel on the leaf until it rests there.
+    await open(`model=synthetic&n=10000&in=${leaf.split('.').slice(0, -1).join('.')}`)
+    await landed()
+    // On until the wheel stops growing it: the leaf at its last zoom level, where it rests.
+    let was = 0
+    for (let round = 0; round < 12; round++) {
+      const p = await page.evaluate(id => { const s = window.__spike, r = s.renderer.screenRectOf(s.id(id)); return [r[0] + r[2] / 2, r[1] + r[3] / 2] }, leaf)
+      await spin(p[0], p[1], 8)
+      await sleep(600)
+      await landed()
+      const now = await where()
+      if (now.tail === leaf && was > 0 && Math.abs(Math.log(now.z / was)) < 0.01) break
+      was = now.z
+    }
+    await landed()
+    await away()
+    const rested = await where()
+    await shot(`leaf-rested-${label.replace('%', 'pct')}`)
+    const again = await reloadAndRead()
+    await shot(`leaf-reloaded-${label.replace('%', 'pct')}`)
+    check(`${label}: a leaf rested on names itself in the address, and the reloaded address lands in the leaf, framed as it rested`, rested.in === leaf && rested.tail === leaf && again.in === leaf && again.tail === leaf && Math.abs(Math.log(again.z / rested.z)) < 0.15, JSON.stringify({ rested, again }))
+    // Opened fresh in a new visit (a shared link), the same.
+    await open(`model=synthetic&n=10000&in=${leaf}`)
+    await landed()
+    await away()
+    const shared = await where()
+    await shot(`leaf-shared-${label.replace('%', 'pct')}`)
+    check(`${label}: the leaf's link opened fresh is the leaf as a place, the breadcrumb ending at it`, shared.in === leaf && shared.tail === leaf && shared.intent === 'rest', JSON.stringify(shared))
+  }
+  await page.setViewport({ width: 1600, height: 1000 })
+}
+
 async function destinationsSkipWelcome() {
   const links = [
     ['a followed call on the self-map', 'model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.investigations~viewer.model&call=viewer.investigations.investigate~viewer.model.changes~code'],
@@ -470,6 +534,7 @@ try {
   const phone = await page.evaluate(() => ({ in: new URLSearchParams(location.search).get('in'), panel: document.querySelector('#details h2')?.textContent }))
   check('on a phone, with the outline bar open under the pointer, search to a part names that part', phone.in === 'backend.military' && phone.panel === 'War', JSON.stringify(phone))
   await page.setViewport({ width: 1600, height: 1000 })
+  await leafPlaceSurvivesReload()
 } catch (e) {
   failed++
   console.log('FAIL', e.stack ?? e)

@@ -343,45 +343,51 @@ try {
 
   // The request being followed is part of the place: on its first stop, its caller (outside the
   // endpoint), the address names the request too, and a reload comes back to that stop on that
-  // route, on a phone, at 200% and on a desktop. Architecture's Resume at that stop says the same.
+  // route, on a phone, at 200% and on a desktop. Switched to Architecture from there, the caller is
+  // the subject there too, the stop current on the bar without picking it again, and Resume returns
+  // to it (review six, 3.9: Resume went back to the endpoint's overview).
   await open(`${map}&view=requests`)
   const kingdom = await page.evaluate(() => window.__spike.tree.els.find(e => e.title === 'GET /kingdom')?.id)
   check('Requests has GET /kingdom', !!kingdom, String(kingdom))
-  for (const [label, vp] of [['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 800, height: 500, deviceScaleFactor: 2 }], ['desktop', { width: 1600, height: 1000 }]]) {
+  for (const [label, vp] of [['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['desktop', { width: 1440, height: 900 }]]) {
+    const tag = label.replace('%', 'pct')
     await page.setViewport(vp)
     await open(`${map}&view=requests&at=${kingdom}`)
     await page.waitForFunction(() => !document.getElementById('journey').hidden, { timeout: 15000 }).catch(() => {})
     await page.evaluate(() => document.querySelectorAll('#journey .j-stop')[0].click())
     await sleep(1200)
     const stop = { ...(await route()), q: await query(), sel: await selected() }
-    await shot(`09-request-stop-${label.replace('%', 'pct')}`)
+    await shot(`09-request-stop-${tag}`)
     check(`${label}: on the request's caller stop the address names the stop and the request`, stop.current === 0 && stop.q.at === stop.sel && stop.q.req === kingdom && stop.title === 'GET /kingdom', JSON.stringify(stop))
     await page.reload({ waitUntil: 'load' })
     await ready()
     await page.waitForFunction(() => !document.getElementById('journey').hidden, { timeout: 15000 }).catch(() => {})
     await sleep(600)
     const again = { ...(await route()), q: await query(), sel: await selected() }
-    await shot(`09-request-reloaded-${label.replace('%', 'pct')}`)
+    await shot(`09-request-reloaded-${tag}`)
     check(`${label}: a reload comes back to that stop on GET /kingdom's route`, again.shown && again.title === 'GET /kingdom' && again.current === 0 && again.sel === stop.sel && again.stops.length === stop.stops.length && again.q.req === kingdom, JSON.stringify(again))
+    // The view switch, as the reader takes it: the link once the page has brought it up to date.
+    await page.waitForFunction(() => [...document.querySelectorAll('#views a')].find(a => !/view=requests/.test(a.href))?.href.includes('req='), { timeout: 30000 })
+    const fromCaller = await page.evaluate(() => { const a = [...document.querySelectorAll('#views a')].find(a => !/view=requests/.test(a.href)); a.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); return a.href })
+    const toArch = new URL(fromCaller).searchParams
+    check(`${label}: switching to Architecture from the caller stop carries the request and the caller`, toArch.get('req') === kingdom && toArch.get('at') === stop.sel, fromCaller)
+    await page.goto(fromCaller, { waitUntil: 'load' })
+    await ready()
+    await page.waitForFunction(() => !document.getElementById('journey').hidden, { timeout: 15000 }).catch(() => {})
+    await sleep(1200)
+    const archBar = { ...(await route()), sel: await selected() }
+    await shot(`09-request-architecture-${tag}`)
+    const resume = archBar.extra, rq = resume ? new URL(resume, base).searchParams : null
+    check(`${label}: Architecture keeps GET /kingdom on the bar on the caller's stop, unpicked, and Resume names that stop`, archBar.title === 'GET /kingdom' && archBar.current === 0 && archBar.sel === stop.sel && !!rq && rq.get('at') === stop.sel && rq.get('req') === kingdom, JSON.stringify({ title: archBar.title, current: archBar.current, sel: archBar.sel, resume }))
+    await page.goto(new URL(resume, base).href, { waitUntil: 'load' })
+    await ready()
+    await page.waitForFunction(() => !document.getElementById('journey').hidden, { timeout: 15000 }).catch(() => {})
+    await sleep(600)
+    const resumed = { ...(await route()), sel: await selected() }
+    await shot(`09-request-resumed-${tag}`)
+    check(`${label}: Resume opens GET /kingdom's route on the caller's stop it was left on`, resumed.title === 'GET /kingdom' && resumed.current === 0 && resumed.sel === stop.sel, JSON.stringify({ archBar: archBar.current, resumed: resumed.current, sel: resumed.sel, title: resumed.title }))
   }
   await page.setViewport({ width: 1600, height: 1000 })
-  // In Architecture the request stays on the bar; Resume goes back to it, on the stop current here (the caller's, where this view has a card for it).
-  const fromCaller = await page.evaluate(() => [...document.querySelectorAll('#views a')].find(a => !/view=requests/.test(a.href))?.href)
-  check('switching to Architecture from the caller stop carries the request', new URL(fromCaller).searchParams.get('req') === kingdom, fromCaller)
-  await page.goto(fromCaller, { waitUntil: 'load' })
-  await ready()
-  await page.waitForFunction(() => !document.getElementById('journey').hidden, { timeout: 15000 }).catch(() => {})
-  await page.evaluate(() => document.querySelectorAll('#journey .j-stop')[0].click())
-  await sleep(1200)
-  const archBar = await route()
-  const resume = archBar.extra, rq = resume ? new URL(resume, base).searchParams : null
-  check('Architecture keeps GET /kingdom on the bar, and Resume names the request', archBar.title === 'GET /kingdom' && !!rq && (rq.get('at') === kingdom || rq.get('req') === kingdom), JSON.stringify({ title: archBar.title, current: archBar.current, resume }))
-  await page.goto(new URL(resume, base).href, { waitUntil: 'load' })
-  await ready()
-  await page.waitForFunction(() => !document.getElementById('journey').hidden, { timeout: 15000 }).catch(() => {})
-  await sleep(600)
-  const resumed = await route()
-  check('Resume opens GET /kingdom’s route at the stop it was on', resumed.title === 'GET /kingdom' && (archBar.current < 0 || resumed.current === archBar.current), JSON.stringify({ archBar: archBar.current, resumed: resumed.current, title: resumed.title }))
   // An upload from before a request's steps were marked (served here with the marks taken off) has
   // no route to draw: the bar says so where the stops would be, and how to get one, in both views.
   const unmarked = async req => {
