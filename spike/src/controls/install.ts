@@ -71,6 +71,8 @@ export interface Ctx {
   restoreRead: (r: ReadPlace | null) => void
   /** Closes the top layer the page holds over the map (the code reader); false when there is none. */
   closeTop: () => boolean
+  /** Puts the reader away for a place gone to from over it (search), the place left keeping it: Back reads it again. */
+  readerAway: () => void
   /** Esc with nothing else open: leaves the investigation on the journey bar. */
   leaveJourney: () => boolean
   now: () => number
@@ -251,6 +253,7 @@ export function installControls(c: Ctx) {
     endpoint: c.endpoint,
     list: f => { c.list(f ?? {}); requestAnimationFrame(() => c.focusPanel()) },
     listSize: () => c.api()?.endpoints.length ?? 0,
+    arrived: () => c.readerAway(),
   })
   document.getElementById('travel')?.addEventListener('click', () => palette.open())
   document.getElementById('help')?.addEventListener('click', () => help.toggle(true))

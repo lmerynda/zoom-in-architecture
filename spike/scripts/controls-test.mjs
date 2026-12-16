@@ -1099,6 +1099,54 @@ try {
     check(`at ${label} Enter on the found file's heading reads its code, focus in the reader`, read.reader && read.file && read.focus, JSON.stringify(read))
     await page.keyboard.press('Escape'); await sleep(400)
   }
+
+  // One Enter in search is one trip, the one picked, whatever control had focus when search opened:
+  // the Enter does not also activate the opener focus goes back to (the journey's Next, the wire's
+  // Next strand and Read file, the reader's Back to map), so Back returns to where search was opened.
+  // Trips are counted as the page adds them to the browser's history (history.length stops at 50).
+  const openers = [
+    ['the journey\'s Next', 'model=knights-of-darkness&view=requests&at=backend.kingdom.e1', '.j-next', true, 'GET /alliance'],
+    ['the wire\'s Next strand', 'model=zoom-in-architecture&wire=viewer~service&call=viewer.code.code~service.store~runtime', '.wire .w-foot .w-step:last-of-type', false, 'install.ts'],
+    ['the wire\'s Read file', 'model=zoom-in-architecture&wire=viewer~service&call=viewer.code.code~service.store~runtime', '.wire .w-read:not([hidden])', false, 'install.ts'],
+    ['the reader\'s Back to map', 'model=zoom-in-architecture&wire=viewer~service&call=viewer.code.code~service.store~runtime', '.reader .reader-close', false, 'install.ts'],
+  ]
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    for (const [who, q, sel, activate, find] of openers) {
+      await open(q)
+      await landed(); await sleep(1200)
+      const reading = sel.startsWith('.reader')
+      if (reading) { await page.evaluate(() => document.querySelector('.wire .w-read:not([hidden])')?.click()); await sleep(1500) }
+      // Next is reached and used by the keyboard first, as a reader would: the search opens from it.
+      if (activate) { await page.waitForSelector(sel, { visible: true, timeout: 20000 }); await page.focus(sel); await page.keyboard.press('Enter'); await sleep(1500) }
+      const has = await page.evaluate(sel => { const e = document.querySelector(sel); if (!e || !e.checkVisibility()) return false; e.focus(); return document.activeElement === e }, sel)
+      if (!has) { check(`at ${label} search opens from ${who}`, false, `${sel} is not there to focus`); continue }
+      const before = await page.evaluate(() => {
+        window.__trips = 0
+        const push = history.pushState.bind(history)
+        history.pushState = (...a) => { window.__trips++; return push(...a) }
+        return { url: location.search, at: new URLSearchParams(location.search).get('at') }
+      })
+      // The keys open search from the map's controls; the reader (a dialog) opens it from the bar's Search, focus staying where it was.
+      if (reading) await page.evaluate(() => document.getElementById('travel').click())
+      else { await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control') }
+      await sleep(300)
+      await page.keyboard.type(find, { delay: 15 }); await sleep(500)
+      const picked = await page.evaluate(() => document.querySelector('.palette .row.on b')?.textContent ?? '')
+      await page.keyboard.press('Enter'); await sleep(1500)
+      await landed()
+      const after = await page.evaluate(() => ({ trips: window.__trips ?? 'page loaded', url: location.search, heading: document.querySelector('#details h2')?.textContent ?? '', reader: !!document.querySelector('.reader:not([hidden])') }))
+      await shot(`18-search-from-${who.replace(/W+/g, '-')}-${label.replace('%', '')}`)
+      await page.goBack(); await sleep(1500)
+      await landed()
+      const back = await page.evaluate(() => new URLSearchParams(location.search).get('at'))
+      // Search from over the reader puts it away at the place picked; Back reads the file again.
+      const reread = await page.evaluate(() => !!document.querySelector('.reader:not([hidden])'))
+      // The heading names what was picked: GET /alliance, or the file install.ts as its card install.
+      const named = picked.split(' ').pop().split('.')[0]
+      check(`at ${label} one Enter in search opened from ${who} is one trip, to ${picked}, and Back returns to where it opened`, !!picked && after.trips === 1 && after.heading.includes(named) && !after.reader && back === before.at && reread === reading, JSON.stringify({ picked, before, after, back, reread }))
+    }
+  }
   await page.setViewport({ width: 1600, height: 1000 })
 } catch (e) {
   failed++

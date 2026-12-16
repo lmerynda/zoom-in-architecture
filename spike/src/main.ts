@@ -1771,6 +1771,7 @@ async function main() {
     try { sessionStorage.setItem(INTRO_RETIRED, '1') } catch { /* storage blocked: put away for this page */ }
     $('welcome').hidden = true
     demo = null
+    readerAway: () => { if (!reader.isOpen) return; reader.close('away'); places.update(controls.view()) },
   }
   /** The steps of a followed first link, said as they are taken. */
   const coachStep = (to: WireState | null) => {
