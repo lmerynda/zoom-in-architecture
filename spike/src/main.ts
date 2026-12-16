@@ -1742,6 +1742,7 @@ async function main() {
     // One layer at a time: the reader, then a followed wire a step at a time.
     // then an investigation preview or journey.
     closeTop: () => { if (reader.isOpen) { reader.close(); return true } return wire.back() || inv.escape() },
+    readerAway: () => { if (!reader.isOpen) return; reader.close('away'); places.update(controls.view()) },
     wireState: () => wire.state, restoreWire, readState: () => reader.reading, restoreRead, problemState, restoreProblem: p => restoreProblem(p, false), leaveJourney: () => inv.leave(),
     rankState: () => (coupling ? inv.rankPlace() : null), restoreRank: r => restoreRank(r, false),
     api: () => surface.api, requests: view === 'requests', endpoint: id => openEndpoint(id), list: f => showApi(f), showFeature,
@@ -1787,7 +1788,6 @@ async function main() {
     try { sessionStorage.setItem(INTRO_RETIRED, '1') } catch { /* storage blocked: put away for this page */ }
     $('welcome').hidden = true
     demo = null
-    readerAway: () => { if (!reader.isOpen) return; reader.close('away'); places.update(controls.view()) },
   }
   /** The steps of a followed first link, said as they are taken. */
   const coachStep = (to: WireState | null) => {
