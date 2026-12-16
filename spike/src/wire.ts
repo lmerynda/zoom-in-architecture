@@ -434,6 +434,8 @@ export class WireView {
   /** Counts folds: a wire opened again while one folds up (Back to it) keeps the fold from hiding it. */
   private folds = 0
   private reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  /** What a first visit's coach says about the step on screen, on a line of the wire's own head: never over the evidence. */
+  private lesson: { text: string; key: string } | null = null
 
   constructor(private host: WireHost) {
     this.root.hidden = true
@@ -582,7 +584,7 @@ export class WireView {
     if (!this.isOpen) return
     const before = this.state
     const fold = ++this.folds
-    const done = () => { if (fold !== this.folds) return; this.root.hidden = true; this.root.replaceChildren(); this.shown = null; this.host.onClose(this.s, this.t) }
+    const done = () => { if (fold !== this.folds) return; this.root.hidden = true; this.root.replaceChildren(); this.shown = null; this.lesson = null; this.host.onClose(this.s, this.t) }
     const ends = [...this.root.querySelectorAll<HTMLElement>('.w-end, .w-pane')]
     if (this.reduced.matches || !ends.length) done()
     else {
@@ -603,6 +605,29 @@ export class WireView {
     if (s < 0 || t < 0) return
     const rels = relationsAcross(tree, s, t)
     this.open(s, t, rels, st.call, false, st.pick)
+  }
+
+  /**
+   * The coach's word on the step shown (a first visit's followed link), said in the wire's head on a
+   * line of its own, under the way back and the trail, where it takes room from the panes instead of
+   * standing over their highlighted lines; null takes it away. Kept across steps until said again.
+   */
+  teach(text: string | null, key = '') {
+    this.lesson = text ? { text, key } : null
+    if (!this.isOpen) return
+    const head = this.root.querySelector<HTMLElement>('.w-head')
+    head?.querySelector('.w-lesson')?.remove()
+    if (this.lesson && head) head.append(this.lessonLine(this.lesson))
+    // The panes lost or won room: each cited line is set back in the middle of what shows, the wires drawn again.
+    this.centre()
+    this.redraw(this.drawn)
+  }
+
+  private lessonLine(l: { text: string; key: string }) {
+    const p = el('p', 'w-lesson', l.text)
+    p.setAttribute('role', 'status')
+    if (l.key) p.append(el('span', 'sr-only', '. '), el('kbd', '', l.key))
+    return p
   }
 
   /** Ends every transition under way, landing on its end state. */
@@ -654,6 +679,7 @@ export class WireView {
     close.setAttribute('aria-label', 'Close: back to the map')
     close.onclick = () => this.close()
     head.append(backBtn, trail, close)
+    if (this.lesson) head.append(this.lessonLine(this.lesson))
 
     const body = el('div', `w-body ${open ? 'paired' : 'split'}`)
     const foot = el('footer', 'w-foot')

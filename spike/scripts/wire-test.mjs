@@ -260,8 +260,23 @@ try {
     const j = (await state()).strands.findIndex(t => t.startsWith("reads a file's uploaded source"))
     await page.evaluate(j => document.querySelectorAll('.wire .w-strand')[j].click(), j)
     await page.waitForFunction(() => document.querySelectorAll('.wire .w-at').length === 2, { timeout: 15000 }).catch(() => {})
-    // The coach's toast has gone.
-    await sleep(3200)
+    // While the reader's eyes arrive on the highlighted lines, the coach teaches in the wire's own head,
+    // never in a toast over the evidence or its navigation; both lines read whole from the first moment.
+    await sleep(700)
+    const taught = await page.evaluate(() => {
+      const t = document.querySelector('.toast'), shown = t?.classList.contains('show') && getComputedStyle(t).opacity !== '0', tr = t?.getBoundingClientRect()
+      const meets = r => !!tr && r.left < tr.right && tr.left < r.right && r.top < tr.bottom && tr.top < r.bottom
+      const lesson = document.querySelector('.wire .w-head .w-lesson')
+      return {
+        toast: shown ? t.textContent : '',
+        overEvidence: !!shown && [...document.querySelectorAll('.wire .w-at, .wire .w-foot button, .wire .w-cites button, .wire .w-read')].some(e => meets(e.getBoundingClientRect())),
+        lesson: lesson?.textContent ?? null, lessonInView: !!lesson && lesson.getBoundingClientRect().bottom <= document.querySelector('.wire .w-head').getBoundingClientRect().bottom + 1,
+      }
+    })
+    const early = await citedInView()
+    await shot(`08-taught-${label.replace('%', 'pct')}`)
+    check(`on ${label}, the coach teaches the call in the wire's head, with no toast over the evidence, both lines whole`, !taught.toast && !taught.overEvidence && /^The call, and what answers it/.test(taught.lesson ?? '') && taught.lessonInView && early.length === 2 && early.every(x => x.at && x.inCode && x.onScreen && x.hit), JSON.stringify({ taught, early }))
+    await sleep(2500)
     const seen = await citedInView()
     check(`on ${label}, both cited lines of the source call are in view without scrolling`, seen.length === 2 && seen.every(x => x.at && x.inCode && x.onScreen && x.hit), JSON.stringify(seen))
     await shot(`08-cited-${label.replace('%', 'pct')}`)

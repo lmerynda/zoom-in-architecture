@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { demoWire, demoWords, wentOn, type Bearing } from './coach'
+import { coachLesson, demoWire, demoWords, wentOn, type Bearing } from './coach'
 import { Tree, type ModelJson } from './model'
 
 const start: Bearing = { at: null, in: null, wire: null, problem: null, problems: false, lens: 'structure', reading: false }
@@ -70,5 +70,22 @@ describe('the demonstration opens on a call and what answers it', () => {
     const d = demoWire(tree)!
     expect(d.handoffs).toBe(0)
     expect(demoWords(tree, d).promise).toBe('2 HTTP calls; follow a call to the line that makes it and the line that answers it.')
+  })
+})
+
+describe('the coach teaches a followed first link inside the wire, never over its evidence', () => {
+  it('says the list of strands, the call and the hand-off in the wire', () => {
+    expect(coachLesson({ call: null }, '', 2)).toEqual({ text: 'Each strand is one call or hand-off: pick one to see the code on both ends', key: '', where: 'wire' })
+    expect(coachLesson({ call: null }, '', 0).text).toBe('Each strand is one call: pick one to see the code on both ends')
+    expect(coachLesson({ call: 0 }, '', 2)).toEqual({ text: 'The call, and what answers it · back a step at a time', key: 'Esc', where: 'wire' })
+    // Call 0 is a call like any other, not "no call"; a large index too.
+    expect(coachLesson({ call: 12345 }, '', 0).where).toBe('wire')
+    // A hand-off names what it passes as written, non-ASCII kept.
+    expect(coachLesson({ call: 3 }, 'models/ünï.json', 1)).toEqual({ text: 'What one side writes, and where the other reads it (models/ünï.json) · back a step at a time', key: 'Esc', where: 'wire' })
+  })
+
+  it('says the way back onto the map as a toast, the wire gone', () => {
+    expect(coachLesson(null, '', 2)).toEqual({ text: 'Back where you started: scroll for depth, click an arrow to follow it · every control', key: '?', where: 'toast' })
+    expect(coachLesson(null, 'x', -1).where).toBe('toast')
   })
 })

@@ -24,7 +24,7 @@ import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './
 import { synthetic } from './synthetic'
 import { citeFromWords, citeWords, WireView, type WireState } from './wire'
 import { sameWire, type ProblemPlace, type RankPlace, type ReadPlace, type View } from './controls/logic'
-import { demoWire, demoWords, startPart, wentOn, type Bearing, type Demo } from './coach'
+import { coachLesson, demoWire, demoWords, startPart, wentOn, type Bearing, type Demo } from './coach'
 import './endpoints.css'
 import './wire.css'
 
@@ -1823,10 +1823,11 @@ async function main() {
     if (!guiding) return
     // A hand-off is no call: one side writes what the other reads later, and the coach says so.
     const through = to?.call != null ? tree.relThrough[to.call] : ''
-    if (to && to.call == null) controls.toast.show(`Each strand is one call${guiding.handoffs ? ' or hand-off' : ''}: pick one to see the code on both ends`)
-    else if (to && through) controls.toast.show(`What one side writes, and where the other reads it (${through}) · back a step at a time`, 'Esc')
-    else if (to) controls.toast.show('The call, and what answers it · back a step at a time', 'Esc')
-    else { guiding = null; controls.toast.show('Back where you started: scroll for depth, click an arrow to follow it · every control', '?') }
+    // Said in the wire's own head while it is open (never a toast over the evidence); the way back onto the map, as a toast.
+    const l = coachLesson(to, through, guiding.handoffs)
+    if (l.where === 'wire') return wire.teach(l.text, l.key)
+    guiding = null
+    controls.toast.show(l.text, l.key)
   }
   refreshSurface()
   // A link that names where to open is its own introduction: the welcome stays away on that visit,
