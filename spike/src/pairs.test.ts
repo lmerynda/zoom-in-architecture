@@ -15,6 +15,17 @@ describe('what a cited line names', () => {
     expect(r('@PostMapping("/owners/{ownerId}/pets/new")')).toMatchObject({ method: 'POST', segs: ['owners', '\0', 'pets', 'new'] })
   })
 
+  it('reads a bare request helper called with a path (a client’s own get/post) as a request, its verb the method; a handler’s .get or @get stays a handler', () => {
+    expect(r('  build: (buildings: Partial<Counts<BuildingName>>): Promise<BuildingsResult> => post("/kingdom/build", buildings),')).toEqual({ method: 'POST', segs: ['kingdom', 'build'], mount: false, rooted: true, role: 'call' })
+    expect(r('  kingdom: (): Promise<Kingdom> => get(`/kingdom`),')).toMatchObject({ method: 'GET', segs: ['kingdom'], role: 'call' })
+    expect(r("app.post('/kingdom/build', handler)")).toMatchObject({ method: 'POST', role: 'handler' })
+    expect(r('@app.get("/different")')).toMatchObject({ method: 'GET', role: 'handler' })
+    expect(r("repost('/x')")).toMatchObject({ role: null })
+    // The helper's request pairs with the controller's mapping under its class prefix, the method agreeing.
+    expect(units(['  build: (b) => post("/kingdom/build", b),'], ['    @PostMapping("/build")'])).toEqual(['0>0 route'])
+    expect(units(['  demolish: (b) => post("/kingdom/demolish", b),'], ['    @GetMapping("/demolish")'])).toEqual(['0>- unmatched', '->0 unmatched'])
+  })
+
   it('drops an origin, a base before the path, the query string and the fragment', () => {
     expect(words("fetch(`${import.meta.env.BASE_URL}models/${name}.json?v=${Date.now()}`)")).toBe('/models/*.json')
     expect(words("fetch('https://api.example.com:8443/v2/maps?x=1#top')")).toBe('/v2/maps')

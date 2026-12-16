@@ -89,6 +89,8 @@ function asPath(raw: string, piece = false): { segs: string[]; rooted: boolean }
 const CALL = /\bfetch\s*\(|\bnew\s+URL\s*\(|\bXMLHttpRequest\b|\bEventSource\s*\(|\bWebSocket\s*\(|\burlopen\s*\(|\b(?:axios|requests|httpx|https?|got|ky|superagent|session|client|\$http)\s*\.\s*\w+\s*\(/i
 const HANDLER = /^\s*@|\[(?:Http\w+|Route)\b|\.(?:use|get|post|put|delete|patch|head|options|all|route|api_route|websocket|mount|HandleFunc|Handle|Map\w*)\s*\(/
 const VERB = /\b(?:axios|requests|httpx|https?|got|ky|superagent|session|client|\$http)\s*\.\s*(get|post|put|delete|patch|head|options)\s*\(/i
+/** A client's own request helper called bare with a path, `post("/kingdom/build", b)`: never a method (`.get`) or decorator (`@get`). */
+const HELPER = /(?<![\w.@$])(get|post|put|delete|patch)\s*\(\s*['"`]/i
 
 /** What a cited line names, read from its text (its first line); null when it names no path. */
 export function routeOf(code: string): Route | null {
@@ -103,9 +105,9 @@ export function routeOf(code: string): Route | null {
     if (!more) break
     segs.push(...more.segs)
   }
-  const role = CALL.test(line) ? 'call' : HANDLER.test(line) ? 'handler' : null
+  const role = CALL.test(line) ? 'call' : HANDLER.test(line) ? 'handler' : HELPER.test(line) ? 'call' : null
   const verb = role === 'call'
-    ? /\bmethod\s*[:=]\s*['"](\w+)['"]/i.exec(line)?.[1] ?? VERB.exec(line)?.[1]
+    ? /\bmethod\s*[:=]\s*['"](\w+)['"]/i.exec(line)?.[1] ?? VERB.exec(line)?.[1] ?? HELPER.exec(line)?.[1]
     : role === 'handler'
       ? /@(Get|Post|Put|Delete|Patch)Mapping\b/.exec(line)?.[1] ?? /\[Http(Get|Post|Put|Delete|Patch)\b/.exec(line)?.[1] ?? /\.Map(Get|Post|Put|Delete|Patch)\s*\(/.exec(line)?.[1]
         ?? /\.(get|post|put|delete|patch|head|options)\s*\(/i.exec(line)?.[1] ?? /\bmethods\s*=\s*\[\s*['"](\w+)/i.exec(line)?.[1]
