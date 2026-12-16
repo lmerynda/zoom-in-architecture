@@ -1042,6 +1042,55 @@ try {
     check(`at ${label} with the reader open over the wire every Tab stop hit-tests to itself`, read.stops > 2 && read.bad.length === 0, JSON.stringify(read))
     await page.keyboard.press('Escape'); await sleep(600)
   }
+
+  // Two calls between one pair, of one kind, made for different reasons (synthetic: Ledger Module →
+  // Loyalty Validator; Knights: the browser's two account requests): the second one picked survives
+  // a reload as itself, its title in the address; a link naming a strand that is not there says so
+  // over the list, never opening another in its place.
+  const opened = () => page.evaluate(() => {
+    const w = document.querySelector('.wire')
+    return {
+      title: w?.querySelector('.w-body.paired') ? w.getAttribute('aria-label').replace(/: the code on both ends$/, '') : null,
+      call: new URLSearchParams(location.search).get('call'),
+      gone: w?.querySelector('.w-gone')?.textContent ?? null,
+      changed: w ? w.querySelectorAll('.w-pane .w-changed').length : 0,
+      strands: w ? w.querySelectorAll('.w-strand').length : 0,
+      where: w ? [...w.querySelectorAll('.w-where')].map(e => e.textContent) : [],
+    }
+  })
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    for (const [name, q] of [['synthetic', 'model=synthetic&n=10000&in=n0.n0.n1.n5&wire=n0.n0.n1.n5.n2~n0.n0.n1.n5.n4'], ['knights', 'model=knights-of-darkness&view=requests&in=backend.auth.e1&wire=browser~backend.auth.e1.s1']]) {
+      const tag = `twin-${name}-${label.replace('%', '')}`
+      await open(q)
+      await page.waitForFunction(() => document.querySelectorAll('.wire .w-strand').length >= 2, { timeout: 15000 })
+      await page.focus('.wire .w-strand')
+      await page.keyboard.press('ArrowDown')
+      await page.keyboard.press('Enter')
+      await page.waitForFunction(() => document.querySelector('.wire .w-body.paired'), { timeout: 10000 })
+      await sleep(1200)
+      const before = await opened()
+      await shot(tag)
+      await page.reload({ waitUntil: 'load' })
+      await page.waitForFunction(() => window.__spike?.ready && document.querySelector('.wire .w-body.paired'), { timeout: 60000 })
+      await sleep(1500)
+      const after = await opened()
+      await shot(`${tag}-reload`)
+      check(`at ${label} the second of two ${name} calls between one pair reopens as itself after a reload, named by its title, its evidence unchanged`,
+        !!before.title && after.title === before.title && !!before.call && before.call.endsWith(`~${before.title}`) && after.call === before.call && after.changed === 0 && after.where.join() === before.where.join(), JSON.stringify({ before, after }))
+      // The same address naming a strand this pair does not have: said, the list left to choose from.
+      const missing = new URL(page.url())
+      missing.searchParams.set('call', before.call.replace(/~[^~]*$/, '~a strand nobody made'))
+      missing.searchParams.delete('cite')
+      await page.goto(missing.href, { waitUntil: 'load' })
+      await page.waitForFunction(() => window.__spike?.ready && document.querySelector('.wire .w-strand'), { timeout: 60000 })
+      await sleep(800)
+      const lost = await opened()
+      await shot(`${tag}-gone`)
+      check(`at ${label} a ${name} link naming a strand that is gone says so over the list, opens no other, and no evidence note stands in for it`,
+        lost.title === null && lost.strands >= 2 && /“a strand nobody made”, is no longer between/.test(lost.gone ?? '') && lost.changed === 0 && lost.call === missing.searchParams.get('call'), JSON.stringify(lost))
+    }
+  }
   await page.setViewport({ width: 1440, height: 900 })
 
   check('no page errors', errors.length === 0, errors.join('\n'))

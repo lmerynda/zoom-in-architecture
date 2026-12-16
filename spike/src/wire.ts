@@ -340,8 +340,66 @@ export function chosenOf(r: Resolution, name: string | null): string | null {
   return r.to === 'unknown' && name != null && r.names.includes(name) ? name : null
 }
 
-/** The wire view's state, by ids (stable across a live update), for the browser's history: the open call and the citation it shows. */
-export interface WireState { s: string; t: string; call: number | null; pick: Pick }
+/**
+ * The wire view's state, by ids (stable across a live update), for the browser's history: the open
+ * strand by its words (strandWords) and the citation it shows.
+ */
+export interface WireState { s: string; t: string; call: string | null; pick: Pick }
+
+/** A title as a strand's words carry it: its tildes and percents escaped, so the words split on `~`. */
+const titleWord = (t: string) => t.replace(/%/g, '%25').replace(/~/g, '%7E')
+const titleOf = (w: string) => w.replace(/%7E/gi, '~').replace(/%25/g, '%')
+
+/**
+ * Relation k as an address names it, by what it is rather than where it stands in the map's list,
+ * so that it is the same strand in another version of the map: `source~target~kind`; with its title
+ * after that when another relation has the same two ends and kind (two independently made calls
+ * between one pair), and with its ordinal among them, from 1, only when even the title is shared.
+ */
+export function strandWords(tree: Tree, k: number): string {
+  const a = tree.rels[k * 2], b = tree.rels[k * 2 + 1], kind = tree.relKind[k], title = tree.relTitles[k] ?? ''
+  const base = `${tree.els[a].id}~${tree.els[b].id}~${kind}`
+  const same: number[] = []
+  for (let j = 0; j < tree.relKind.length; j++) if (tree.rels[j * 2] === a && tree.rels[j * 2 + 1] === b && tree.relKind[j] === kind) same.push(j)
+  if (same.length < 2) return base
+  const twins = same.filter(j => (tree.relTitles[j] ?? '') === title)
+  return `${base}~${titleWord(title)}${twins.length > 1 ? `~${twins.indexOf(k) + 1}` : ''}`
+}
+
+/**
+ * The relation an address's strand words name: `k`; or why there is none, `gone` when no relation
+ * with those ends, kind (and title) is left, `unclear` when the words no longer tell one of them
+ * from the others; with the title the words named, to say what was lost.
+ */
+export type StrandFound = { k: number } | { missing: 'gone' | 'unclear'; title: string | null }
+export function findStrand(tree: Tree, words: string): StrandFound {
+  const [a, b, kind, tw, nw] = words.split('~')
+  const title = tw == null ? null : titleOf(tw)
+  const s = tree.byId.get(a ?? ''), t = tree.byId.get(b ?? '')
+  const hits: number[] = []
+  if (s != null && t != null) for (let j = 0; j < tree.relKind.length; j++) {
+    if (tree.rels[j * 2] === s && tree.rels[j * 2 + 1] === t && tree.relKind[j] === kind && (title == null || (tree.relTitles[j] ?? '') === title)) hits.push(j)
+  }
+  const missing = (): StrandFound => ({ missing: hits.length ? 'unclear' : 'gone', title })
+  if (nw == null) return hits.length === 1 ? { k: hits[0] } : missing()
+  const n = /^[1-9]\d{0,5}$/.test(nw) ? Number(nw) : 0
+  // Twins (one title, one pair, one kind) told apart by their order in the map.
+  return n >= 1 && n <= hits.length ? { k: hits[n - 1] } : missing()
+}
+
+/** A strand an address named that the wire does not have: its words, and why it is missing. */
+export interface Gone { words: string; missing: 'gone' | 'unclear'; title: string | null }
+
+/**
+ * What the list of strands says over itself when the strand a link named is missing: that strand,
+ * by its title where the link said it, and that none other was opened in its place. Not the note
+ * for changed evidence: this strand itself is what is not here.
+ */
+export function goneNote(g: Gone, a: string, b: string, n: number): string {
+  const named = g.title ? `The strand this link named, “${g.title}”,` : 'The strand this link named'
+  const what = g.missing === 'gone' ? `${named} is no longer between ${a} and ${b}.` : `${named} can no longer be told apart: several strands between ${a} and ${b} match it now.`
+  return n < 1 ? what : `${what} No other strand was opened in its place: ${n === 1 ? 'the one here is another' : `pick one of the ${n} here`}.`
+}
 
 /** A name as an address may carry it: an identifier, in any script. */
 const NAME = /^[\p{L}\p{N}_$]{1,120}$/u
@@ -445,6 +503,8 @@ export class WireView {
   private want: { near: CiteKey | null; far: CiteKey | null } | null = null
   /** A side whose named line is no longer among the call's citations: the key it named, said in its pane and kept in the address. */
   private lost: { near: CiteKey | null; far: CiteKey | null } = { near: null, far: null }
+  /** The strand a link or a place named that this map no longer has (or no longer tells apart): its words, said over the list and kept in the address. */
+  private gone: Gone | null = null
   /** Each file's lines as read, for what an uncopied cited line says (null: not uploaded); for one model version. */
   private texts = new Map<string, string[] | null>()
   private textsOf: Tree | null = null
@@ -504,14 +564,14 @@ export class WireView {
     if (!this.isOpen) return null
     const tree = this.host.tree()
     const x = this.call == null ? null : this.list[this.call]
-    if (!x) return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: null, pick: { ...FIRST } }
+    if (!x) return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: this.gone?.words ?? null, pick: { ...FIRST } }
     // Each side's line by what it says: the one a link names while it is being found, or named and gone, else the one shown.
     const side = (k: 'near' | 'far') => {
       if (this.want) return this.want[k]
       const at = this.unitOf(x)[k], c = at == null ? null : x[k][at]
       return this.lost[k] ?? (c ? citeKey(c.line, this.textOf(c)) : null)
     }
-    return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: x.k, pick: { near: side('near'), far: side('far'), name: this.pick.name } }
+    return { s: tree.els[this.s].id, t: tree.els[this.t].id, call: strandWords(tree, x.k), pick: { near: side('near'), far: side('far'), name: this.pick.name } }
   }
 
   /** The unit of call x's evidence shown. */
@@ -557,8 +617,12 @@ export class WireView {
   /** The two cards of the open wire. */
   get ends(): [number, number] | null { return this.isOpen ? [this.s, this.t] : null }
 
-  /** Opens the wire between cards s and t, carrying `rels`, split into its calls; `call` opens one at once (a relation index), on citations `pick`. */
-  open(s: number, t: number, rels: number[], call: number | null = null, record = true, pick: Pick = FIRST) {
+  /**
+   * Opens the wire between cards s and t, carrying `rels`, split into its calls; `call` opens one at
+   * once (a relation index), on citations `pick`. `gone`: the strand a link named that is not here,
+   * said over the list of strands instead of opening another in its place.
+   */
+  open(s: number, t: number, rels: number[], call: number | null = null, record = true, pick: Pick = FIRST, gone: Gone | null = null) {
     const before = this.state
     const tree = this.host.tree()
     const grow = !this.isOpen
@@ -567,8 +631,9 @@ export class WireView {
     this.call = call == null ? null : Math.max(0, this.list.findIndex(x => x.k === call))
     if (this.call != null && this.call < 0) this.call = null
     this.choosing = false
-    // A wire of one call has nothing to choose between: it opens on its code.
-    if (this.call == null && this.list.length === 1) this.call = 0
+    this.gone = this.call == null ? gone : null
+    // A wire of one call has nothing to choose between: it opens on its code (not when a link named another).
+    if (this.call == null && this.list.length === 1 && !this.gone) this.call = 0
     // Another model version: what its files say is read again.
     if (this.textsOf !== tree) { this.texts.clear(); this.textsOf = tree }
     const x = this.call == null ? null : this.list[this.call]
@@ -633,7 +698,10 @@ export class WireView {
     const s = tree.byId.get(st.s) ?? -1, t = tree.byId.get(st.t) ?? -1
     if (s < 0 || t < 0) return
     const rels = relationsAcross(tree, s, t)
-    this.open(s, t, rels, st.call, false, st.pick)
+    // The strand by what it is, found before its citations are looked for: said when it is not here.
+    const found = st.call == null ? null : findStrand(tree, st.call)
+    if (found && 'k' in found && rels.includes(found.k)) return this.open(s, t, rels, found.k, false, st.pick)
+    this.open(s, t, rels, null, false, FIRST, found && st.call ? { words: st.call, ...('k' in found ? { missing: 'gone' as const, title: tree.relTitles[found.k] ?? null } : found) } : null)
   }
 
   /**
@@ -667,6 +735,7 @@ export class WireView {
     const x = this.list[j]
     const settle = (near: number) => {
       this.call = j
+      this.gone = null
       this.pick = { unit: Math.max(0, x.units.findIndex(u => u.near === near)), name: null }
       this.want = null
       this.lost = { near: null, far: null }
@@ -788,6 +857,12 @@ export class WireView {
   /** The calls, one strand each, heaviest first. */
   private strandList() {
     const ol = el('ol', 'w-mid w-strands')
+    if (this.gone) {
+      const tree = this.host.tree()
+      const note = el('li', 'w-changed w-gone', goneNote(this.gone, tree.els[this.s].title, tree.els[this.t].title, this.list.length))
+      note.setAttribute('role', 'status')
+      ol.append(note)
+    }
     this.list.forEach((x, j) => {
       const li = el('li', `k-${x.kind}${x.count ? ` r-${x.count.role}` : ''}`)
       const b = el('button', 'w-strand')

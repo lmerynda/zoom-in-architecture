@@ -22,7 +22,7 @@ import { Investigations } from './investigate'
 import { Reader } from './reader'
 import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './render'
 import { synthetic } from './synthetic'
-import { citeFromWords, citeWords, WireView, type WireState } from './wire'
+import { citeFromWords, citeWords, findStrand, WireView, type WireState } from './wire'
 import { sameWire, type ProblemPlace, type RankPlace, type ReadPlace, type View } from './controls/logic'
 import { coachLesson, demoWire, demoWords, startPart, wentOn, type Bearing, type Demo } from './coach'
 import './endpoints.css'
@@ -380,12 +380,14 @@ async function main() {
    * of it, a repeated update included), and a flight to it under way. It ends only when the reader
    * moves the camera themselves (Camera.onHand) or asks for something else. Cards the map already
    * showed when they were asked for (showCards) are framed where they stood: `still` names the free
-   * frame and layout that was in (frameKey), and the camera stays until those change.
+   * frame and layout that was in (frameKey), and the camera stays until those change. A leaf the
+   * map ends at, asked for as the place to be in (`rest`: a link's `in`), is framed as the wheel rests
+   * on it (leaf.ts), a place the breadcrumb names, not a card looked at from its parent.
    */
-  type Intent = { kind: 'card'; id: string } | { kind: 'whole' } | { kind: 'cards'; ids: string[]; still: string | null } | { kind: 'free' }
+  type Intent = { kind: 'card'; id: string } | { kind: 'rest'; id: string } | { kind: 'whole' } | { kind: 'cards'; ids: string[]; still: string | null } | { kind: 'free' }
   let intent: Intent = { kind: 'free' }
   /** The card the reader asked to see, in the current tree: 0 for the whole map, -1 for none. */
-  const intended = () => (intent.kind === 'whole' ? 0 : intent.kind === 'card' ? tree.byId.get(intent.id) ?? -1 : -1)
+  const intended = () => (intent.kind === 'whole' ? 0 : intent.kind === 'card' || intent.kind === 'rest' ? tree.byId.get(intent.id) ?? -1 : -1)
   cam.onHand = () => { intent = { kind: 'free' }; if (morph) morph.handsOff = true }
   /** A camera to fly to or set: its centre and zoom, and for cards framed together the hold that keeps them drawn there. */
   type Framing = { x: number; y: number; z: number; hold?: { ends: number[]; k: number } }
@@ -441,9 +443,12 @@ async function main() {
     flyFrame(f)
     intent = i > 0 ? { kind: 'card', id: tree.els[i].id } : { kind: 'whole' }
   }
-  /** Frames card i at once, no flight (on load), and it becomes what the reader asked to see. */
-  const setFrame = (i: number) => {
-    intent = i > 0 ? { kind: 'card', id: tree.els[i].id } : { kind: 'whole' }
+  /**
+   * Frames card i at once, no flight (on load), and it becomes what the reader asked to see; `place`:
+   * as the place to be in, so a leaf the map ends at rests framed as the wheel left it.
+   */
+  const setFrame = (i: number, place = false) => {
+    intent = i > 0 ? { kind: place && restsAtLeaf(tree, i) ? 'rest' : 'card', id: tree.els[i].id } : { kind: 'whole' }
     reframe()
   }
   const setWhole = () => setFrame(0)
@@ -471,6 +476,8 @@ async function main() {
    * when nothing is framed (the camera is the reader's) or every card asked for is gone.
    */
   const framed = (): Framing | null => {
+    // Clear of the minimap, as the wheel rests it: it shows once the view lands, never counted as the whole map.
+    if (intent.kind === 'rest') { const i = intended(); return i > 0 ? leafRest(world.rect.subarray(i * 4, i * 4 + 4), freeFrames(false)[0], cam.w, cam.h) : null }
     if (intent.kind !== 'cards') { const i = intended(); return i < 0 ? null : frameNow(i) }
     const nodes = intent.ids.map(id => tree.byId.get(id) ?? -1).filter(n => n > 0)
     if (!nodes.length) return null
@@ -1047,21 +1054,15 @@ async function main() {
     pickEdge({ s, t }, { rels: relationsAcross(tree, s, t) })
     wire.restore(w)
   }
-  /** A followed arrow in the address: its cards by id, its open call by its two ends and kind, the citations it shows. */
-  const wireWords = (st: WireState | null) => {
-    if (!st) return { wire: null, call: null, cite: null }
-    const k = st.call
-    return { wire: `${st.s}~${st.t}`, call: k == null || k >= tree.relKind.length ? null : `${tree.els[tree.rels[k * 2]].id}~${tree.els[tree.rels[k * 2 + 1]].id}~${tree.relKind[k]}`, cite: citeWords(st.pick) }
-  }
+  /**
+   * A followed arrow in the address: its cards by id, its open strand by its words (strandWords:
+   * found again by what it is when the wire opens, said when it is gone), the citations it shows.
+   */
+  const wireWords = (st: WireState | null) => st ? { wire: `${st.s}~${st.t}`, call: st.call, cite: citeWords(st.pick) } : { wire: null, call: null, cite: null }
   const wireFromWords = (w: string | null, c: string | null, cite: string | null): WireState | null => {
     const [s, t] = (w ?? '').split('~')
     if (!s || !t || !tree.byId.has(s) || !tree.byId.has(t)) return null
-    let call: number | null = null
-    if (c) {
-      const [a, b, kind] = c.split('~')
-      for (let k = 0; k < tree.relKind.length && call == null; k++) if (tree.els[tree.rels[k * 2]].id === a && tree.els[tree.rels[k * 2 + 1]].id === b && tree.relKind[k] === kind) call = k
-    }
-    return { s, t, call, pick: citeFromWords(call == null ? null : cite) }
+    return { s, t, call: c || null, pick: citeFromWords(c ? cite : null) }
   }
   /** Reads card i's file: in place when the map offers it now, else from where its part starts. */
   const read = (i: number) => {
@@ -1825,9 +1826,11 @@ async function main() {
   const coachStep = (to: WireState | null) => {
     if (!guiding) return
     // A hand-off is no call: one side writes what the other reads later, and the coach says so.
-    const through = to?.call != null ? tree.relThrough[to.call] : ''
+    const found = to?.call != null ? findStrand(tree, to.call) : null
+    const k = found && 'k' in found ? found.k : null
+    const through = k != null ? tree.relThrough[k] : ''
     // Said in the wire's own head while it is open (never a toast over the evidence); the way back onto the map, as a toast.
-    const l = coachLesson(to, through, guiding.handoffs)
+    const l = coachLesson(to ? { call: k } : null, through, guiding.handoffs)
     if (l.where === 'wire') return wire.teach(l.text, l.key)
     guiding = null
     controls.toast.show(l.text, l.key)
@@ -1910,8 +1913,9 @@ async function main() {
     const target = at > 0 ? at : leftOk ? left : file && !w ? cardOf(file, left > 0 ? left : inside) : -1
     // Selected first, so the frame leaves room for the panel it opens.
     if (target > 0) select(target)
+    // The place named is the place framed: a leaf the map ends at rests as the wheel left it, so the address it gives back is the same.
     const framed = inside > 0 ? inside : target
-    if (framed > 0) setFrame(framed)
+    if (framed > 0) setFrame(framed, framed === inside)
     // The file read where the link was taken, over the selection (its own card, or the card it is in).
     const readCard = !file || !line || w ? -1 : target > 0 && tree.els[target].metadata?.path === file ? target : cardOf(file, target > 0 ? target : inside)
     if (readCard > 0) void openCode(readCard, line, null, false, true)
@@ -1976,10 +1980,12 @@ async function main() {
       return { at: null, in: common[0] ?? null }
     }
     // Out of Requests: a file as itself; an endpoint, or a card of one with no file (its response), as its handler's file.
+    // A card outside every endpoint with no file (a request's caller, the stop current on its route) crosses as the same part there.
     const fromRequests = (): PlaceWords => {
       const r = subject > 0 ? requestOf(subject) : -1
       const ep = r > 0 ? surface.api?.endpoints.find(x => x.id === tree.els[r].id) : null
-      return { at: null, file: file ?? ep?.handler?.path ?? null, req }
+      const part = subject > 0 && v.selected === tree.els[subject].id && r <= 0 && !file && archEls().some(e => e.id === tree.els[subject].id) ? tree.els[subject].id : null
+      return part ? { at: part, req } : { at: null, file: file ?? ep?.handler?.path ?? null, req }
     }
     // Within this view (Architecture's other layout) the code being read comes along too.
     // The reader as it is now, not the address, which a close a moment ago has not caught up with.
@@ -2034,10 +2040,11 @@ async function main() {
     let anchor = renderer.selected > 0 ? renderer.selected : renderer.pick(cam.w / 2, cam.h / 2)
     while (anchor > 0 && !next.byId.has(tree.els[anchor].id)) anchor = tree.parent[anchor]
     // A card asked for that this version no longer has: the nearest part holding it that it still has.
-    if (intent.kind === 'card') {
-      let a = tree.byId.get(intent.id) ?? -1
+    if (intent.kind === 'card' || intent.kind === 'rest') {
+      const was = tree.byId.get(intent.id) ?? -1
+      let a = was
       while (a > 0 && !next.byId.has(tree.els[a].id)) a = tree.parent[a]
-      intent = a > 0 ? { kind: 'card', id: tree.els[a].id } : a === 0 ? { kind: 'whole' } : { kind: 'free' }
+      intent = a > 0 ? { kind: a === was ? intent.kind : 'card', id: tree.els[a].id } : a === 0 ? { kind: 'whole' } : { kind: 'free' }
     }
     // Cards framed together: those this version still has, framed together; none, and the camera is the reader's.
     if (intent.kind === 'cards') {
