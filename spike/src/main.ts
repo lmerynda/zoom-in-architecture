@@ -1006,6 +1006,35 @@ async function main() {
     }
     wire.open(s, t, rels)
   }
+  /**
+   * An open wire owns its frame as the reader owns its room: no Tab stop sits under it. Each control
+   * outside the wire whose middle hit-tests into the wire (Fit and the zoom buttons under its footer at
+   * 200%, the map's canvas under its body) leaves the Tab order while the wire stands, and is hidden
+   * (index.html) unless it is the map itself; folding the wire gives each its own tabindex back.
+   * Measured again whenever the wire is drawn, moved, resized or starts to fold.
+   */
+  const UNDER = 'data-under-wire'
+  const underWire = () => {
+    for (const e of document.querySelectorAll<HTMLElement>(`[${UNDER}]`)) {
+      const was = e.getAttribute(UNDER)!
+      if (was === '') e.removeAttribute('tabindex'); else e.setAttribute('tabindex', was)
+      e.removeAttribute(UNDER)
+    }
+    if (!wire.isOpen || wire.root.classList.contains('closing')) return
+    for (const e of document.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, summary, [tabindex]')) {
+      if (e.tabIndex < 0 || wire.root.contains(e) || !e.checkVisibility()) continue
+      const r = e.getBoundingClientRect()
+      if (!r.width || !r.height) continue
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      if (!hit || !wire.root.contains(hit)) continue
+      e.setAttribute(UNDER, e.getAttribute('tabindex') ?? '')
+      e.tabIndex = -1
+    }
+  }
+  let underFrame = 0
+  const measureUnder = () => { cancelAnimationFrame(underFrame); underFrame = requestAnimationFrame(underWire) }
+  new MutationObserver(measureUnder).observe(wire.root, { childList: true, attributes: true, attributeFilter: ['hidden', 'style', 'class'] })
+  addEventListener('resize', measureUnder)
   /** A place's followed arrow, set back: the arrow in the panel and its wire, or folded up when the place has none. */
   const restoreWire = (w: WireState | null) => {
     if (!w) return wire.close(false)

@@ -884,6 +884,40 @@ try {
   }
   await page.setViewport({ width: 1440, height: 900 })
 
+  // With a wire open, and with the reader open over it, every Tab stop is what shows where it stands:
+  // its centre hit-tests to itself, never to the wire's footer over the zoom buttons or the map under it.
+  const tabStops = async n => {
+    const bad = [], seen = new Set()
+    for (let k = 0; k < n; k++) {
+      await page.keyboard.press('Tab'); await sleep(30)
+      const f = await page.evaluate(() => {
+        const e = document.activeElement
+        if (!e || e === document.body) return null
+        const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, h = document.elementFromPoint(x, y)
+        const name = n => n ? `${n.tagName.toLowerCase()}.${String(n.className?.baseVal ?? n.className).split(' ')[0]} ${(n.getAttribute('aria-label') || n.textContent || '').trim().slice(0, 24)}` : 'nothing'
+        return { me: name(e), hit: name(h), ok: !!h && (h === e || e.contains(h)) }
+      })
+      if (!f) continue
+      seen.add(f.me)
+      if (!f.ok) bad.push(f)
+    }
+    return { stops: seen.size, bad }
+  }
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&in=viewer&lens=changed&wire=viewer.controls~viewer.investigations&call=viewer.controls.install~viewer.investigations.rank~code')
+    await sleep(1500)
+    const wired = await tabStops(60)
+    await shot(`tab-under-wire-${label.replace('%', '')}`)
+    check(`at ${label} with a wire open every Tab stop hit-tests to itself (none under the wire)`, wired.stops > 3 && wired.bad.length === 0, JSON.stringify(wired))
+    await page.evaluate(() => document.querySelector('.wire .w-read:not([hidden])').click())
+    await sleep(1500)
+    const read = await tabStops(40)
+    check(`at ${label} with the reader open over the wire every Tab stop hit-tests to itself`, read.stops > 2 && read.bad.length === 0, JSON.stringify(read))
+    await page.keyboard.press('Escape'); await sleep(600)
+  }
+  await page.setViewport({ width: 1440, height: 900 })
+
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {
   await browser.close()

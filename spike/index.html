@@ -538,6 +538,8 @@
       .reader { right: 12px !important; }
     }
     @media (max-width: 899px) { .reader { right: 0 !important; } }
+    /* An open wire owns its frame the same way: a control whose middle it covers (Fit and the zoom buttons under its footer) is hidden while it stands (main.ts underWire); the map under it only leaves the Tab order. */
+    [data-under-wire]:not(canvas) { visibility: hidden; }
     .reader-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
     .reader-names { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
     .reader-title { font-weight: 650; color: var(--text); font-size: 15px; white-space: nowrap; }
