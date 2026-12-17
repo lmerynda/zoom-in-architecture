@@ -21,8 +21,12 @@ export interface Route {
 /** How a unit of a strand's evidence stands: a matched pair, the one line on each end (routes unread), one line no line on the other end answers, or one end of a strand that cites only that end. */
 export type How = 'route' | 'only' | 'unmatched' | 'end'
 
-/** One selectable unit of a strand's evidence: an index into its near and far cited lines (null: none on that end), and how they correspond. */
-export interface Unit { near: number | null; far: number | null; how: How }
+/**
+ * One selectable unit of a strand's evidence: an index into its near and far cited lines (null: none
+ * on that end), and how they correspond; `under`, the class-level mapping a handler's line is read
+ * under (routesOf), on its side.
+ */
+export interface Unit { near: number | null; far: number | null; how: How; under?: { side: 'near' | 'far'; at: number } }
 
 const MIME = /^(application|text|image|audio|video|multipart|font)\/[\w.+-]+$/i
 const EXT = /\.[\p{L}\p{N}]{1,8}$/u
@@ -91,11 +95,26 @@ const HANDLER = /^\s*@|\[(?:Http\w+|Route)\b|\.(?:use|get|post|put|delete|patch|
 const VERB = /\b(?:axios|requests|httpx|https?|got|ky|superagent|session|client|\$http)\s*\.\s*(get|post|put|delete|patch|head|options)\s*\(/i
 /** A client's own request helper called bare with a path, `post("/kingdom/build", b)`: never a method (`.get`) or decorator (`@get`). */
 const HELPER = /(?<![\w.@$])(get|post|put|delete|patch)\s*\(\s*['"`]/i
+/**
+ * A framework's mapping written as an annotation or attribute (Spring's @GetMapping, JAX-RS @Path,
+ * NestJS @Get and @Controller, ASP.NET [HttpGet] and [Route]): its path may be relative, under its
+ * class's mapping (`@Get(':id')`, `[HttpGet("{id}")]`), or absent (`@GetMapping()`).
+ */
+const ANNOTATED = /^\s*(?:@(?:\w+Mapping|Path|Get|Post|Put|Delete|Patch|Head|Options|All|Controller)\b|\[(?:Http(?:Get|Post|Put|Delete|Patch|Head|Options)|Route)\b)/
+/** A mapping that can stand on a class, naming the prefix its methods' mappings sit under: no method of its own. */
+const PREFIX = /^\s*(?:@RequestMapping\b(?![^)]*\bmethod\s*=)|@Path\b|@Controller\s*\(|\[Route\b)/
 
 /** What a cited line names, read from its text (its first line); null when it names no path. */
 export function routeOf(code: string): Route | null {
   const line = code.split('\n')[0]
   const lits = literals(line)
+  if (ANNOTATED.test(line)) {
+    // An annotation's path is a piece (relative to its class's) or none at all: from the root either way.
+    // One that names neither (a bare `@Controller`) is no route.
+    const path = lits.map(l => asPath(l.s, true)).find(x => x != null), method = handlerVerb(line)
+    if (!path && !method) return null
+    return { method, segs: path?.segs ?? [], rooted: true, mount: false, role: 'handler' }
+  }
   const first = lits.findIndex(l => asPath(l.s) != null)
   if (first < 0) return null
   const { segs, rooted } = asPath(lits[first].s)!
@@ -108,11 +127,61 @@ export function routeOf(code: string): Route | null {
   const role = CALL.test(line) ? 'call' : HANDLER.test(line) ? 'handler' : HELPER.test(line) ? 'call' : null
   const verb = role === 'call'
     ? /\bmethod\s*[:=]\s*['"](\w+)['"]/i.exec(line)?.[1] ?? VERB.exec(line)?.[1] ?? HELPER.exec(line)?.[1]
-    : role === 'handler'
-      ? /@(Get|Post|Put|Delete|Patch)Mapping\b/.exec(line)?.[1] ?? /\[Http(Get|Post|Put|Delete|Patch)\b/.exec(line)?.[1] ?? /\.Map(Get|Post|Put|Delete|Patch)\s*\(/.exec(line)?.[1]
-        ?? /\.(get|post|put|delete|patch|head|options)\s*\(/i.exec(line)?.[1] ?? /\bmethods\s*=\s*\[\s*['"](\w+)/i.exec(line)?.[1]
-      : undefined
+    : role === 'handler' ? handlerVerb(line) : undefined
   return { method: verb ? verb.toUpperCase() : null, segs, rooted, mount: role === 'handler' && /\.(?:use|mount)\s*\(/.test(line), role }
+}
+
+/** The method a handler's line serves, upper case, where it names one. */
+function handlerVerb(line: string): string | null {
+  const v = /@(Get|Post|Put|Delete|Patch)Mapping\b/.exec(line)?.[1] ?? /\[Http(Get|Post|Put|Delete|Patch|Head|Options)\b/.exec(line)?.[1] ?? /\.Map(Get|Post|Put|Delete|Patch)\s*\(/.exec(line)?.[1]
+    ?? /\bRequestMethod\.(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\b/.exec(line)?.[1] ?? /^\s*@(Get|Post|Put|Delete|Patch|Head|Options)\s*\(/.exec(line)?.[1]
+    ?? /\.(get|post|put|delete|patch|head|options)\s*\(/i.exec(line)?.[1] ?? /\bmethods\s*=\s*\[\s*['"](\w+)/i.exec(line)?.[1]
+  return v ? v.toUpperCase() : null
+}
+
+/** A cited line as pairing reads it: its file, its number and its text. */
+export interface Cited { path: string; line: number; code?: string | null }
+
+/**
+ * Each cited line's route (routeOf), a handler's mapping read whole: under the class-level mapping
+ * its file cites above it (`@RequestMapping("/kingdom")` on the class, then `@GetMapping()` on the
+ * method, is GET /kingdom), the first such mapping of the file. `under`: the index of the class
+ * line a line's route was read under, null for none. A class line some mapping is read under is
+ * part of that route, not a route of its own to pair.
+ */
+export function routesOf(cites: readonly Cited[]): { routes: (Route | null)[]; under: (number | null)[] } {
+  const routes = cites.map(c => routeOf(c.code ?? '')), under: (number | null)[] = cites.map(() => null)
+  const lineOf = (c: Cited) => (c.code ?? '').split('\n')[0]
+  // Per file, its class mapping: the first cited line there that can stand on a class.
+  const prefix = new Map<string, number>()
+  cites.forEach((c, j) => {
+    if (!routes[j] || !PREFIX.test(lineOf(c))) return
+    const k = prefix.get(c.path)
+    if (k == null || c.line < cites[k].line) prefix.set(c.path, j)
+  })
+  const own = routes.slice()
+  cites.forEach((c, j) => {
+    const k = prefix.get(c.path), r = own[j]
+    if (k == null || k === j || !r || r.role !== 'handler' || r.mount || !ANNOTATED.test(lineOf(c)) || c.line <= cites[k].line) return
+    routes[j] = { ...r, segs: [...own[k]!.segs, ...r.segs], rooted: true }
+    under[j] = k
+  })
+  // A class mapping is read from the root, whatever its spelling (`[Route("api/orders")]`).
+  for (const k of new Set(under)) if (k != null) routes[k] = { ...routes[k]!, rooted: true }
+  return { routes, under }
+}
+
+/** A strand's cited lines as units (pairUp), each handler's mapping read whole (routesOf), its class line its context. */
+export function pairCites(near: readonly Cited[], far: readonly Cited[]): Unit[] {
+  const a = routesOf(near), b = routesOf(far)
+  const ctx = { near: new Set(a.under.filter(k => k != null)), far: new Set(b.under.filter(k => k != null)) }
+  const units = pairUp(a.routes, b.routes, ctx)
+  for (const u of units) {
+    const f = u.far == null ? null : b.under[u.far], n = u.near == null ? null : a.under[u.near]
+    if (f != null) u.under = { side: 'far', at: f }
+    else if (n != null) u.under = { side: 'near', at: n }
+  }
+  return units
 }
 
 /** A route in words: its method where known, then its path, each parameter as `*`. */
@@ -160,12 +229,14 @@ export function routeScore(a: Route, b: Route): number {
  * The one line on each end, a route unread on either, is the link's own claim: one unit, `only`.
  * An end that cites nothing leaves the other's lines as units of that end alone.
  */
-export function pairUp(near: (Route | null)[], far: (Route | null)[]): Unit[] {
+export function pairUp(near: (Route | null)[], far: (Route | null)[], context: { near?: ReadonlySet<number>; far?: ReadonlySet<number> } = {}): Unit[] {
+  const skip = { near: context.near ?? new Set<number>(), far: context.far ?? new Set<number>() }
   if (!near.length || !far.length) {
     const side = near.length ? 'near' : 'far', n = Math.max(near.length, far.length)
-    return n ? Array.from({ length: n }, (_, j) => ({ near: side === 'near' ? j : null, far: side === 'far' ? j : null, how: 'end' as How })) : [{ near: null, far: null, how: 'end' }]
+    const ends = Array.from({ length: n }, (_, j) => j).filter(j => !skip[side].has(j))
+    return ends.length ? ends.map(j => ({ near: side === 'near' ? j : null, far: side === 'far' ? j : null, how: 'end' as How })) : [{ near: null, far: null, how: 'end' }]
   }
-  const score = near.map(a => far.map(b => (a && b ? routeScore(a, b) : 0)))
+  const score = near.map((a, i) => far.map((b, j) => (a && b && !skip.near.has(i) && !skip.far.has(j) ? routeScore(a, b) : 0)))
   const bestNear = score.map(row => Math.max(...row))
   const bestFar = far.map((_, j) => Math.max(...score.map(row => row[j])))
   const out: Unit[] = []
@@ -175,8 +246,8 @@ export function pairUp(near: (Route | null)[], far: (Route | null)[]): Unit[] {
     if (s > 0 && (s === bestNear[i] || s === bestFar[j])) { out.push({ near: i, far: j, how: 'route' }); used.near.add(i); used.far.add(j) }
   }))
   if (!out.length && near.length === 1 && far.length === 1 && (!near[0] || !far[0])) return [{ near: 0, far: 0, how: 'only' }]
-  near.forEach((_, i) => { if (!used.near.has(i)) out.push({ near: i, far: null, how: 'unmatched' }) })
-  far.forEach((_, j) => { if (!used.far.has(j)) out.push({ near: null, far: j, how: 'unmatched' }) })
+  near.forEach((_, i) => { if (!used.near.has(i) && !skip.near.has(i)) out.push({ near: i, far: null, how: 'unmatched' }) })
+  far.forEach((_, j) => { if (!used.far.has(j) && !skip.far.has(j)) out.push({ near: null, far: j, how: 'unmatched' }) })
   return out
 }
 

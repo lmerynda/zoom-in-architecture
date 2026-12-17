@@ -548,6 +548,25 @@ try {
   check('a trace-only call says tests observed the store activity and the map has no source location, never that the other end’s line makes it', traced.code.length === 2 && /Tests observed/.test(traced.code[1]) && /no source location/.test(traced.code[1]) && !traced.code.some(t => /other end’s line/.test(t)) && !traced.firm, JSON.stringify(traced))
   await shot('13-trace-only')
 
+  // The seventh review's 3.1 and 3.3: the dev tools' client call (`this.post(...)`, in a file no card of
+  // the Requests view shows) is on the caller's side, and a Spring handler's route, split between the
+  // class's @RequestMapping and the method's mapping, is one route: a single pair, the class line its context.
+  for (const [q, near, far] of [
+    ['in=backend.kingdom.e2&wire=devtools~backend.kingdom.e2.s1&call=devtools~backend.kingdom.e2.s1~runtime', 'acceptance/src/api/client.ts:219', 'POST /kingdom/build'],
+    ['in=backend.kingdom.e1&wire=browser~backend.kingdom.e1.s1&call=browser~backend.kingdom.e1.s1~runtime', 'browser/src/api/endpoints.ts:83', 'GET /kingdom'],
+  ]) {
+    await open(`model=knights-of-darkness&view=requests&${q}`)
+    await page.waitForFunction(() => document.querySelector('.wire .w-match'), { timeout: 15000 }).catch(() => {})
+    await sleep(600)
+    const got = await page.evaluate(() => ({
+      near: document.querySelector('.wire .w-near .w-where')?.textContent, far: document.querySelector('.wire .w-far .w-where')?.textContent,
+      under: document.querySelector('.wire .w-far .w-under')?.textContent ?? null, match: document.querySelector('.wire .w-match')?.textContent, pairs: !!document.querySelector('.wire .w-cites'),
+    }))
+    check(`Knights ${far}: the caller's own line ${near} faces the method's mapping, read under the class's @RequestMapping as one matched route, one pair`,
+      got.near === near && /KingdomController\.java:(45|59)$/.test(got.far ?? '') && /^under line 34: @RequestMapping\("\/kingdom"\)$/.test(got.under ?? '') && got.match === `Matched · ${far}` && !got.pairs, JSON.stringify(got))
+  }
+  await shot('13-class-mapping')
+
   // A use's far end is the declaration of the name its selected caller line uses; where no one name is
   // established, a related file with the names to choose from, and no line-to-line wire.
   const settled = () => page.waitForFunction(() => { const f = document.querySelector('.wire .w-far .w-code, .wire .w-far .w-chooser'); return document.querySelector('.wire .w-near .w-at') && f && !/^Finding/.test(f.textContent) }, { timeout: 15000 }).then(() => sleep(400)).catch(() => {})

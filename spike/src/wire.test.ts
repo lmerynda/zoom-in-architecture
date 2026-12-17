@@ -518,6 +518,48 @@ describe('a runtime strand steps through matched pairs', () => {
   })
 })
 
+describe('a request into an endpoint, from a caller drawn as one card (the Requests view)', () => {
+  // As Knights of Darkness's Requests model has it: the dev tools are one card with no files, the
+  // endpoint's first step is its controller, and the link cites the client's calls and the controller's mappings.
+  const CTRL = 'backend/web/kingdom/KingdomController.java', CLIENT = 'acceptance/src/api/client.ts'
+  const ev = (path: string, line: number, code: string) => ({ at: `${path}:${line}`, line, code })
+  const evidence = [
+    ev(CLIENT, 198, 'return this.get("/kingdom");'), ev(CLIENT, 219, 'return this.post("/kingdom/build", buildings);'),
+    ev(CTRL, 34, '@RequestMapping("/kingdom")'), ev(CTRL, 45, '@GetMapping()'), ev(CTRL, 59, '@PostMapping("/build")'),
+  ]
+  const endpoint = (k: number, method: string, route: string, line: number) => [
+    el(`backend.kingdom.e${k}`, 'backend.kingdom', { title: `${method} ${route}`, metadata: { method, route } }),
+    el(`backend.kingdom.e${k}.s1`, `backend.kingdom.e${k}`, { title: '1 · handler()', kind: 'code', metadata: { path: CTRL, role: 'step', step: '1', marks: `${line}:route 34:route` } }),
+  ]
+  const t = new Tree({
+    name: 'r',
+    elements: [el('devtools', null, { kind: 'system' }), el('backend', null), el('backend.kingdom', 'backend', { title: '/kingdom' }), ...endpoint(1, 'GET', '/kingdom', 45), ...endpoint(2, 'POST', '/kingdom/build', 59)],
+    relations: [
+      { source: 'devtools', target: 'backend.kingdom.e1.s1', title: 'plays kingdoms', kind: 'runtime', via: 'HTTP', evidence },
+      { source: 'devtools', target: 'backend.kingdom.e2.s1', title: 'plays kingdoms', kind: 'runtime', via: 'HTTP', evidence },
+    ],
+  })
+  const into = (k: number) => strands(t, t.byId.get('devtools')!, t.byId.get(`backend.kingdom.e${k}.s1`)!, [k - 1])[0]
+  const at = (cs: { path: string; line: number }[]) => cs.map(c => `${c.path.split('/').pop()}:${c.line}`)
+
+  it('shows the client’s call on the caller’s end, whatever its receiver, and the controller’s mappings on the endpoint’s', () => {
+    const build = into(2)
+    expect(at(build.near)).toEqual(['client.ts:219'])
+    expect(at(build.far)).toEqual(['KingdomController.java:59', 'KingdomController.java:34'])
+  })
+
+  it('pairs the call with the method’s mapping read under its class mapping, one route: the class line is context, never unmatched', () => {
+    for (const [k, words] of [[1, 'Matched · GET /kingdom'], [2, 'Matched · POST /kingdom/build']] as const) {
+      const x = into(k)
+      expect(x.units).toHaveLength(1)
+      const u = x.units[0]
+      expect([x.near[u.near!].line, x.far[u.far!].line, u.under && x[u.under.side][u.under.at].line]).toEqual([k === 1 ? 198 : 219, k === 1 ? 45 : 59, 34])
+      expect(unitWords(x, u).said).toBe(words)
+    }
+    expect(unitWords(into(1), into(1).units[0]).full).toBe('The request and the handler both name GET /kingdom: the handler’s mapping under its class’s, @RequestMapping("/kingdom") (line 34)')
+  })
+})
+
 describe('strand words', () => {
   // Between one pair: two calls made for different reasons, a use in code, and twelve twins (one title, one kind).
   const rel = (source: string, target: string, title: string, kind: 'code' | 'runtime' = 'runtime') => ({ source, target, title, kind, ...(kind === 'runtime' ? { evidence: [{ at: `${source}.ts:1`, line: 1, code: "call()" }] } : {}) })

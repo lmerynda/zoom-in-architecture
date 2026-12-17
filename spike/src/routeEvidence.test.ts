@@ -23,9 +23,16 @@ const ep = (method: string, route: string, line = 0): EndpointRoute => ({ method
 const lines = (cs: { at: string }[]) => cs.map(c => c.at.replace(/^.*\//, ''))
 
 describe("an endpoint's own evidence", () => {
-  it('is its own call and its own mapping, mapping first, nothing about the other routes', () => {
-    expect(lines(endpointEvidence(shared, ep('POST', '/kingdom/build', 59), ALL))).toEqual(['KingdomController.java:59', 'endpoints.ts:86'])
-    expect(lines(endpointEvidence(shared, ep('POST', '/kingdom/build-special-building', 114), ALL))).toEqual(['KingdomController.java:114', 'endpoints.ts:95'])
+  it('is its own call and its own mapping, mapping first, then the class mapping its path sits under; nothing about the other routes', () => {
+    expect(lines(endpointEvidence(shared, ep('POST', '/kingdom/build', 59), ALL))).toEqual(['KingdomController.java:59', 'endpoints.ts:86', 'KingdomController.java:34'])
+    expect(lines(endpointEvidence(shared, ep('POST', '/kingdom/build-special-building', 114), ALL))).toEqual(['KingdomController.java:114', 'endpoints.ts:95', 'KingdomController.java:34'])
+  })
+
+  it('keeps a prefix only as the handler file\'s mapping above the handler: not a client\'s path that only starts the route, nor one below the handler or with no handler known', () => {
+    const more = [...shared, cite(CLIENT, 120, 'list: () => load("/kingdom"),'), cite(CTRL, 300, '@RequestMapping("/kingdom")')]
+    expect(lines(endpointEvidence(more, ep('POST', '/kingdom/build', 59), ALL))).toEqual(['KingdomController.java:59', 'endpoints.ts:86', 'KingdomController.java:34'])
+    expect(lines(endpointEvidence(shared, ep('POST', '/kingdom/build', 0), ALL))).toEqual(['endpoints.ts:86', 'KingdomController.java:59'])
+    expect(lines(endpointEvidence([cite(CTRL, 34, '@RequestMapping(value = "/kingdom", method = RequestMethod.GET)'), cite(CTRL, 59, '@PostMapping("/build")')], ep('POST', '/kingdom/build', 59), ALL))).toEqual(['KingdomController.java:59'])
   })
 
   it('tells methods apart on one path: a GET line is no POST endpoint’s evidence', () => {
@@ -97,11 +104,11 @@ describe('a request relation in the Requests view', () => {
     ],
   } as unknown as ModelJson
 
-  it("offers each endpoint only its own call and handler mapping, the mapping by the step's route mark", () => {
+  it("offers each endpoint only its own call and handler mapping, the mapping by the step's route mark, and the class mapping its route sits under", () => {
     const t = new Tree(model)
     expect(t.relEvidence.map(ev => lines(ev ?? []))).toEqual([
       ['KingdomController.java:45', 'endpoints.ts:83', 'KingdomController.java:34'],
-      ['KingdomController.java:59', 'endpoints.ts:86'],
+      ['KingdomController.java:59', 'endpoints.ts:86', 'KingdomController.java:34'],
     ])
   })
 })

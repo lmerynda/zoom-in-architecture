@@ -10,7 +10,7 @@ import { buildGraph } from './graph.mjs'
 import { buildRequests } from './requests.mjs'
 import { declaredTypes, markCallers, markObserved } from './observed.mjs'
 import { isName } from './store.mjs'
-import { pairUp, routeOf, routeWords } from '../src/pairs.ts'
+import { pairCites, routeOf, routesOf, routeWords } from '../src/pairs.ts'
 
 /** Node kinds a map may use, and how the viewer draws them. */
 export const KINDS = {
@@ -243,7 +243,7 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
       proof.push({ at: String(ev), line: from, code: snippet(text.slice(from - 1, to)) })
       // Its end, as the viewer splits it: a file at one end of the link is that end's; elsewhere a request is the caller's, anything else what answers it.
       const route = routeOf(text[from - 1])
-      ends[atEnd(l.from, m[1]) ? 'near' : atEnd(l.to, m[1]) ? 'far' : route?.role === 'call' ? 'near' : 'far'].push({ ev: String(ev), route })
+      ends[atEnd(l.from, m[1]) ? 'near' : atEnd(l.to, m[1]) ? 'far' : route?.role === 'call' ? 'near' : 'far'].push({ ev: String(ev), route, path: m[1], line: from, code: text[from - 1] })
       // In application code, evidence should land on a route, call, store, schedule or socket,
       // in a file at one end of the link (config and other non-code files can back any link).
       const hints = app.get(m[1])?.hints
@@ -266,11 +266,13 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
       }
     }
     // A request whose route no cited handler serves, while the link cites handlers: the viewer shows it unmatched.
+    // A handler's mapping is read whole, under the class mapping its file cites above it (pairs.ts routesOf).
     if (REQUEST.has(l.via) && l.through == null && ends.far.some(e => e.route)) {
-      for (const u of pairUp(ends.near.map(e => e.route), ends.far.map(e => e.route))) {
+      const served = routesOf(ends.far).routes, asked = routesOf(ends.near).routes
+      for (const u of pairCites(ends.near, ends.far)) {
         const req = u.how === 'unmatched' && u.near != null ? ends.near[u.near] : null
         // A line already said to be no request (a process, a store) is not asked for a handler too.
-        if (req?.route && !astray.some(x => x.ev === req.ev)) warnings.push(`link ${l.from} → ${l.to} over ${l.via}: request "${req.ev}" asks for ${routeWords(req.route)}, and no handler the link cites serves it (they serve ${[...new Set(ends.far.filter(e => e.route).map(e => routeWords(e.route)))].join(', ')}); cite the handler of that route`)
+        if (req?.route && !astray.some(x => x.ev === req.ev)) warnings.push(`link ${l.from} → ${l.to} over ${l.via}: request "${req.ev}" asks for ${routeWords(asked[u.near])}, and no handler the link cites serves it (they serve ${[...new Set(served.filter(Boolean).map(routeWords))].join(', ')}); cite the handler of that route`)
       }
     }
     // How it travels. A person using an app is not a protocol, so a link with an actor needs none.

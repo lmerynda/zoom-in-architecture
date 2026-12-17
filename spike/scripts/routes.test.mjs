@@ -215,7 +215,7 @@ describe('buildRequests', () => {
     expect(into('HTTP')).toEqual(['HTTP GET /api/orders 2', 'HTTP live cart 2'])
   })
 
-  it("gives each endpoint a caller's link reaches only that endpoint's lines: its own call, its handler's mapping first", () => {
+  it("gives each endpoint a caller's link reaches only that endpoint's lines: its own call, its handler's mapping first, the class mapping its route sits under", () => {
     const g = fixture('one-link'), ctrl = 'server/src/main/java/shop/OrderApi.java'
     // One link from the client file to the controller cites every call and every mapping.
     const m = {
@@ -230,8 +230,8 @@ describe('buildRequests', () => {
       return req.relations.find(x => x.source === 'web' && x.target.startsWith(`${ep.id}.`)).evidence.map(e => e.at.replace(/^.*\//, ''))
     }
     expect(cited('GET /api/orders')).toEqual(['OrderApi.java:7', 'api.ts:2', 'OrderApi.java:4'])
-    expect(cited('POST /api/orders/{id}/pay')).toEqual(['OrderApi.java:12', 'api.ts:3'])
-    expect(cited('POST /api/orders/{id}/refund')).toEqual(['OrderApi.java:17', 'api.ts:4'])
+    expect(cited('POST /api/orders/{id}/pay')).toEqual(['OrderApi.java:12', 'api.ts:3', 'OrderApi.java:4'])
+    expect(cited('POST /api/orders/{id}/refund')).toEqual(['OrderApi.java:17', 'api.ts:4', 'OrderApi.java:4'])
   })
 
   it('has no Requests view for code without endpoints', () => {
