@@ -281,3 +281,52 @@ export function flight(x0: number, y0: number, w0: number, x1: number, y1: numbe
     },
   }
 }
+
+/** A screen frame: left, top, right, bottom in screen px. */
+export type Frame = [number, number, number, number]
+
+/** The share of a screen rect [x, y, w, h] that stands inside frame f: 0 when wholly outside or empty. */
+export function shareIn(rect: [number, number, number, number], f: Frame): number {
+  const [x, y, w, h] = rect
+  if (w <= 0 || h <= 0) return 0
+  const iw = Math.max(0, Math.min(x + w, f[2]) - Math.max(x, f[0])), ih = Math.max(0, Math.min(y + h, f[3]) - Math.max(y, f[1]))
+  return (iw * ih) / (w * h)
+}
+
+/**
+ * Whether a camera (centre x, y and zoom z on a w × h screen) already shows a relation: each box
+ * (world [x0, y0, x1, y1]) at least `k` inside one of `frames`, and its route (flat x, y pairs)
+ * there too, `margin` px clear of a frame's edges: every bend, and the middle of every stretch, where
+ * its label is drawn. The route's two ends stand on the boxes, which answer for them.
+ */
+export function composed(boxes: number[][], route: number[], frames: Frame[], cam: { x: number; y: number; z: number; w: number; h: number }, k = 0.9, margin = 8): boolean {
+  if (!frames.length) return false
+  const sx = (x: number) => (x - cam.x) * cam.z + cam.w / 2, sy = (y: number) => (y - cam.y) * cam.z + cam.h / 2
+  const inside = (x: number, y: number) => frames.some(f => x >= f[0] + margin && x <= f[2] - margin && y >= f[1] + margin && y <= f[3] - margin)
+  for (const b of boxes) {
+    const r: [number, number, number, number] = [sx(b[0]), sy(b[1]), (b[2] - b[0]) * cam.z, (b[3] - b[1]) * cam.z]
+    if (Math.max(...frames.map(f => shareIn(r, f))) < k) return false
+  }
+  for (let j = 2; j + 3 < route.length; j += 2) if (!inside(sx(route[j]), sy(route[j + 1]))) return false
+  for (let j = 0; j + 3 < route.length; j += 2) if (!inside(sx((route[j] + route[j + 2]) / 2), sy((route[j + 1] + route[j + 3]) / 2))) return false
+  return true
+}
+
+/**
+ * The camera that shows a composition whole: every box (world [x0, y0, x1, y1]) and every point of
+ * `points` (a route, flat x, y pairs) inside frame f of a w × h screen, `margin` px clear of its
+ * edges, centred in it, and no closer than `most`. It never overflows the frame: a composition that
+ * fits only further out than `least` (where its cards stop being drawn as themselves, their
+ * containers closed) says by how much in `hold`, the factor the containers holding the cards open
+ * sooner by while it is the view's subject (render.ts hold), so they are still drawn there, named.
+ * Returns the world point at the screen's centre, the zoom (camera x, y, z) and that hold (1: none needed).
+ */
+export function frameAll(boxes: number[][], points: number[], f: Frame, w: number, h: number, most: number, least = 0, margin = 16): { x: number; y: number; z: number; hold: number } {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (const b of boxes) { x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]) }
+  for (let j = 0; j + 1 < points.length; j += 2) { x0 = Math.min(x0, points[j]); y0 = Math.min(y0, points[j + 1]); x1 = Math.max(x1, points[j]); y1 = Math.max(y1, points[j + 1]) }
+  const fw = Math.max(1, f[2] - f[0] - 2 * margin), fh = Math.max(1, f[3] - f[1] - 2 * margin)
+  const z = Math.min(Math.max(most, least), fw / Math.max(1e-9, x1 - x0), fh / Math.max(1e-9, y1 - y0))
+  // The composition's centre at the frame's centre, which is off the screen's where panels take a side.
+  return { x: (x0 + x1) / 2 - ((f[0] + f[2]) / 2 - w / 2) / z, y: (y0 + y1) / 2 - ((f[1] + f[3]) / 2 - h / 2) / z, z, hold: Math.max(1, least / z) }
+}

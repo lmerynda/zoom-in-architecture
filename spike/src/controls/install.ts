@@ -2,6 +2,7 @@ import type { Application } from 'pixi.js'
 import type { Camera } from '../camera'
 import type { CodeView } from '../code'
 import { importance, rankKey, ranks, type World } from '../layout'
+import { leafRest, restsAtLeaf } from '../leaf'
 import type { Lens, LensName } from '../lens'
 import type { Minimap } from '../minimap'
 import type { Tree } from '../model'
@@ -11,7 +12,7 @@ import { endpointOf, type Api, type ApiFilter } from '../endpoints'
 import type { Renderer } from '../render'
 import type { Places } from '../places'
 import { rival } from '../rank'
-import { same, type ProblemPlace, type View } from './logic'
+import { same, sameWire, type ProblemPlace, type RankPlace, type ReadPlace, type View } from './logic'
 import { Help, Menu, Palette, Toast, Tooltip, type Command } from './ui'
 import type { WireState } from '../wire'
 
@@ -31,6 +32,8 @@ export interface Ctx {
   select: (i: number) => void
   /** Flight to cards framed together in the screen's free frame, each drawn as itself (no history). */
   frameCards: (nodes: number[]) => void
+  /** Cards shown together as a folded wire shows a relation: left where they are when the map shows them, the route and its label too, else framed together (frameCards); either way the camera's subject. */
+  showCards: (nodes: number[]) => void
   /** The screen's free frames, as [left, top, right, bottom]: what the bar, the panels and the minimap leave. */
   freeFrames: () => [number, number, number, number][]
   /** Flight to an element, framing it (no history; use `go`). */
@@ -58,10 +61,24 @@ export interface Ctx {
   /** The problem open in the panel, for the place; and opening it again from a place (null leaves the panel as the selection drew it). */
   problemState: () => ProblemPlace | null
   restoreProblem: (p: ProblemPlace | null) => void
+  /** The selected card's Why or comparison, for the place; and setting it back from a place (history: the camera is the entry's). */
+  rankState: () => RankPlace | null
+  restoreRank: (r: RankPlace | null) => void
   /** Moves keyboard focus to the panel's heading. */
   focusPanel: () => void
+  /** Of a followed request's several callers, the one followed, for the place; and setting it back (null: the first). */
+  callerState: () => string | null
+  restoreCaller: (id: string | null) => void
+  /** In Requests, the request followed (its endpoint's id), for the place; and following it again from a place (null: as it stands). */
+  requestState: () => string | null
+  restoreRequest: (id: string | null) => void
+  /** The file open in the reader, for the place; and opening or closing it from a place (history), recording nothing. */
+  readState: () => ReadPlace | null
+  restoreRead: (r: ReadPlace | null) => void
   /** Closes the top layer the page holds over the map (the code reader); false when there is none. */
   closeTop: () => boolean
+  /** Puts the reader away for a place gone to from over it (search), the place left keeping it: Back reads it again. */
+  readerAway: () => void
   /** Esc with nothing else open: leaves the investigation on the journey bar. */
   leaveJourney: () => boolean
   now: () => number
@@ -97,7 +114,7 @@ export function installControls(c: Ctx) {
 
   const view = (): View => {
     const path = renderer.breadcrumb(), here = path[path.length - 1] ?? 0
-    return { x: cam.x, y: cam.y, z: cam.z, selected: renderer.selected > 0 ? tree.els[renderer.selected].id : null, here: here > 0 ? tree.els[here].id : null, wire: c.wireState(), problem: c.problemState() }
+    return { x: cam.x, y: cam.y, z: cam.z, selected: renderer.selected > 0 ? tree.els[renderer.selected].id : null, here: here > 0 ? tree.els[here].id : null, wire: c.wireState(), problem: c.problemState(), rank: c.rankState(), read: c.readState(), caller: c.callerState(), req: c.requestState() }
   }
   /**
    * Moving by hand (wheel, drag, arrow keys) is a trip too: where it started is recorded once the
@@ -135,10 +152,18 @@ export function installControls(c: Ctx) {
   }
   const goView = (v: View) => {
     cam.flyTo(v.x - cam.w / v.z / 2, v.y - cam.h / v.z / 2, cam.w / v.z, cam.h / v.z, c.now(), 1)
-    c.select(v.selected ? tree.byId.get(v.selected) ?? -1 : -1)
+    // Selecting puts a followed wire down: kept as it stands when the place goes back to the same selection and the same wire (Back off the reader over it).
+    const was = view()
+    if (was.selected !== v.selected || !was.wire || !sameWire(was.wire, v.wire)) c.select(v.selected ? tree.byId.get(v.selected) ?? -1 : -1)
     // An arrow followed there comes back with its call open; one followed here and not there folds up.
     c.restoreWire(v.wire ?? null)
     c.restoreProblem(v.problem ?? null)
+    c.restoreRank(v.rank ?? null)
+    // A file read there opens again over it, where it was left; one read here and not there closes.
+    c.restoreRead(v.read ?? null)
+    // The request followed there comes back with it: a caller's stop lies outside every endpoint, so its selection alone does not name it.
+    c.restoreRequest(v.req ?? null)
+    c.restoreCaller(v.caller ?? null)
   }
   const back = () => { settle(true); if (!c.places.back()) toast.show('No earlier place') }
   const forward = () => c.places.forward()
@@ -193,21 +218,29 @@ export function installControls(c: Ctx) {
 
   // --- Stepping through the details panel's rows without losing the selection.
   let cycle: { dir: 'out' | 'in'; list: number[]; k: number } | null = null
+  /**
+   * Where stepping began: the place and camera before the first ] or [. Stepping only looks (it
+   * records no place), so Enter going to the card stepped to leaves from here, and Back from there
+   * returns here, not to the framing the steps passed through on the way.
+   */
+  let stepFrom: View | null = null
   const cycleTarget = (dir: 'out' | 'in', step: number) => {
     const sel = renderer.selected
     if (sel <= 0) return toast.show('Select a card first: ] and [ step through what it uses and what uses it')
     const rows = c.rows(), list = dir === 'out' ? rows.uses : rows.usedBy
     if (!list.length) return toast.show(dir === 'out' ? `${tree.els[sel].title} uses nothing on this map` : `Nothing on this map uses ${tree.els[sel].title}`)
+    if (renderer.target <= 0) { settle(true); stepFrom = view() }
     cycle = cycle && cycle.dir === dir && cycle.list.join() === list.join() ? cycle : { dir, list, k: -1 }
     cycle.k = (cycle.k + step + list.length) % list.length
     const n = list[cycle.k]
     renderer.target = n
     rows.mark(dir === 'out' ? 'uses' : 'usedBy', cycle.k)
-    // Both cards already in view: the camera stays, the panel row and the card light up.
-    if (!inView(sel) || !inView(n)) frame([sel, n])
+    // Shown as a folded wire shows a relation: the camera stays when both cards, named, and the
+    // route between are in the free frame, else they are framed together, clear of the panel and the minimap.
+    c.showCards([sel, n])
     toast.show(`${dir === 'out' ? 'Uses' : 'Used by'} ${cycle.k + 1}/${list.length} · ${tree.els[n].title}`, 'Enter goes there')
   }
-  const clearTarget = () => { if (cycle) c.rows().mark(cycle.dir === 'out' ? 'uses' : 'usedBy', -1); renderer.target = -1; cycle = null }
+  const clearTarget = () => { if (cycle) c.rows().mark(cycle.dir === 'out' ? 'uses' : 'usedBy', -1); renderer.target = -1; cycle = null; stepFrom = null }
 
   // --- Search.
   const commands = (): Command[] => [
@@ -236,6 +269,8 @@ export function installControls(c: Ctx) {
     endpoint: c.endpoint,
     list: f => { c.list(f ?? {}); requestAnimationFrame(() => c.focusPanel()) },
     listSize: () => c.api()?.endpoints.length ?? 0,
+    here: () => renderer.breadcrumb().at(-1) ?? 0,
+    arrived: () => c.readerAway(),
   })
   document.getElementById('travel')?.addEventListener('click', () => palette.open())
   document.getElementById('help')?.addEventListener('click', () => help.toggle(true))
@@ -260,6 +295,11 @@ export function installControls(c: Ctx) {
     const limit = c.zoomLimit(e.offsetX, e.offsetY)
     cam.zoomAt(e.offsetX, e.offsetY, Math.exp(-d * (intoCode && d < 0 ? 0.0038 : 0.0022)), limit, c.zoomFloor())
     const atLimit = d < 0 && cam.z >= limit * 0.97
+    // A leaf with nothing further to show rests where the wheel stopped on it: a pause in the wheel
+    // centres it in the free frame, its siblings round it (leaf.ts). The leaf under the pointer is
+    // the one, wherever on the screen it is: the wheel's own last turn names it, not the screen centre.
+    unrest()
+    if (atLimit && restsAtLeaf(tree, n)) { restAim = n; resting = setTimeout(restOn, REST_PAUSE) }
     // Past a reading column's end the wheel pushes on toward reading, shown on the caption; a pause lets
     // go. Only a scroll begun at the end pushes: one that zoomed up to it stops there, on the column.
     const offer = c.code.offer()
@@ -276,12 +316,27 @@ export function installControls(c: Ctx) {
     if (atLimit && t - stopSaid > 2500) {
       stopSaid = t
       const file = n > 0 && !tree.children[n].length && tree.els[n].metadata?.path
-      toast.show(file ? `Keep scrolling or press Enter to read ${tree.els[n].title}` : 'Nothing further here: point at a card to go into it', file ? 'Enter' : '')
+      toast.show(file ? `Keep scrolling or press Enter to read ${tree.els[n].title}` : restsAtLeaf(tree, n) ? `${tree.els[n].title} is as far in as this map goes · hold Space to look around` : 'Nothing further here: point at a card to go into it', file ? 'Enter' : restsAtLeaf(tree, n) ? 'Space' : '')
       // Where the panel is a sheet over the map, selecting would cover the code.
       if (file && renderer.selected !== n && innerWidth >= 1100) c.select(n)
     }
   }, { passive: false })
   let stopSaid = 0
+  /** The leaf the wheel last stopped on, to rest on after a pause; 0 once the reader moves on (a drag, a press, a key, a flight). */
+  let restAim = 0, resting = 0
+  const REST_PAUSE = 260
+  const unrest = () => { clearTimeout(resting); restAim = 0 }
+  /** Eases the leaf the wheel stopped on into its resting framing, once the wheel's own zoom has settled. */
+  const restOn = () => {
+    const n = restAim
+    if (n <= 0 || cam.flying) return void (restAim = 0)
+    if (!cam.settled) { resting = setTimeout(restOn, 40); return }
+    restAim = 0
+    const v = leafRest(world.rect.subarray(n * 4, n * 4 + 4), c.freeFrames()[0], cam.w, cam.h)
+    if (Math.abs(v.x - cam.x) * cam.z < 2 && Math.abs(v.y - cam.y) * cam.z < 2 && Math.abs(Math.log(v.z / cam.z)) < 0.01) return
+    const vw = cam.w / v.z, vh = cam.h / v.z
+    cam.flyTo(v.x - vw / 2, v.y - vh / 2, vw, vh, c.now(), 1, 420)
+  }
   /** How far the wheel has pushed past a reading column's end, in wheel px; it reads the file at PUSH. */
   let push = 0, pushed = 0, wheeled = 0, begunAtEnd = false
   const PUSH = 500, PUSH_GAP = 700
@@ -304,8 +359,9 @@ export function installControls(c: Ctx) {
   window.addEventListener('pointerup', lift, true)
   window.addEventListener('pointercancel', lift, true)
   canvas.addEventListener('pointerdown', e => {
-    // Any press ends a flight where it is: the reader has taken over.
+    // Any press ends a flight where it is, and a rest the wheel left pending: the reader has taken over.
     cam.stop()
+    unrest()
     canvas.focus({ preventScroll: true })
     if (e.pointerType === 'touch') {
       touches.set(e.pointerId, at(e))
@@ -333,7 +389,7 @@ export function installControls(c: Ctx) {
     const t = performance.now(), dt = Math.max(1, t - drag.t)
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y
     drag.moved += Math.abs(dx) + Math.abs(dy)
-    if (drag.moved >= 5) moved()
+    if (drag.moved >= 5) { moved(); unrest() }
     cam.panBy(dx, dy)
     drag.vx = drag.vx * 0.6 + (dx / dt) * 0.4
     drag.vy = drag.vy * 0.6 + (dy / dt) * 0.4
@@ -400,6 +456,8 @@ export function installControls(c: Ctx) {
   // --- Keyboard.
   const held = new Set<string>()
   window.addEventListener('keydown', e => {
+    // A key is the reader acting (a modifier alone is not): a rest the wheel left pending is theirs to take over.
+    if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) unrest()
     if (notForMap(e) || help.isOpen) return
     const k = e.key.toLowerCase()
     if ((e.ctrlKey || e.metaKey) && k === 'k') { e.preventDefault(); return palette.open() }
@@ -427,6 +485,9 @@ export function installControls(c: Ctx) {
       // The selection's heading (after a search or a pick in the panel) steps its relations too: the
       // map takes focus, so the Enter that follows goes to the card stepped to.
       const stepping = (k === ']' || k === '[') && renderer.selected > 0 && !control && t.tagName === 'H2'
+      // Enter on it goes into the selection, as on the map: a file found by search opens its code.
+      const entering = k === 'enter' && renderer.selected > 0 && !control && t.tagName === 'H2' && !!t.closest('#details > .d-head') && !c.edgeOpen()
+      if (entering) { e.preventDefault(); return enter(renderer.selected) }
       if (stepping) canvas.focus({ preventScroll: true })
       else if (!problems && (control || !opener)) return
     }
@@ -445,7 +506,16 @@ export function installControls(c: Ctx) {
     if (k === ']') return cycleTarget('out', e.shiftKey ? -1 : 1)
     if (k === '[') return cycleTarget('in', e.shiftKey ? -1 : 1)
     if (k === 'enter') {
-      if (renderer.target > 0) { const n = renderer.target; clearTarget(); return goSelect(n) }
+      if (renderer.target > 0) {
+        const n = renderer.target, from = stepFrom
+        clearTarget()
+        if (!from) return goSelect(n)
+        // Leaves from where stepping began (a hand move since is part of the look, not a place).
+        excursion = null
+        c.places.record(from)
+        c.select(n); c.fit(n); remember(n)
+        return
+      }
       // The caption on the code promises Enter reads the file it names: that file, before the selection.
       const offered = c.code.offer()
       if (offered) return c.read(offered.i)
@@ -463,7 +533,7 @@ export function installControls(c: Ctx) {
     const ay = (held.has('arrowdown') ? 1 : 0) - (held.has('arrowup') ? 1 : 0)
     const az = (held.has('+') || held.has('=') ? 1 : 0) - (held.has('-') ? 1 : 0)
     thrust = ax || ay || az ? Math.min(1, thrust + dt / 350) : 0
-    if (ax || ay || az) { moved(); cam.stop() }
+    if (ax || ay || az) { moved(); unrest(); cam.stop() }
     if (ax || ay) cam.panBy(-ax * 900 * thrust * dt / 1000, -ay * 900 * thrust * dt / 1000)
     if (az) cam.zoomAt(cam.w / 2, cam.h / 2, Math.exp(az * 1.8 * thrust * dt / 1000), c.zoomLimit(cam.w / 2, cam.h / 2), c.zoomFloor())
   }

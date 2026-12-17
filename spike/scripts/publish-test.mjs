@@ -102,13 +102,16 @@ try {
   await sleep(300)
   const view = await page.evaluate(() => { const e = document.getElementById('stage'); return { w: window.__spike.cam.w, h: window.__spike.cam.h, iw: e.clientWidth, ih: e.clientHeight } })
   check('a resized window is drawn in full', view.w === view.iw && view.h === view.ih, JSON.stringify(view))
-  // Flying into a file passes many file cards: every code box left showing holds its file.
+  // Flying into a file passes many file cards: every code surface left showing holds its file, a
+  // miniature (.code) as its picture or text, the reading column (.code-read) as its lines, and the
+  // file flown to is one of them.
   await page.evaluate(() => { const s = window.__spike; s.fly(s.id('server.orders.orderController')) })
   await page.waitForFunction(() => window.__spike.cam.flying, { timeout: 3000 }).catch(() => {})
   await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 10000 })
   await sleep(1500)
-  const boxes = await page.evaluate(() => [...document.querySelectorAll('.code')].filter(e => !e.hidden).map(e => !!e.querySelector('canvas') || !e.querySelector('pre').hidden))
-  check('every code box shows its file after a fly-in', boxes.length > 0 && boxes.every(Boolean), JSON.stringify(boxes))
+  const boxes = await page.evaluate(() => { const s = window.__spike; return [...document.querySelectorAll('.code, .code-read')].filter(e => !e.hidden).map(e => ({ id: s.tree.els[+e.dataset.i]?.id ?? null, shows: e.classList.contains('code-read') ? e.querySelectorAll('.code-lines > span').length > 0 : !!e.querySelector('canvas') || !e.querySelector('pre').hidden })) })
+  await shot('01b-fly-in')
+  check('every code box shows its file after a fly-in', boxes.some(b => b.id === 'server.orders.orderController') && boxes.every(b => b.shows), JSON.stringify(boxes))
   await page.evaluate(() => window.__spike.fit(0))
   await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 10000 })
   // A feature's name finds the nodes that carry it, though none is titled that way.
@@ -132,8 +135,9 @@ try {
   const proof = await page.$eval('#details', e => e.innerText)
   // Zoomed past the file's card, its own source shows, the cited line marked.
   await page.evaluate(() => { const s = window.__spike, i = s.id('web.orders.api'), r = s.world.rect; s.cam.set(r[i * 4] + r[i * 4 + 2] / 2, r[i * 4 + 1] + r[i * 4 + 3] / 2, (s.cam.w * 1.2) / r[i * 4 + 2]) })
-  await page.waitForFunction(() => [...document.querySelectorAll('.code')].some(e => !e.hidden && e.textContent.includes('/api/orders')), { timeout: 10000 }).catch(() => {})
-  const code = await page.evaluate(() => { const e = [...document.querySelectorAll('.code')].find(e => !e.hidden); return e ? { text: e.textContent, cited: e.querySelector('.cited')?.textContent ?? '' } : null })
+  const shown = () => [...document.querySelectorAll('.code, .code-read')].find(e => !e.hidden && e.textContent.includes('/api/orders'))
+  await page.waitForFunction(`(${shown})()`, { timeout: 10000 }).catch(() => {})
+  const code = await page.evaluate(`(() => { const e = (${shown})(); return e ? { text: e.textContent, cited: e.querySelector('.code-lines .cited, pre .cited')?.textContent ?? '' } : null })()`)
   check('zooming past a file shows its source', !!code && code.cited.includes("fetch('/api/orders')"), code ? code.cited.trim() : 'no code shown')
   await shot('02b-code')
   await page.evaluate(() => { const s = window.__spike; s.fit(0) })

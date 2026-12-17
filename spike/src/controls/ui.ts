@@ -1,7 +1,7 @@
 import { endpointOf, type Endpoint } from '../endpoints'
 import { stepRole } from '../details'
 import type { Tree } from '../model'
-import { fuzzy, match, searchMap } from './logic'
+import { countText, fuzzy, kindOf, match, searchMap } from './logic'
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
   const e = document.createElement(tag)
@@ -52,10 +52,17 @@ export interface SearchActions {
   list: (f?: { ids?: string[]; label?: string }) => void
   /** How many endpoints the map has: 0 when it has no Requests model. */
   listSize: () => number
+  /** The place you are in: its matches, then its neighbours', rank first among equal ones. */
+  here: () => number
+  /** A pick has taken you there: what stood over the map where it was opened (the reader) is put away. */
+  arrived: () => void
 }
 
 /** `keep`: running it changes what the search shows, and the box stays open. */
 type Item = { label: string; sub: string; kind: string; run: () => void; keep?: boolean }
+
+/** Search shows this many parts, and files, at first; each More row shows this many more. */
+const FIRST = 12, MORE = 50
 
 /** Words that ask for the API as a whole. */
 const LIST_WORDS = ['endpoints', 'api', 'routes', 'surface']
@@ -96,8 +103,10 @@ export class Palette {
     this.input.addEventListener('keydown', e => {
       if (e.key === 'ArrowDown') { this.move(1); e.preventDefault() }
       if (e.key === 'ArrowUp') { this.move(-1); e.preventDefault() }
-      if (e.key === 'Enter') this.runItem(this.items[this.active])
-      if (e.key === 'Escape') this.close(true)
+      // The Enter is the pick's alone: focus goes back to the opener before the key's default runs, so
+      // left to run it would activate the opener (a Next, a link) too, a second trip behind the one picked.
+      if (e.key === 'Enter') { e.preventDefault(); this.runItem(this.items[this.active]) }
+      if (e.key === 'Escape') { e.preventDefault(); this.close(true) }
       e.stopPropagation()
     })
     // A click outside closes it; a click on a row runs that row first (mousedown, below).
@@ -107,11 +116,31 @@ export class Palette {
   /** A file shown by many cards, opened out: its cards, one row each. */
   private expanded: { title: string; cards: number[] } | null = null
 
+  /** How many parts and files show for the query searched; a More row shows the next ones. */
+  private shown = { q: '', parts: FIRST, files: FIRST }
+  /** A row that shows the next results of a group, `key`, the highlight moving to the first of them. */
+  private moreItem(key: 'parts' | 'files', left: number): Item {
+    const n = Math.min(left, MORE)
+    const it: Item = {
+      label: n === left ? `Show the other ${countText(n, n)}` : `Show ${n} more`, sub: `${countText(left, left)} not shown`, kind: 'more', keep: true,
+      run: () => {
+        const at = this.items.indexOf(it)
+        this.shown[key] += MORE
+        this.search()
+        this.active = Math.max(0, at)
+        this.move(0)
+        this.input.focus()
+      },
+    }
+    return it
+  }
+
   private runItem(it: Item | undefined) {
     if (!it) return
     if (it.keep) return it.run()
     this.close(true)
     it.run()
+    this.act.arrived()
   }
 
   open(prefix = '') {
@@ -187,6 +216,8 @@ export class Palette {
     const raw = this.input.value
     const q = raw.replace(/^>\s*/, '').trim()
     const groups: [string, Item[]][] = []
+    /** Groups that show some of their results: how many show, of how many. */
+    const counted: [number, number][] = []
     let note: HTMLElement | null = null
     if (this.expanded) {
       // A shared file opened out: every card that shows it, by the request it is a step of.
@@ -203,11 +234,19 @@ export class Palette {
       if (this.act.listSize()) groups.push(['The API', [this.listItem()]])
       groups.push(['Features of this map', this.allFeatures().map(([f, n]) => this.featureItem(f, n))])
     } else {
-      const found = searchMap(this.tree.els, q)
-      // A part and a feature of one name: the part, a place to go, comes first.
-      const parts = [...found.features.map(f => ({ score: f.score - 0.5, item: this.featureItem(f.name, f.cards.length) })), ...found.parts.map(p => ({ score: p.score, item: this.element(p.i) }))]
-        .sort((a, b) => b.score - a.score).map(x => x.item)
-      const best = Math.max(-1, ...found.parts.map(p => p.score), ...found.features.map(f => f.score))
+      if (this.shown.q !== q) this.shown = { q, parts: FIRST, files: FIRST }
+      const found = searchMap(this.tree.els, q, { parent: this.tree.parent, here: this.act.here() })
+      // A part and a feature of one name: the part, a place to go, comes first. Parts keep their
+      // order (nearest first among equal matches); a feature goes in after the parts of its kind.
+      const ranked = [...found.parts.map(p => ({ score: p.score, i: p.i, name: '' })), ...found.features.map(f => ({ score: f.score - 0.5, i: -1, name: f.name }))]
+      const kinds = new Map(ranked.map(r => [r, kindOf(r.score)]))
+      ranked.sort((a, b) => kinds.get(a)! - kinds.get(b)!)
+      // Every endpoint card shows (Requests lists them all), and a dozen more parts; More shows the rest.
+      const endpoints = found.parts.filter(p => this.tree.els[p.i].metadata?.method).length
+      const partsShown = Math.min(ranked.length, Math.max(this.shown.parts, endpoints + this.shown.parts))
+      const parts = ranked.slice(0, partsShown).map(r => (r.i < 0 ? this.featureItem(r.name, found.features.find(f => f.name === r.name)!.cards.length) : this.element(r.i)))
+      if (partsShown < ranked.length) parts.push(this.moreItem('parts', ranked.length - partsShown))
+      const best = ranked.reduce((m, r) => Math.max(m, r.score + (r.i < 0 ? 0.5 : 0)), -1)
       // "endpoints", "api", "routes": the whole list, first.
       if (this.act.listSize() && LIST_WORDS.some(w => match(q, w) >= 80)) groups.push(['The API', [this.listItem()]])
       // An exact file path outranks the parts: it is what was asked for.
@@ -216,14 +255,20 @@ export class Palette {
       // Endpoints of the other view: before the parts when they match better.
       const eps = this.endpointItems(q)
       if (eps.items.length && eps.best > best) groups.push([eps.title, eps.items])
-      if (parts.length) groups.push(['Features and parts', parts])
+      if (parts.length) groups.push([`Features and parts · ${countText(partsShown, ranked.length)}`, parts])
+      counted.push([partsShown, ranked.length])
       if (eps.items.length && eps.best <= best) groups.push([eps.title, eps.items])
-      const files = found.files.filter(f => f.score < 110)
-      if (files.length) groups.push([exact.length ? 'More files' : 'Files', files.map(this.fileItem)])
+      const files = found.files.filter(f => f.score < 110), filesShown = Math.min(files.length, this.shown.files)
+      if (files.length) {
+        const rows = files.slice(0, filesShown).map(this.fileItem)
+        if (filesShown < files.length) rows.push(this.moreItem('files', files.length - filesShown))
+        groups.push([`${exact.length ? 'More files' : 'Files'} · ${countText(filesShown, files.length)}`, rows])
+        counted.push([filesShown, files.length])
+      }
       if (!groups.length) {
         // Nothing found: say so, and offer the map's own words, its features, instead. Picking one
         // searches for it in place: the box stays open on its results.
-        note = el('div', 'none', `Nothing matches “${q}”. Search looks at titles, features, file paths and descriptions. Features of this map:`)
+        note = el('div', 'none', `Nothing matches “${q}”. Search looks at titles, ids, features, file paths and descriptions; a parent’s name can come first, as in “Parent › Name”. Features of this map:`)
         groups.push(['', this.allFeatures().slice(0, 8).map(([f]) => ({ label: f, sub: 'feature', kind: 'try', run: () => this.open(f) }))])
       }
     }
@@ -251,7 +296,9 @@ export class Palette {
     if (first) this.input.setAttribute('aria-activedescendant', first.id)
     else this.input.removeAttribute('aria-activedescendant')
     // The count is said once typing pauses, not at every key.
-    const said = note ? note.textContent ?? '' : `${this.items.length} result${this.items.length === 1 ? '' : 's'}`
+    const rows = this.items.filter(it => it.kind !== 'more').length
+    const total = rows + counted.reduce((n, [shown, all]) => n + all - shown, 0)
+    const said = note ? note.textContent ?? '' : `${countText(rows, total)} result${total === 1 ? '' : 's'}`
     clearTimeout(this.statusTimer)
     this.statusTimer = window.setTimeout(() => { if (this.status.textContent !== said) this.status.textContent = said }, 400)
   }

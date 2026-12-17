@@ -460,10 +460,24 @@ describe('placeUrl', () => {
     expect(placeUrl('?model=m&req=r1', { at: null, req: null })).toBe('?model=m')
     expect(placeUrl('?model=m', { at: null, file: 'src/a b.ts', req: 'r2' })).toBe('?model=m&file=src/a+b.ts&req=r2')
   })
+  it('names the caller a request is followed from beside it, carried like the request and dropped where asked', () => {
+    expect(placeUrl('?model=m&view=requests', { at: 'e1.s1', from: 'devtools' })).toBe('?model=m&view=requests&at=e1.s1&from=devtools')
+    expect(placeUrl('?model=m&from=devtools&req=e1', { at: 'x' })).toBe('?model=m&from=devtools&req=e1&at=x')
+    expect(placeUrl('?model=m&from=devtools', { at: 'e1.s1', from: null })).toBe('?model=m&at=e1.s1')
+  })
   it('names a followed call’s citation only with its call, and drops the one it left', () => {
-    expect(placeUrl('?model=m&cite=2~1', { at: null, wire: 'a~b', call: 'a~b~code', cite: '5~1' })).toBe('?model=m&wire=a~b&call=a~b~code&cite=5~1')
-    expect(placeUrl('?model=m&cite=5~1', { at: null, wire: 'a~b', call: null, cite: '5~1' })).toBe('?model=m&wire=a~b')
-    expect(placeUrl('?model=m&wire=a~b&call=a~b~code&cite=5~1', { at: null, wire: 'a~b', call: 'a~b~code', cite: null })).toBe('?model=m&wire=a~b&call=a~b~code')
+    expect(placeUrl('?model=m&cite=40.k3f9~-', { at: null, wire: 'a~b', call: 'a~b~code', cite: '52.k3f9~-' })).toBe('?model=m&wire=a~b&call=a~b~code&cite=52.k3f9~-')
+    expect(placeUrl('?model=m&cite=52.k3f9~-', { at: null, wire: 'a~b', call: null, cite: '52.k3f9~-' })).toBe('?model=m&wire=a~b')
+    expect(placeUrl('?model=m&wire=a~b&call=a~b~code&cite=52.k3f9~-', { at: null, wire: 'a~b', call: 'a~b~code', cite: null })).toBe('?model=m&wire=a~b&call=a~b~code')
+  })
+
+  it('names the file read with a followed call, and drops it once the reader is put down', () => {
+    expect(placeUrl('?model=m', { at: null, wire: 'a~b', call: 'a~b~code', file: 'src/leaf.ts', line: 37 })).toBe('?model=m&file=src/leaf.ts&line=37&wire=a~b&call=a~b~code')
+    expect(placeUrl('?model=m&file=src/leaf.ts&line=37&wire=a~b', { at: null, wire: 'a~b', file: null, line: null })).toBe('?model=m&wire=a~b')
+    // Line 0 or below is no line; line 10 sorts as itself, not after 9.
+    expect(placeUrl('?model=m', { at: null, file: 'src/a.ts', line: 0 })).toBe('?model=m&file=src/a.ts')
+    expect(placeUrl('?model=m', { at: null, file: 'src/a.ts', line: -3 })).toBe('?model=m&file=src/a.ts')
+    expect(placeUrl('?model=m', { at: null, file: 'src/a.ts', line: 10 })).toBe('?model=m&file=src/a.ts&line=10')
   })
 
   it('names an open problem, its what-if only with it, and drops both once it is put down', () => {
@@ -471,5 +485,12 @@ describe('placeUrl', () => {
     expect(placeUrl('?model=m', { at: null, problem: 'cycle~app.a~app.b', whatif: false })).toBe('?model=m&problem=cycle~app.a~app.b')
     expect(placeUrl('?model=m', { at: null, whatif: true })).toBe('?model=m')
     expect(placeUrl('?model=m&problem=cycle~app.a~app.b&whatif=1', { at: 'app.a' })).toBe('?model=m&at=app.a')
+  })
+
+  it('names a card’s Why or its comparison only with the card, and drops it once closed', () => {
+    expect(placeUrl('?model=m&layout=coupling', { at: 'app.a', rank: 'compare' })).toBe('?model=m&layout=coupling&at=app.a&rank=compare')
+    expect(placeUrl('?model=m&layout=coupling', { at: 'app.a', rank: 'why' })).toBe('?model=m&layout=coupling&at=app.a&rank=why')
+    expect(placeUrl('?model=m&layout=coupling', { at: null, rank: 'compare' })).toBe('?model=m&layout=coupling')
+    expect(placeUrl('?model=m&layout=coupling&at=app.a&rank=compare', { at: 'app.a', rank: null })).toBe('?model=m&layout=coupling&at=app.a')
   })
 })

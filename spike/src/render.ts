@@ -1,11 +1,13 @@
 import { BitmapFont, BitmapText, BlurFilter, Container, Graphics, NineSliceSprite, Rectangle, Sprite, Texture, type Application } from 'pixi.js'
-import type { Camera } from './camera'
+import type { Camera, Frame } from './camera'
+import { pastLegible, PIN_PX, placePins, trimEnd, type Pin } from './subject'
 import { EdgeRouter } from './edges'
 import { CODE_W, codeBox, type CodeSlot } from './code'
 import { drawGlyph, formOf, glyphOf, GLYPHS, type Form, type Glyph } from './icons'
 import { heatColor, type Lens } from './lens'
-import { CARD_W, HEADER, openScale, PAD, type World } from './layout'
+import { CARD_W, HEADER, openScale, PAD, rankLine, type World } from './layout'
 import { aggregateEdges, arrowLabel, kindName, type EvidenceJson, type ShownEdge, type Tree } from './model'
+import { leafDossier, leafIsPlace, restsAtLeaf } from './leaf'
 import { revealed } from './overlay'
 
 const FONT = 'ui'
@@ -75,6 +77,8 @@ const LEVEL: Record<Form, number> = { app: 21, browser: 21, mobile: 21, queue: 1
 const PLACE_PX = 26
 const FRAME_PX = 14
 const DESC_PX = 14.5
+/** A wrap width in font px spanning `inner` screen px of text at size px: up to twice a description's, on 8 px steps so it holds still. */
+const restWrap = (inner: number, px: number) => Math.max(DESC_WRAP, Math.floor(Math.min((inner * FONT_PX) / px, DESC_WRAP * 2) / 8) * 8)
 const META_PX = 12.5
 /** Below this a whole title is not read: a card that small keeps a short landmark label at this size instead. */
 const LEGIBLE = 11
@@ -89,6 +93,10 @@ const MINI_B = 40
 const QUIET_MS = 140
 /** A container's interior expands over about 3 of these, in ms. */
 const REVEAL_TAU = 95
+/** How strongly the rest of the map's routes draw under a relation past legibility (drawSubject). */
+const RECEDE = 0.3
+/** The ring round a relation's end too small to outline, in px. */
+const RING = 7
 /** A followed arrow's one pulse, in ms. */
 const PULSE_MS = 520
 const REDUCED = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
@@ -218,6 +226,8 @@ export class Renderer {
   /** The last two containers you are in, framed around the workspace; and where arrows leave the screen. */
   private framed: number[] = []
   private clip = { ...SAFE }
+  /** Where the map starts below the bar, and below the place's held tab when its top has gone under it. */
+  get clipTop() { return this.clip.top }
   /** Where text held on screen may start: below the bar, or below the frame's titles. */
   private holdTop = SAFE.top
   /** The band the framed containers' tabs take at the screen's top left this frame: another tab held there steps below it. */
@@ -233,6 +243,8 @@ export class Renderer {
   private strip: { x: number; y: number; w: number; bottom: number } | null = null
   private edgeG = new Graphics()
   private hotEdgeG = new Graphics()
+  /** A relation past legibility, drawn above every other route (drawSubject). */
+  private subjectG = new Graphics()
   private chipLayer = new Container()
   private views: (NodeView | undefined)[]
   private shown: number[] = []
@@ -257,6 +269,7 @@ export class Renderer {
   private pillRing!: Texture
   private chips: Chip[] = []
   private labels: Chip[] = []
+  private tags: Chip[] = []
   private round!: Texture
   private ring!: Texture
   private soft!: Texture
@@ -285,6 +298,15 @@ export class Renderer {
   private here: number[] = []
   /** Clicked element: its relations stay highlighted and everything unrelated dims. */
   selected = -1
+  /**
+   * The leaf the reader rests on (leaf.ts): the deepest place they are in, with nothing inside and no
+   * file. It plays the selection's part on the map: its arrows drawn and its neighbours marked, the rest receding.
+   */
+  restLeaf = 0
+  /** This frame's focus, whose arrows are drawn and ends marked: the selection, else the hovered card, else the leaf rested on. */
+  private focus = 0
+  /** The card whose play dims the rest this frame: the selection, else the leaf rested on while it is the focus; 0 for none. */
+  private lead = 0
   /** HUD panels anchored to the bottom edge, as screen rects x, y, w, h. */
   hud: number[][] = []
   pointer: [number, number] | null = null
@@ -321,7 +343,7 @@ export class Renderer {
       this.cardLayers.push(c); this.decor.push(g)
       this.stage.addChild(c, g)
     }
-    this.stage.addChild(this.edgeG, this.hotEdgeG, this.overlay, this.fxG, this.chipLayer)
+    this.stage.addChild(this.edgeG, this.hotEdgeG, this.overlay, this.subjectG, this.fxG, this.chipLayer)
     for (let d = 0; d <= tree.maxDepth; d++) { const c = new Container(); this.textLayers.push(c); this.stage.addChild(c) }
     this.stage.addChild(this.stripG, this.heldG, this.heldTexts)
   }
@@ -389,7 +411,7 @@ export class Renderer {
   open(i: number): number {
     if (i === 0) return 1
     if (this.openStamp[i] === this.frameNo) return this.openMemo[i]
-    const v = this.tree.children[i].length ? smooth(OPEN_A, OPEN_B, CARD_W * openScale(this.world, i) * this.cam.z) : 0
+    const v = this.tree.children[i].length ? smooth(OPEN_A, OPEN_B, CARD_W * openScale(this.world, i) * this.cam.z * this.holdOf(i)) : 0
     this.openMemo[i] = v
     this.openStamp[i] = this.frameNo
     return v
@@ -422,7 +444,7 @@ export class Renderer {
     // edges as soon as they are drawn too: there, a crowded level is what you came to read.
     // So do the siblings of the focus and of every card holding it: what the details panel lists
     // as used by or using the focus is a drawn card, so it is never dimmed or left without an arrow.
-    const focus = this.selected > 0 ? this.selected : this.hover
+    const focus = this.focus
     let cur = 0
     for (let k = chain.length - 1; k >= 0; k--) {
       const node = chain[k], parent = this.tree.parent[node]
@@ -477,7 +499,8 @@ export class Renderer {
     if (this.wholeZ > 0 && this.cam.z <= this.wholeZ * 1.12) return []
     const chain: number[] = []
     for (let cur = this.pick(this.cam.w / 2, this.cam.h / 2); cur > 0; cur = this.tree.parent[cur]) chain.unshift(cur)
-    const k = chain.findIndex(i => { const [, , w, h] = this.screenRect(i); return w < this.cam.w * 0.55 && h < this.cam.h * 0.55 })
+    // A leaf with nothing further to show is a place sooner: the wheel rests on it at LEAF_FILL of the frame.
+    const k = chain.findIndex(i => { const [, , w, h] = this.screenRect(i), W = this.cam.w, H = this.cam.h; return restsAtLeaf(this.tree, i) ? !leafIsPlace(w, h, W, H) : w < W * 0.55 && h < H * 0.55 })
     return k < 0 ? chain : chain.slice(0, k)
   }
 
@@ -490,10 +513,17 @@ export class Renderer {
     const t0 = performance.now()
     this.time = now
     this.frameNo++
+    this.easeHold()
     const st: FrameStats = { nodes: 0, texts: 0, edges: 0, chips: 0, fresh: 0, inView: 0, cpuMs: 0 }
     this.hover = this.pointer ? this.hoverAt(this.pointer[0], this.pointer[1]) : -1
     this.here = this.breadcrumb()
-    if (this.selected !== this.selPrev) { this.selPrev = this.selected; this.selT0 = now }
+    const tail = this.here[this.here.length - 1] ?? 0
+    this.restLeaf = restsAtLeaf(this.tree, tail) ? tail : 0
+    // Hovering the rested leaf, or the frames round it, keeps it the focus; hovering another card shows that card's.
+    const r = this.restLeaf, hov = this.hover > 0 && this.hover !== r && !this.tree.isAncestor(this.hover, r) ? this.hover : -1
+    this.focus = this.selected > 0 ? this.selected : hov > 0 ? hov : r || this.hover
+    this.lead = this.selected > 0 ? this.selected : this.focus === r ? r : 0
+    if (this.lead !== this.selPrev) { this.selPrev = this.lead; this.selT0 = now }
     this.quiet = still() ? 1 : smooth(0, QUIET_MS, now - this.selT0)
     const ek = this.edge ? `${this.edge.s}>${this.edge.t}` : ''
     if (ek !== this.edgePrev) { this.edgePrev = ek; if (this.edge) this.pulse(this.edge.s, this.edge.t) }
@@ -501,7 +531,7 @@ export class Renderer {
     for (const g of this.decor) g.clear()
     this.heldG.clear()
     this.stripG.clear()
-    const focus = this.selected > 0 ? this.selected : this.hover
+    const focus = this.focus
     const inFocus = focus > 0 ? (i: number) => i === focus || this.tree.isAncestor(focus, i) : undefined
     const edges = aggregateEdges(this.tree, i => this.rep(i), inFocus)
     const mark = (n: number) => { for (let a = n; a > 0 && this.related[a] !== this.frameNo; a = this.tree.parent[a]) this.related[a] = this.frameNo }
@@ -539,8 +569,14 @@ export class Renderer {
         for (const o of [v.title, v.title2, v.sub, v.desc, v.meta, v.icon]) if (o?.visible && o.y < s.bottom && o.y + o.height > s.y && o.x < s.x + s.w) o.visible = false
       }
     }
+    // A relation framed whole past legibility is the view's subject: the rest of the map recedes under it.
+    const subj = this.subjectNow(edges)
+    const recede = subj?.past ? RECEDE : 1
+    this.edgeG.alpha = this.hotEdgeG.alpha = this.overlay.alpha = recede
     this.drawEdges(edges, focus, st)
+    if (recede < 1) for (const l of this.labels) { l.bg.alpha *= recede; l.text.alpha *= recede }
     this.drawOutlines()
+    this.drawSubject(subj)
     st.cpuMs = performance.now() - t0
     return st
   }
@@ -698,7 +734,7 @@ export class Renderer {
     const sel = i === this.selected
     // With a selection, cards unrelated to it fade back (over QUIET_MS); their children decide for
     // themselves. What a selection holds (an endpoint's steps, a folder's files) is part of it.
-    const dim = this.selected > 0 && this.related[i] !== this.frameNo && !this.tree.isAncestor(this.selected, i) ? 1 - 0.68 * this.quiet : 1
+    const dim = this.dimmed(i) ? 1 - 0.68 * this.quiet : 1
     const ends = this.endpoint[i] === this.frameNo && !sel
     const endColor = this.endKind[i] === 2 ? IN : OUT
     const fl = this.flash.get(i)
@@ -868,10 +904,17 @@ export class Renderer {
 
     // Too small for its whole name: a short landmark label at a size that is still read, then nothing.
     if (level < LEGIBLE) {
-      const lp = Math.min(LEGIBLE, h * 0.3)
+      let lp = Math.min(LEGIBLE, h * 0.3)
       if (lp < MIN_TEXT) return
       const land = landmark(full)
       if (v.landFull !== land) { title.text = land; v.landEm = em(title); v.landFull = land }
+      // An end of the relation held open (hold) is what the view is about: its name comes down to
+      // the smallest size still read before it is cut to a landmark, never to nothing.
+      if (this.holdK > 1 && this.holdEnds.includes(i)) {
+        // A hair under the size that fills the room exactly, so it is not lost to rounding.
+        const whole = (0.999 * inner) / (v.titleEm + lead)
+        lp = Math.min(lp, whole >= MIN_TEXT ? whole : Math.max(MIN_TEXT, (0.999 * inner) / (v.landEm! + lead)))
+      }
       const room = inner - lead * lp
       const shown = v.titleEm * lp <= room ? full : v.landEm! * lp <= room ? land : ''
       if (!shown) return
@@ -994,6 +1037,8 @@ export class Renderer {
     }
     st.texts++
     let cy = onEdge ? y + tpx * 0.75 + pad * 0.3 : by + tpx * (two ? 2.55 : 1.3)
+    // Round the leaf rested on, the siblings out of its play keep their names and let their words recede.
+    const words = la * (this.restLeaf > 0 && this.lead === this.restLeaf && this.dimmed(i) ? 1 - 0.55 * this.quiet : 1)
 
     // A file says how big it is and in what, not just that it is code.
     const lines = Number(el.metadata?.lines), ext = el.metadata?.path?.match(/\.(\w+)$/)?.[1]
@@ -1003,7 +1048,7 @@ export class Renderer {
     // Rank, how much crosses its boundary, and how many of its siblings it reaches: a hub many use
     // and a part that talks to everything both rank high, and the last number tells them apart.
     const rk = this.ranking, sibs = this.tree.children[this.tree.parent[i]]?.length - 1
-    const place = rk ? `${rankBadge ? '' : `#${rk.rank[i]} · `}${rk.weight[i]} relation${rk.weight[i] === 1 ? '' : 's'}${sibs > 0 ? ` · ${rk.partners[i]} of ${sibs} siblings` : ''}` : ''
+    const place = rk ? rankLine(rankBadge ? null : rk.rank[i], rk.weight[i], rk.partners[i], sibs) : ''
     const subText = [place, kind, this.surface?.(i) ?? '', seenText(el, !!this.tree.traced), el.technology, ...el.tags.map(t => '#' + t)].filter(Boolean).join(' · ')
     const spx = Math.min(tpx * 0.62, META_PX)
     // On a small file card the size line would meet the code preview's top: the preview says it.
@@ -1021,7 +1066,7 @@ export class Renderer {
       sub.visible = true
       sub.scale.set(s / FONT_PX)
       sub.position.set(bx, cy)
-      sub.alpha = la
+      sub.alpha = words
       // An endpoint no test called says so in light red, as the panel does.
       sub.tint = this.tree.traced && el.metadata?.method && el.metadata.seen === '0' ? 0xfca5a5 : heat >= 0 ? ICE : MUTED
       st.texts++
@@ -1050,6 +1095,9 @@ export class Renderer {
       const dpx = Math.min((FONT_PX * dInner) / DESC_WRAP, DESC_PX)
       if (dpx >= 9.5) {
         const desc = (v.desc ??= this.text(shortText(el.description, 150), texts, DESC_WRAP))
+        // The leaf rested on reads across its card, not down a narrow column of it.
+        const wrap = i === this.restLeaf ? restWrap(dInner, dpx) : DESC_WRAP
+        if (desc.style.wordWrapWidth !== wrap) desc.style.wordWrapWidth = wrap
         // Measured at scale 1: the text keeps last frame's scale until it is set again below.
         const dh = (desc.height / (desc.scale.y || 1)) * (dpx / FONT_PX)
         if (dh <= bottom - cy) {
@@ -1057,23 +1105,27 @@ export class Renderer {
           desc.tint = 0xd3e6ec
           desc.scale.set(dpx / FONT_PX)
           desc.position.set(dx, cy)
-          desc.alpha = la * fade
+          desc.alpha = words * fade
           st.texts++
           cy += dh + dpx
         }
       }
     }
 
-    // Dossier: once a leaf is most of the screen, it lists what it talks to (a file shows its code instead).
-    if (!code && !kids.length && w > 640 && cy < y + h - 80) {
-      const dossier = (v.dossier ??= this.text(this.dossierText(i), texts, DESC_WRAP * 1.2))
-      const s = 13 / FONT_PX
-      if (dossier.text && cy + (dossier.height / (dossier.scale.y || 1)) * s < y + h - pad) {
+    // Dossier: the leaf rested on, or one most of the screen, says where it stands and what it talks
+    // to (a file shows its code instead), at the description's size.
+    if (!code && !kids.length && (i === this.restLeaf || w > 640) && cy < y + h - 80) {
+      const dossier = (v.dossier ??= this.text(this.dossierText(i), texts, DESC_WRAP * 1.25))
+      const dpx = Math.min((FONT_PX * inner) / (DESC_WRAP * 1.25), DESC_PX)
+      const s = dpx / FONT_PX
+      const wrap = i === this.restLeaf ? restWrap(inner, dpx) : DESC_WRAP * 1.25
+      if (dossier.style.wordWrapWidth !== wrap) dossier.style.wordWrapWidth = wrap
+      if (dpx >= 11 && dossier.text && cy + dpx + (dossier.height / (dossier.scale.y || 1)) * s < y + h - pad) {
         dossier.visible = true
-        dossier.tint = MUTED
+        dossier.tint = 0xc2d8e1
         dossier.scale.set(s)
-        dossier.position.set(bx, cy + 10)
-        dossier.alpha = la
+        dossier.position.set(bx, cy + dpx)
+        dossier.alpha = words
         st.texts++
       }
     }
@@ -1276,10 +1328,7 @@ export class Renderer {
 
   private dossierText(i: number): string {
     const { out, inn } = this.relationsOf(i)
-    const els = this.tree.els
-    const cut = (a: string[]) => (a.length > 8 ? [...a.slice(0, 8), `  … ${a.length - 8} more`] : a)
-    const o = out.map(r => `→ ${els[r.other].title} · ${r.title}`), n = inn.map(r => `← ${els[r.other].title} · ${r.title}`)
-    return [...(o.length ? ['USES', ...cut(o), ''] : []), ...(n.length ? ['USED BY', ...cut(n)] : [])].join('\n')
+    return leafDossier(this.tree, i, out, inn)
   }
 
   private drawEdges(edges: ShownEdge[], focus: number, st: FrameStats) {
@@ -1294,7 +1343,7 @@ export class Renderer {
     const heads: number[][][] = paths.map(() => TIER_W.map(() => []))
     /** Runtime calls in focus, by weight tier: drawn as a violet rim under their direction's colour. */
     const rims: number[][][] = TIER_W.map(() => [])
-    const sel = this.selected > 0
+    const sel = this.lead > 0
 
     const drawn: { e: ShownEdge; kind: Kind; pts: number[]; sOn: boolean; tOn: boolean }[] = []
     const muted = this.mutedLines()
@@ -1593,6 +1642,46 @@ export class Renderer {
   /** The line picked for the details panel (clicked), by the two cards it joins. */
   edge: { s: number; t: number } | null = null
 
+  /**
+   * Cards framed together as the view's subject (a relation's two ends) on a screen too small to
+   * show them all at the zoom their containers open at: the containers holding them open as if
+   * the view were `k` times closer (camera.ts frameAll's hold), so each is drawn as itself, named,
+   * with the route between, and nothing else on the map opens sooner. It lasts while the subject
+   * does (the same arrow picked, the same card selected and stepped to) and eases back to nothing after.
+   */
+  set hold(h: { ends: number[]; k: number } | null) {
+    this.held = h && h.k > 1 ? { ...h, edge: this.edgeKey(), selected: this.selected, target: this.target } : null
+    if (this.held) this.holdEnds = this.held.ends
+  }
+  get hold(): { ends: number[]; k: number } | null { return this.held && { ends: this.held.ends, k: this.held.k } }
+  private held: { ends: number[]; k: number; edge: string; selected: number; target: number } | null = null
+  /** The hold as drawn: eased toward the hold's k, and back to 1 once it is let go. */
+  private holdK = 1
+  private holdEnds: number[] = []
+  private holdAt = 0
+  private edgeKey() { return this.edge ? `${this.edge.s}>${this.edge.t}` : '' }
+  private easeHold() {
+    const h = this.held
+    if (h && (h.edge !== this.edgeKey() || h.selected !== this.selected || h.target !== this.target || h.ends.some(e => e >= this.tree.parent.length))) this.held = null
+    const want = this.held?.k ?? 1, dt = this.time - this.holdAt
+    this.holdAt = this.time
+    // In log steps, so opening as if twice as close takes as long as half as close again.
+    this.holdK = still() || dt > 250 || dt < 0 ? want : Math.exp(Math.log(this.holdK) + (Math.log(want) - Math.log(this.holdK)) * (1 - Math.exp(-dt / REVEAL_TAU)))
+    if (Math.abs(this.holdK / want - 1) < 1e-3) this.holdK = want
+    if (this.holdK === 1 && !this.held) this.holdEnds = []
+  }
+  /** Where card i's name is drawn this frame, as a screen rect x, y, w, h: null when it carries none. */
+  nameRect(i: number): [number, number, number, number] | null {
+    const v = this.views[i], t = v?.title2?.visible ? v.title2 : v?.title?.visible ? v.title : null
+    return t && this.stamp[i] === this.frameNo ? [t.x, t.y, t.width, t.height] : null
+  }
+  /** How much sooner container i opens: the hold's, for one holding a held card; 1 for the rest. */
+  private holdOf(i: number): number {
+    if (this.holdK === 1) return 1
+    for (const e of this.holdEnds) if (this.tree.isAncestor(i, e)) return this.holdK
+    return 1
+  }
+
   /** Every relation a line between cards s and t carries, both directions, as relation indices. */
   relationsBetween(s: number, t: number): number[] {
     const out: number[] = []
@@ -1617,9 +1706,10 @@ export class Renderer {
     return [...m.values()].sort((x, y) => y.count - x.count).slice(0, max)
   }
 
-  /** Whether card i was drawn dimmed last frame (out of the selection's play). */
+  /** Whether card i was drawn dimmed last frame (out of the play of the selection, or of the leaf rested on). */
   dimmed(i: number): boolean {
-    return this.selected > 0 && this.related[i] !== this.frameNo && !this.tree.isAncestor(this.selected, i)
+    const l = this.lead
+    return l > 0 && this.related[i] !== this.frameNo && !this.tree.isAncestor(l, i)
   }
 
   /** Whether an arrow to or from the focus ended at card i last frame. */
@@ -1743,6 +1833,95 @@ export class Renderer {
       k++
     }
     for (let j = k; j < this.labels.length; j++) this.labels[j].bg.visible = this.labels[j].text.visible = false
+  }
+
+  /** The screen's free frames (main.ts freeFrames): where a relation's pinned names may stand. */
+  free: Frame[] = []
+  /** The relation drawn as the view's subject last frame, for checks: its ends, whether past legibility, its pinned names and its route on the screen. */
+  subject: { ends: [number, number]; past: boolean; pins: (Pin & { name: string; px: number })[]; route: number[] } | null = null
+
+  /**
+   * The relation held as the view's subject (hold: two cards framed together however far apart),
+   * and whether it is past legibility (subject.ts): an end not carrying its own name at a readable
+   * size. Its direction is the drawn arrow's between the two.
+   */
+  private subjectNow(edges: ShownEdge[]) {
+    const h = this.held
+    if (!h || h.ends.length !== 2) return null
+    const [a, b] = h.ends
+    const px = (i: number) => {
+      const v = this.views[i], t = v?.title2?.visible ? v.title2 : v?.title?.visible ? v.title : null
+      return t && this.stamp[i] === this.frameNo && this.rep(i) === i && t.text === this.tree.els[i].title ? t.scale.y * FONT_PX : 0
+    }
+    const ra = this.rep(a), rb = this.rep(b)
+    const e = edges.find(e => (e.s === ra && e.t === rb) || (e.s === rb && e.t === ra))
+    return { a, b, ra, rb, from: e ? e.s : ra, both: !!e?.both, past: pastLegible([px(a), px(b)]) }
+  }
+
+  /**
+   * A relation past legibility (subjectNow) stays readable: its route drawn above every other route
+   * at full strength, every bend of it, with its arrowhead; each end marked where it stands, and its
+   * name pinned beside it at a readable size inside the free frame (subject.ts placePins), at the
+   * frame's edge toward an end beyond it. Short of that the map draws it as it does any arrow.
+   */
+  private drawSubject(subj: ReturnType<Renderer['subjectNow']>) {
+    const g = this.subjectG
+    g.clear()
+    let k = 0
+    this.subject = null
+    if (subj?.past) {
+      const { a, b, ra, rb, from, both } = subj
+      const world = this.router.route(ra, rb)
+      const sr = this.screenRect(ra), tr = this.screenRect(rb)
+      let pts = world ? this.toScreen(world) : straight(sr, tr)
+      if (from !== ra) pts = reversePts(pts)
+      // An end too small to outline gets a ring: the route stops at the ring, its head pointing in along its last approach.
+      const ring = (i: number) => { const r = this.screenRect(i); return r[2] < 14 || r[3] < 14 }
+      if (ring(from === ra ? rb : ra)) pts = trimEnd(pts, RING + 2)
+      if (ring(from)) pts = reversePts(trimEnd(reversePts(pts), RING + 2))
+      // Toward the selection is incoming, away from it outgoing, as the panel's rows say.
+      const color = (from === ra ? b : a) === this.selected ? IN : OUT
+      const path = (w: number, c: number, al: number) => { g.moveTo(pts[0], pts[1]); for (let j = 2; j < pts.length; j += 2) g.lineTo(pts[j], pts[j + 1]); g.stroke({ width: w, color: c, alpha: al, join: 'round', cap: 'round' }) }
+      // A dark casing first, so the route reads across the trunks it shares.
+      path(9, BG, 0.9)
+      path(4, color, 1)
+      const n = pts.length
+      arrowHeads(g, [pts[n - 4], pts[n - 3], pts[n - 2], pts[n - 1], ...(both ? [pts[2], pts[3], pts[0], pts[1]] : [])], color, 1, 16)
+      // Each end where it stands: its outline, or a ring round a card too small to outline.
+      const rects = [a, b].map(i => this.screenRect(this.rep(i)))
+      rects.forEach(([x, y, w, h], j) => {
+        const c = [a, b][j] === this.selected ? 0xffffff : color
+        if (w >= 14 && h >= 14) g.roundRect(x - 3, y - 3, w + 6, h + 6, 6).stroke({ width: 2, color: c, alpha: 0.95 })
+        else g.circle(x + w / 2, y + h / 2, RING).fill({ color: BG, alpha: 0.9 }).circle(x + w / 2, y + h / 2, RING).stroke({ width: 2.5, color: c, alpha: 1 })
+      })
+      // The names, at a readable size, measured, then placed clear of each other inside the free frame.
+      const chips = [a, b].map(i => {
+        const tag = (this.tags[k++] ??= this.makeChip()), name = this.tree.els[i].title
+        if (tag.text.text !== name) tag.text.text = name
+        tag.text.scale.set(PIN_PX / FONT_PX)
+        return { tag, name, w: tag.text.width + 14, h: PIN_PX * 1.25 + 8 }
+      })
+      const frames = this.free.length ? this.free : [[SAFE.left, SAFE.top, this.cam.w - SAFE.right, this.cam.h - SAFE.bottom] as Frame]
+      // A name keeps clear of its end's mark: the card, or the ring round one too small to outline.
+      const marks = rects.map(([x, y, w, h]): [number, number, number, number] => (w >= 14 && h >= 14 ? [x, y, w, h] : [x + w / 2 - RING - 2, y + h / 2 - RING - 2, 2 * RING + 4, 2 * RING + 4]))
+      const pins = placePins(marks, chips.map(c => [c.w, c.h]), frames, 6)
+      pins.forEach((p, j) => {
+        const { tag } = chips[j]
+        // A thin leader from a name to the end it names, where they stand apart.
+        const cx = Math.max(p.x, Math.min(p.x + p.w, p.ax)), cy = Math.max(p.y, Math.min(p.y + p.h, p.ay))
+        if (Math.hypot(cx - p.ax, cy - p.ay) > 12) g.moveTo(cx, cy).lineTo(p.ax, p.ay).stroke({ width: 1.5, color: ICE, alpha: 0.7 })
+        tag.bg.position.set(p.x, p.y)
+        tag.bg.width = p.w; tag.bg.height = p.h
+        tag.bg.tint = 0x0f2533
+        tag.bg.alpha = 0.96
+        tag.text.tint = ICE
+        tag.text.position.set(p.x + 7, p.y + 4)
+        tag.text.alpha = 1
+        tag.bg.visible = tag.text.visible = true
+      })
+      this.subject = { ends: [a, b], past: true, pins: pins.map((p, j) => ({ ...p, name: chips[j].name, px: PIN_PX })), route: pts }
+    } else if (subj) this.subject = { ends: [subj.a, subj.b], past: false, pins: [], route: [] }
+    for (let j = k; j < this.tags.length; j++) this.tags[j].bg.visible = this.tags[j].text.visible = false
   }
 
   private makeChip(): Chip {

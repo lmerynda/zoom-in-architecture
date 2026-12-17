@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { splitLines } from '../src/code.ts'
-import { buildGraph, entryPointsOf, hintsOf, lineCount, summary, useLines } from './graph.mjs'
+import { buildGraph, codeOnly, entryPointsOf, hintsOf, lineCount, referenceLines, summary, useLines } from './graph.mjs'
 import { folderText, graphText } from './zoom.mjs'
 
 const g = buildGraph(join(import.meta.dirname, '../test/fixtures/polyglot'))
@@ -131,8 +131,8 @@ describe('buildGraph', () => {
     // JS/TS: relative, tsconfig alias, workspace package.
     expect(edge('web/src/main.ts', 'web/src/api.ts')).toBeTruthy()
     // A named import through a barrel goes to the file that defines the name; the edge keeps the
-    // lines that name it, its import and its use, as the reason it exists.
-    expect(edge('web/src/main.ts', 'web/src/ui/cart.ts')).toEqual({ from: 'web/src/main.ts', to: 'web/src/ui/cart.ts', names: ['cart'], lines: [3, 6] })
+    // lines that name it, its use and then its import, as the reason it exists.
+    expect(edge('web/src/main.ts', 'web/src/ui/cart.ts')).toEqual({ from: 'web/src/main.ts', to: 'web/src/ui/cart.ts', names: ['cart'], lines: [6, 3] })
     expect(edge('web/src/main.ts', 'web/src/ui/index.ts')).toBeUndefined()
     // The barrel's own edges are re-exports: it passes modules on rather than using them.
     expect(edge('web/src/ui/index.ts', 'web/src/ui/cart.ts')).toMatchObject({ reexport: true })
@@ -154,6 +154,14 @@ describe('buildGraph', () => {
     const m = buildGraph(join(import.meta.dirname, '../test/fixtures/misses'))
     const misses = Object.fromEntries(m.files.filter(f => f.misses).map(f => [f.path, f.misses]))
     expect(misses).toEqual({ 'src/main.ts': [{ line: 2, spec: './gone' }], 'tools/run.py': [{ line: 1, spec: '.helpers' }] })
+  })
+
+  it('cites an import by the name the file binds (an alias, a default, a namespace), never a string’s own match or a key', () => {
+    const m = buildGraph(join(import.meta.dirname, '../test/fixtures/aliases'))
+    const e = m.edges.find(x => x.from === 'src/main.ts' && x.to === 'src/logic.ts')
+    // The exported names stay what the far file declares; the lines are where main.ts calls them.
+    expect(e.names).toEqual(['search', 'logic'])
+    expect(e.lines).toEqual([8, 9, 10, 1, 2, 3])
   })
 
   it('takes each file’s doc comment', () => {
@@ -218,13 +226,147 @@ describe('buildGraph', () => {
 
 
 describe('useLines', () => {
-  it('finds the lines that name what an edge brings in: each name’s first two, comments skipped', () => {
-    const src = ['// uses Cart', "import { Cart, total } from './cart'", 'const c = new Cart()', 'total(c)', 'total(c)', 'new Cart()'].join('\n')
-    expect(useLines(src, ['Cart', 'total'], 'src/cart.ts')).toEqual([2, 3, 4])
+  it('finds the lines that name what an edge brings in: each name’s first two uses, comments skipped, then its import', () => {
+    const src = ['// uses Cart', "import { Cart, total } from './cart'", 'const c = new Cart()', 'total(c)', 'total(c)', 'new Cart()', 'new Cart()'].join('\n')
+    expect(useLines(src, ['Cart', 'total'], 'src/cart.ts', 'js')).toEqual([3, 4, 5, 6, 2])
+  })
+  it('keeps every name’s first use and the import before any name’s second, up to six lines', () => {
+    const src = ["import { a, b, c, d } from './x'", 'a()', 'a()', 'b()', 'b()', 'c()', 'c()', 'd()', 'd()'].join('\n')
+    expect(useLines(src, ['a', 'b', 'c', 'd'], 'src/x.ts', 'js')).toEqual([2, 3, 4, 6, 8, 1])
+  })
+  // The false citation the fifth review found: ui.ts's `e.title.match(` was cited as a use of the imported match,
+  // and with the import it filled match's two places, so the real calls were never cited.
+  it('cites the real calls of an imported match, never a string’s own .match, and leads with them', () => {
+    const src = [
+      "import { fuzzy, match, searchMap } from './logic'",
+      '',
+      'function steps(e) {',
+      '  const number = e.metadata?.step ?? e.title.match(/^(\\d+) · /)?.[1]',
+      '  return number',
+      '}',
+      'function find(q, eps) {',
+      '  return eps.map(ep => Math.max(match(q, ep.title), match(q, ep.route)))',
+      '}',
+      'const all = LIST_WORDS.some(w => match(q, w) >= 80)',
+    ].join('\n')
+    expect(useLines(src, ['fuzzy', 'match', 'searchMap'], 'spike/src/controls/logic.ts', 'js')).toEqual([8, 10, 1])
+  })
+  it('takes no member, key, method, field, attribute, string, comment or regular expression for a use', () => {
+    const src = [
+      "import { match } from './logic'",
+      'x.match(1); y?.match(2); z',
+      '  .match(3)',
+      'const o = { match: 1, b: 2 }',
+      'const p = {',
+      '  match: 3,',
+      '}',
+      'interface Q { match?: string; other: number }',
+      'class R { match = 1; match() { return 1 } }',
+      "const s = 'match' + \"match\" + `match ${'x'}`",
+      '// match(q)',
+      '/* match(q)',
+      '   match(q) */',
+      'const re = /match/g',
+      '<Route match={x} />',
+      'const ok = match(q)',
+    ].join('\n')
+    expect(useLines(src, ['match'], 'src/logic.ts', 'js')).toEqual([16, 1])
+  })
+  it('takes a name at the start of a line, in a template’s ${…}, spread, shorthand or as a type for a use', () => {
+    const src = ["import { match, Kind } from './logic'", 'match(q)', 'const s = `found ${match(q)}`', 'const a = [...match]', 'const o = { match }', 'let k: Kind'].join('\n')
+    expect(referenceLines(src, 'match', 'js')).toEqual([2, 3, 4, 5])
+    expect(useLines(src, ['match', 'Kind'], 'src/logic.ts', 'js')).toEqual([2, 3, 6, 1])
+  })
+  it('takes no line where the name is bound again: a declaration, a parameter, a destructured or loop binding', () => {
+    const src = [
+      "import { match } from './logic'",
+      'function a(match) { return match(1) }',
+      'const b = (x, match) => match(x)',
+      'const c = match => match(2)',
+      'function d() {',
+      '  const match = other',
+      '  return match(3)',
+      '}',
+      'function e({ match }) { match(4) }',
+      'for (const match of xs) match(5)',
+      'try { f() } catch (match) { match(6) }',
+      'const g = (q: string, match: number): number => match + 1',
+      'export const real = match(7)',
+    ].join('\n')
+    expect(referenceLines(src, 'match', 'js')).toEqual([13])
+  })
+  it('takes a use outside a shadowing scope, and a parameter default that reads the import', () => {
+    const src = ["import { match } from './logic'", 'function a() {', '  const match = 1', '}', 'const b = match(1)', 'const c = (x = match) => x'].join('\n')
+    expect(referenceLines(src, 'match', 'js')).toEqual([5, 6])
+  })
+  it('reads TSX as code: a non-null assertion before a division and a JSX closing tag start no regular expression', () => {
+    const src = [
+      "import { Panel, cols, plural } from './parts'",
+      'const cell = [slot! % cols, Math.floor(slot! / cols)]',
+      'const a = <p>{n}</p>, b = plural(n)',
+      'const c = <Loading error={error} />, d = plural(m)',
+      'const v = (',
+      '  <Panel>',
+      '  </Panel>',
+      ')',
+    ].join('\n')
+    // Past the import (its quoted path is blanked), every line reads as written.
+    expect(codeOnly(src, 'js').split('\n').slice(1)).toEqual(src.split('\n').slice(1))
+    expect(referenceLines(src, 'cols', 'js')).toEqual([2])
+    expect(referenceLines(src, 'plural', 'js')).toEqual([3, 4])
+    // The closing tag repeats the opening one: it is no use of its own.
+    expect(referenceLines(src, 'Panel', 'js')).toEqual([6])
+  })
+  it('tells non-ASCII identifiers apart from the name, and reads one as the name itself', () => {
+    const src = ["import { match, café } from './logic'", 'const x = ématch(1) + matché(2)', 'café(match)'].join('\n')
+    expect(referenceLines(src, 'match', 'js')).toEqual([3])
+    expect(referenceLines(src, 'café', 'js')).toEqual([3])
+  })
+  it('follows an aliased import by the name the file binds', () => {
+    const src = ["import { search as match } from './logic'", 'const s = text.search(re)', 'match(q)'].join('\n')
+    expect(useLines(src, ['match'], 'src/logic.ts', 'js')).toEqual([3, 1])
+    expect(referenceLines(src, 'search', 'js')).toEqual([])
+  })
+  it('reads Python the same way: no attribute, keyword argument, string, comment or rebinding', () => {
+    const src = [
+      'from logic import match',
+      'import re',
+      'm = re.match(p, s)',
+      'f(match=1)',
+      's = \'match\' + """',
+      'match(q)',
+      '"""',
+      '# match(q)',
+      'def g(match):',
+      '    return match(1)',
+      'def h():',
+      '    match = 2',
+      '    return match',
+      'out = match(q)',
+    ].join('\n')
+    expect(referenceLines(src, 'match', 'py')).toEqual([14])
+    expect(useLines(src, ['match'], 'logic.py', 'py')).toEqual([14, 1])
+  })
+  it('leads with a use, the import kept last, in every language the scan reads', () => {
+    expect(useLines("import { rival } from '../rank'\n\nconst other = rival(tree, next, rank)", ['rival'], 'src/rank.ts', 'js')).toEqual([3, 1])
+    expect(useLines("import {\n  a,\n  b,\n} from './x'\na(b)", ['a', 'b'], 'src/x.ts', 'js')).toEqual([5, 2, 3])
+    expect(useLines('from shop.cart import (\n    Cart,\n)\n\ncart = Cart()', ['Cart'], 'shop/cart.py', 'py')).toEqual([5, 2])
+    expect(useLines('package web\n\nimport (\n\t"shop/cart"\n)\n\nfunc f() { cart.Total() }', ['cart'], 'shop/cart/cart.go', 'go')).toEqual([7, 4])
+    expect(useLines('using Shop.Cart;\n\nclass A { Cart c; }', ['Cart'], 'Shop/Cart.cs', 'cs')).toEqual([3, 1])
+    expect(useLines('use crate::cart::{Cart,\n    total};\nfn f() { total(Cart::new()) }', ['Cart', 'total'], 'src/cart.rs', 'rs')).toEqual([3, 1, 2])
+    expect(useLines("const { Cart } = require('./cart')\nnew Cart()", ['Cart'], 'src/cart.js', 'js')).toEqual([2, 1])
+  })
+  it('keeps the order of lines when every one is an import (a re-export, a type-only import)', () => {
+    expect(useLines("export { Cart } from './cart'\nexport type { Total } from './cart'", ['Cart', 'Total'], 'src/cart.ts', 'js')).toEqual([1, 2])
+    expect(useLines('', ['Cart'], 'src/cart.ts', 'js')).toEqual([])
+  })
+  it('takes no ordinary line for an import: names that start with import, a word from', () => {
+    expect(useLines("import { important } from './x'\nimportant()", ['important'], 'src/x.ts', 'js')).toEqual([2, 1])
+    expect(useLines("export const from = pick\npick()", ['pick'], 'src/p.ts', 'js')).toEqual([1, 2])
   })
   it('falls back to the target file’s name when the edge names nothing, and to comments when they are all there is', () => {
-    expect(useLines("import './polyfills'\nrun()", [], 'src/polyfills.ts')).toEqual([1])
-    expect(useLines('package web\n//go:embed assets/app.js\nvar fs embed.FS', ['go:embed'], 'web/assets/app.js')).toEqual([2])
+    expect(useLines("import './polyfills'\nrun()", [], 'src/polyfills.ts', 'js')).toEqual([1])
+    expect(useLines('package web\n//go:embed assets/app.js\nvar fs embed.FS', ['go:embed'], 'web/assets/app.js', 'go')).toEqual([2])
   })
 })
 

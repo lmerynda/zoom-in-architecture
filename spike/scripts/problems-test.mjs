@@ -145,8 +145,164 @@ async function problemInAddress() {
   check('Forward returns to the next problem, its preview not carried over', forward.at === next.at && forward.pressed === 'false' && forward.mute === null, JSON.stringify(forward))
 }
 
+/**
+ * A preview opened from a link, left by Follow this link and come back to with Back draws what
+ * toggling it draws: the cut use ghosted and muted, no strong problem mark, the inspector previewing.
+ */
+async function previewDrawnAfterBack() {
+  await page.setViewport({ width: 1440, height: 900 })
+  await page.goto(`${base}?model=zoom-in-architecture&in=viewer&problem=cycle~viewer.controls~viewer.shell&whatif=1`, { waitUntil: 'load' })
+  await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+  await landed()
+  const drawn = () => page.evaluate(() => {
+    const s = window.__spike, r = s.renderer
+    return {
+      whatif: new URLSearchParams(location.search).get('whatif'), pressed: document.querySelector('.d-whatif-toggle')?.getAttribute('aria-pressed') ?? null,
+      warn: r.warn ? { all: [...r.warn.all].sort().join(), open: r.warn.open.size } : null, mute: r.mute ? [...r.mute].sort().join() : null,
+      strong: [...r.warnedLines().values()].filter(v => v === 2).length, ghosts: s.inv.drawn.routes.filter(x => x.ghost).length,
+    }
+  })
+  const direct = await drawn()
+  await page.evaluate(() => [...document.querySelectorAll('#details button')].find(b => b.textContent.startsWith('Follow this link')).click())
+  await sleep(600)
+  await landed()
+  await page.evaluate(() => history.back())
+  await sleep(1500)
+  await landed()
+  const back = await drawn()
+  await shot('preview-back')
+  await page.click('.d-whatif-toggle')
+  await sleep(200)
+  await page.click('.d-whatif-toggle')
+  await sleep(400)
+  const toggled = await drawn()
+  check('a linked preview draws no strong problem mark', direct.pressed === 'true' && direct.strong === 0 && direct.warn?.open === 0 && !!direct.mute && direct.ghosts > 0, JSON.stringify(direct))
+  check('Back after Follow this link draws the preview as toggling it does', back.whatif === '1' && back.strong === 0 && JSON.stringify(back) === JSON.stringify(toggled), JSON.stringify({ back, toggled }))
+  await page.setViewport({ width: 1600, height: 1000 })
+}
+
+/** Each highlighted line of the open call: its height, how much of it shows inside its pane and the wire, and how many of its points another element covers. */
+const evidenceSeen = () => ({
+  sheet: document.getElementById('details').className,
+  lines: [...document.querySelectorAll('.wire:not([hidden]) .w-pane .w-code .w-at')].map(a => {
+    const r = a.getBoundingClientRect(), c = a.closest('.w-code').getBoundingClientRect(), w = a.closest('.wire').getBoundingClientRect()
+    const top = Math.max(r.top, c.top, w.top, 0), bottom = Math.min(r.bottom, c.bottom, w.bottom, innerHeight)
+    let covered = 0
+    for (let y = Math.ceil(top) + 2; y < bottom - 2; y += 4) { const h = document.elementFromPoint(r.left + Math.min(60, r.width / 2), y); if (!h || !a.contains(h)) covered++ }
+    return { h: Math.round(r.height), visible: Math.max(0, Math.round(bottom - top)), covered }
+  }),
+})
+const SIZES = [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]
+
+/**
+ * A cycle's What-if explains its counting beside the preview (all, left out, counted, after, way
+ * by way), and following its link leads with the flagged use, open on the line that makes it real;
+ * the calls counted as context and those left out read apart. The self-map's App shell → Controls,
+ * whose entry file main.ts wires Controls three times, on a desktop, a phone and at 200%.
+ */
+async function cycleCounting() {
+  for (const [name, vp] of SIZES) {
+    await page.setViewport(vp)
+    await page.goto(`${base}?model=zoom-in-architecture&in=viewer&problem=cycle~viewer.controls~viewer.shell&whatif=1`, { waitUntil: 'load' })
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await landed()
+    const counted = await page.evaluate(() => {
+      const s = window.__spike, p = s.problems.list[s.problemAt], t = s.tree, d = document.getElementById('details')
+      const table = d.querySelector('.d-whatif .d-count-table'), box = d.querySelector('.d-whatif')
+      const rows = table ? [...table.querySelectorAll('tr')].map(tr => [...tr.children].map(c => c.textContent)) : []
+      const num = label => rows.find(r => r[0].startsWith(label))?.slice(1).map(Number) ?? null
+      const out = rows.filter(r => r[0].startsWith('Not counted')).reduce((acc, r) => acc.map((v, k) => v + Number(r[k + 1])), [0, 0])
+      const tr = table?.getBoundingClientRect(), dr = d.getBoundingClientRect()
+      return {
+        head: rows[0]?.slice(1) ?? null, want: [`${t.els[p.a].title} → ${t.els[p.b].title}`, `${t.els[p.b].title} → ${t.els[p.a].title}`], flagged: p.rels.length,
+        all: num('All uses'), entry: num('Not counted: main.ts'), out, counted: num('Counted by'), after: num('After the preview'),
+        hint: [...box.querySelectorAll('.d-hint')].map(h => h.textContent).find(h => h.startsWith('An entry file')) ?? null,
+        fits: !!tr && tr.left >= dr.left - 1 && tr.right <= dr.right + 1 && box.scrollWidth <= box.clientWidth + 1,
+        uncounted: [...d.querySelectorAll('.d-edge li.d-uncounted')].map(li => li.querySelector('.d-flag')?.textContent),
+        flaggedRows: d.querySelectorAll('.d-edge li.d-flagged').length,
+      }
+    })
+    await shot(`cycle-count-${name}`)
+    check(`${name}: the What-if counts each way beside its verdict, the flagged way first`, JSON.stringify(counted.head) === JSON.stringify(counted.want), JSON.stringify(counted))
+    check(`${name}: all = left out + counted, the flagged way's counted uses are the ones cut and none are left`,
+      !!counted.all && counted.all.every((v, k) => v === counted.out[k] + counted.counted[k]) && counted.counted[0] === counted.flagged && counted.after[0] === 0 && counted.after[1] === counted.counted[1] && counted.counted[1] > 0, JSON.stringify(counted))
+    check(`${name}: main.ts's wiring is named as left out, and why`, !!counted.entry && counted.entry[0] > 0 && /^An entry file wires every part by design, so this rule leaves out main\.ts’s \d+ uses? here\.$/.test(counted.hint ?? ''), JSON.stringify(counted))
+    check(`${name}: the table fits the panel`, counted.fits, JSON.stringify(counted))
+    check(`${name}: the panel marks each use left out as not counted, apart from the flagged one`, counted.uncounted.length === counted.out[0] + counted.out[1] && counted.uncounted.every(x => x === 'not counted') && counted.flaggedRows === counted.flagged, JSON.stringify(counted))
+    // The sheet as it stood before the wire took the screen: given back when the wire folds up.
+    const sheetBefore = await page.evaluate(() => document.getElementById('details').className)
+    // Follow this link: the flagged call leads, focused, then the calls counted, then those left out.
+    await page.evaluate(() => [...document.querySelectorAll('#details button')].find(b => b.textContent.startsWith('Follow this link')).click())
+    await sleep(900)
+    await landed()
+    const strands = await page.evaluate(() => {
+      const list = [...document.querySelectorAll('.wire:not([hidden]) .w-strand')]
+      const style = b => { const c = getComputedStyle(b); return { style: c.borderTopStyle, left: parseFloat(c.borderLeftWidth), color: c.borderLeftColor } }
+      return {
+        roles: list.map(b => b.dataset.role ?? null), first: list[0]?.querySelector('.w-pair')?.textContent ?? null, focused: document.activeElement === list[0],
+        tags: list.map(b => b.querySelector('.w-role')?.textContent ?? null), looks: list.map(style),
+      }
+    })
+    await shot(`cycle-strands-${name}`)
+    const rank = { flagged: 0, counted: 1, excluded: 2 }
+    check(`${name}: following the link leads with the flagged use, focused`, strands.roles[0] === 'flagged' && strands.first === 'places → logic' && strands.focused && strands.roles.filter(r => r === 'flagged').length === counted.flagged, JSON.stringify(strands))
+    check(`${name}: then the uses counted as context, then those left out, each saying so`, strands.roles.every((r, k) => k === 0 || rank[r] >= rank[strands.roles[k - 1]]) && strands.roles.filter(r => r === 'excluded').length === counted.out[0] + counted.out[1] && strands.tags.every((x, k) => x?.startsWith({ flagged: 'Flagged', counted: 'Counted', excluded: 'Not counted' }[strands.roles[k]])), JSON.stringify(strands))
+    const ex = strands.roles.indexOf('excluded'), co = strands.roles.indexOf('counted')
+    check(`${name}: the flagged, counted and left-out calls look apart`, strands.looks[0].left >= 3 && strands.looks[ex].style === 'dashed' && strands.looks[co].style === 'solid' && strands.looks[0].color !== strands.looks[co].color, JSON.stringify(strands.looks))
+    // Enter on it opens the flagged use on the line that calls a value, not one naming a type.
+    await page.keyboard.press('Enter')
+    await sleep(900)
+    await landed()
+    const call = await page.evaluate(() => ({
+      far: document.querySelector('.wire:not([hidden]) .w-far .w-where')?.textContent ?? null, near: document.querySelector('.wire:not([hidden]) .w-near .w-where')?.textContent ?? null,
+      at: document.querySelector('.wire:not([hidden]) .w-near .w-at')?.textContent ?? null, role: document.querySelector('.wire:not([hidden]) .w-foot .w-role')?.textContent ?? null,
+    }))
+    await shot(`cycle-flagged-call-${name}`)
+    check(`${name}: Enter opens the flagged use on its call of a value, and its declaration`, /places\.ts:\d+$/.test(call.near ?? '') && /same\(/.test(call.at ?? '') && /declares same$/.test(call.far ?? '') && call.role === 'Flagged: the use to cut', JSON.stringify(call))
+    // The wire owns the investigation space: both highlighted lines read whole, clipped by nothing and
+    // under nothing, in the first settled frame; on a phone the sheet folds to its bar for it.
+    const seen = await page.evaluate(evidenceSeen)
+    check(`${name}: both highlighted lines of the flagged use read whole as it opens${name === 'phone' ? ', the sheet folded under the wire' : ''}`, seen.lines.length === 2 && seen.lines.every(l => l.visible >= l.h - 1 && l.covered === 0) && (name !== 'phone' || seen.sheet.includes('collapsed')), JSON.stringify(seen))
+    // Back a step at a time to the map: the sheet as it was before the wire.
+    await page.keyboard.press('Escape'); await sleep(500)
+    await page.keyboard.press('Escape'); await sleep(900)
+    await landed()
+    const after = await page.evaluate(() => ({ wire: !!document.querySelector('.wire:not([hidden])'), sheet: document.getElementById('details').className }))
+    check(`${name}: folding the wire gives the sheet back as it was`, !after.wire && after.sheet === sheetBefore, JSON.stringify({ sheetBefore, ...after }))
+  }
+  await page.setViewport({ width: 1600, height: 1000 })
+}
+
+/**
+ * Bigbank's two people tie exactly on the coupling rank: the comparison says so, and that the map's
+ * order puts one first, never that volume decides, on a desktop, a phone and at 200%.
+ */
+async function honestTie() {
+  for (const [name, vp] of SIZES) {
+    await page.setViewport(vp)
+    await page.goto(`${base}?model=bigbank&layout=coupling&at=customer&rank=compare`, { waitUntil: 'load' })
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await landed()
+    await sleep(400)
+    const tie = await page.evaluate(() => {
+      const t = document.querySelector('.d-rank-table'), hint = t?.parentElement.querySelector('.d-hint')
+      const rows = t ? [...t.querySelectorAll('tr')].map(tr => [...tr.children].map(c => c.textContent)) : []
+      const r = hint?.getBoundingClientRect(), d = document.getElementById('details').getBoundingClientRect()
+      return { rows, hint: hint?.textContent ?? null, bold: t?.querySelectorAll('td.more').length ?? -1, inView: !!r && r.top >= Math.max(0, d.top) - 1 && r.bottom <= Math.min(innerHeight, d.bottom) + 1 }
+    })
+    if (!tie.inView) await page.evaluate(() => document.querySelector('.d-rank-table')?.parentElement.querySelector('.d-hint')?.scrollIntoView({ block: 'center' }))
+    await shot(`bigbank-tie-${name}`)
+    const score = tie.rows.find(r => r[0] === 'Score')
+    check(`${name}: an exact tie is said as one, the map's order putting the first first`, !!score && score[1] === score[2] && tie.hint === 'Both reach 1 of 1 sibling and have 7 relations. Their coupling scores are equal; original map order puts Personal Banking Customer first.' && tie.bold === 0, JSON.stringify(tie))
+  }
+  await page.setViewport({ width: 1600, height: 1000 })
+}
+
 try {
   await problemInAddress()
+  await previewDrawnAfterBack()
+  await cycleCounting()
+  await honestTie()
   // Knights of Darkness: a game server whose parts use each other.
   // Not asked for, no panel takes room; the bar's problems button opens the outline on the list.
   await page.goto(`${base}?model=knights-of-darkness`, { waitUntil: 'load' })
@@ -789,7 +945,84 @@ try {
   check('. frames the #1 beside the card it is compared with, not its inside', !ranked.inside && ranked.pair, JSON.stringify(ranked))
   check('Why frames the card with the siblings it reaches', !whyFramed.inside && whyFramed.partners.length === 0, JSON.stringify(whyFramed))
   check('Compare frames the two cards compared together', !compared.inside && compared.pair, JSON.stringify(compared))
+
+  // Compare's answer comes into view where it is pressed, and the comparison is in the address:
+  // a reload and Back set it back, both cards framed, on a desktop, a phone and at 200%.
+  for (const [name, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture&layout=coupling')
+    await landed()
+    const answer = () => page.evaluate(() => {
+      const s = window.__spike, R = s.renderer, t = s.tree, sel = R.selected, rank = R.ranking.rank, frames = s.freeFrames()
+      const seen = i => { const [x, y, w, h] = R.screenRectOf(i); return frames.some(([l, top, r, b]) => x >= l - 1 && y >= top - 1 && x + w <= r + 1 && y + h <= b + 1) }
+      const rival = sel > 0 ? t.children[t.parent[sel]].find(k => rank[k] === (rank[sel] === 1 ? 2 : rank[sel] - 1)) : -1
+      const tab = document.querySelector('.d-rank-table')?.getBoundingClientRect(), d = document.getElementById('details').getBoundingClientRect()
+      const mid = tab ? tab.top + tab.height / 2 : NaN
+      return {
+        rank: new URLSearchParams(location.search).get('rank'), at: new URLSearchParams(location.search).get('at'),
+        pressed: document.querySelector('.d-rank-compare')?.previousElementSibling?.getAttribute('aria-pressed') ?? null,
+        centre: Math.round(mid), inView: mid >= Math.max(0, d.top) && mid <= Math.min(innerHeight, d.bottom),
+        both: sel > 0 && rival > 0 && seen(sel) && seen(rival), inside: R.breadcrumb().includes(sel),
+      }
+    })
+    await key('.')
+    await page.click('.d-why-rank summary')
+    await sleep(200)
+    await landed()
+    await page.evaluate(() => [...document.querySelectorAll('.d-why-rank button')].find(b => b.textContent.startsWith('Compare with')).click())
+    await sleep(900)
+    await landed()
+    const pressed = await answer()
+    await shot(`coupling-compare-${name}`)
+    check(`${name}: Compare brings its table into view and names the comparison in the address`, pressed.inView && pressed.pressed === 'true' && pressed.both, JSON.stringify(pressed))
+    // The address follows the view on the next tick of the page's timer.
+    await sleep(1000)
+    check(`${name}: the address names the comparison`, (await answer()).rank === 'compare', JSON.stringify(await answer()))
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await landed()
+    await sleep(400)
+    const reloaded = await answer()
+    await shot(`coupling-compare-${name}-reloaded`)
+    check(`${name}: a reload sets the comparison back, both cards framed and its table in view`, reloaded.rank === 'compare' && reloaded.pressed === 'true' && reloaded.inView && reloaded.both && !reloaded.inside, JSON.stringify(reloaded))
+    // Away to the card compared with, then Back to the comparison.
+    await page.evaluate(() => document.querySelector('.d-rank-table th button').click())
+    await sleep(300)
+    await landed()
+    await sleep(1000)
+    const away = await answer()
+    await page.evaluate(() => history.back())
+    await sleep(300)
+    await landed()
+    const back = await answer()
+    check(`${name}: Back from the card compared with sets the comparison back`, away.at !== reloaded.at && away.rank === null && back.at === reloaded.at && back.pressed === 'true' && back.inView && back.both, JSON.stringify({ away, back }))
+  }
   await page.setViewport({ width: 1600, height: 1000 })
+
+  // A problem's two cards framed are what the reader asked to see, over a card flown to before:
+  // a narrower window frames both again, and the first size frames them as they were.
+  await open('model=knights-of-darkness')
+  await page.evaluate(() => { const s = window.__spike; s.fly(s.tree.children[0][0]) })
+  await landed()
+  await page.evaluate(() => window.__spike.openProblem(0))
+  await sleep(200)
+  await landed()
+  const framing = () => page.evaluate(() => {
+    const s = window.__spike, p = s.problems.list[s.problemAt], [l, t, r, b] = s.freeFrames()[0]
+    const inside = i => { const [x, y, w, h] = s.renderer.screenRectOf(i); return x >= l - 1 && y >= t - 1 && x + w <= r + 1 && y + h <= b + 1 }
+    return { both: inside(p.a) && inside(p.b), cam: [s.cam.x, s.cam.y, s.cam.z] }
+  })
+  const framedAt = await framing()
+  await page.setViewport({ width: 1000, height: 900 })
+  await sleep(1500)
+  await landed()
+  const narrow = await framing()
+  await page.setViewport({ width: 1600, height: 1000 })
+  await sleep(1500)
+  await landed()
+  const again = await framing()
+  const same = again.cam.every((v, k) => Math.abs(v - framedAt.cam[k]) <= 1e-6 * Math.max(1, Math.abs(framedAt.cam[k])))
+  check('a resize after a problem is framed keeps its two cards framed, and the old size frames them as before', framedAt.both && narrow.both && again.both && same, JSON.stringify({ framedAt, narrow, again }))
 
   check('no page errors', errors.length === 0, errors.join('\n'))
 } catch (e) {

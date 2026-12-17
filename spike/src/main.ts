@@ -1,5 +1,5 @@
 import { Application } from 'pixi.js'
-import { Camera } from './camera'
+import { Camera, composed, frameAll, shareIn, type Frame } from './camera'
 import { changeCount, renderChanges, sinceText } from './changes'
 import { CodeView, READ_LH, lineHtml, splitLines, type Cite, type Offer } from './code'
 import { langOf, tokenize } from './syntax'
@@ -15,15 +15,16 @@ import { Overview } from './overview'
 import { renderModelTabs } from './models'
 import { describeDiff, diffModels, reuseLayouts, stableOrder, startRects } from './live'
 import { Tree, type ModelJson } from './model'
+import { leafRest, restsAtLeaf } from './leaf'
 import { placeUrl, Places, type PlaceWords } from './places'
-import { findProblem, findProblems, problemFromWords, problemKey, problemNote, problemsAt, problemsSection, problemWords, type ProblemKey, type ProblemReport } from './problems'
+import { findProblem, findProblems, problemFromWords, problemKey, problemMarks, problemNote, problemsAt, problemsSection, problemWords, strandCounts, type ProblemKey, type ProblemReport } from './problems'
 import { Investigations } from './investigate'
 import { Reader } from './reader'
 import { CANVAS, count, OPEN_A, OPEN_B, Renderer, safeTop, setSafeTop } from './render'
 import { synthetic } from './synthetic'
-import { citeFromWords, citeWords, WireView, type WireState } from './wire'
-import type { ProblemPlace } from './controls/logic'
-import { demoWire, demoWords, startPart, type Demo } from './coach'
+import { citeFromWords, citeWords, findStrand, WireView, type WireState } from './wire'
+import { sameWire, type ProblemPlace, type RankPlace, type ReadPlace, type View } from './controls/logic'
+import { coachLesson, demoWire, demoWords, startPart, wentOn, type Bearing, type Demo } from './coach'
 import './endpoints.css'
 import './wire.css'
 
@@ -82,8 +83,10 @@ const values = (r: Ring) => Array.from(r.full ? r.a : r.a.slice(0, r.k))
 const pct = (v: number[], p: number) => { if (!v.length) return 0; const s = [...v].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))] }
 
 const INTRO_SEEN = 'zoom.introSeen'
+/** Set for the rest of the visit (the tab) once the reader went somewhere with the welcome up: it does not come back, on the other view either. */
+const INTRO_RETIRED = 'zoom.introRetired'
 /** The address words that name a destination (places.ts): a place, a selection, code, a lens, a followed arrow, a request, a problem. */
-const DESTINATION = ['at', 'in', 'file', 'line', 'lens', 'wire', 'call', 'req', 'problem', 'whatif']
+const DESTINATION = ['at', 'in', 'file', 'line', 'lens', 'change', 'wire', 'call', 'req', 'problem', 'whatif', 'rank']
 /** Set while the page crosses to another view, so the new page focuses what it opens at. */
 const CROSSED = 'zoom.crossed'
 /** What the first visit can offer: a connection to follow (coach.ts), else a part to go into; the API; and putting it away. */
@@ -103,7 +106,7 @@ interface IntroWays {
  */
 function showIntro(tree: Tree, surface: Surface, ways: IntroWays, again = false) {
   let seen = false
-  try { seen = localStorage.getItem(INTRO_SEEN) === '1' } catch { /* storage blocked: show it this time */ }
+  try { seen = localStorage.getItem(INTRO_SEEN) === '1' || sessionStorage.getItem(INTRO_RETIRED) === '1' } catch { /* storage blocked: show it this time */ }
   const box = $('welcome')
   if (seen || (again && box.hidden)) return
   const features = [...new Set(tree.els.flatMap(e => e.features ?? []))]
@@ -301,7 +304,15 @@ async function main() {
     const over = mini && mini.left < W && !whole ? mini : null
     const frames: [number, number, number, number][] = [[0, t, right, over ? over.top - 8 : bottom]]
     if (over) frames.push([0, t, Math.min(right, over.left - 8), bottom])
-    return frames
+    // The lens legend stands over the map at the top right: a frame it reaches into steps below it or
+    // left of it, whichever leaves more room (a phone: below; a wide window: left).
+    const lg = document.querySelector<HTMLElement>('.lens-legend'), g = lg && !lg.hidden && lg.getClientRects().length ? lg.getBoundingClientRect() : null
+    return g ? frames.map(([l, tt, r, b]): [number, number, number, number] => {
+      if (g.left >= r || g.right <= l || g.top >= b || g.bottom <= tt) return [l, tt, r, b]
+      const under: [number, number, number, number] = [l, Math.max(tt, g.bottom + 8), r, b], beside: [number, number, number, number] = [l, tt, Math.min(r, g.left - 8), b]
+      const area = (f: number[]) => Math.max(0, f[2] - f[0]) * Math.max(0, f[3] - f[1])
+      return area(under) >= area(beside) ? under : beside
+    }) : frames
   }
   // `m`: a live update moving `w0` into place. A container that was open before it has a scale of
   // its own all the way; one opening from nothing (a card becoming a container) has a near-zero one
@@ -362,99 +373,85 @@ async function main() {
   let morph: { t0: number; dur: number; e: number; from: { rect: Float64Array; content: Float64Array }; to: World; wasOpen: Uint8Array; cam0: [number, number, number]; cam1: [number, number, number]; handsOff: boolean; gap: { of: Intent; d: [number, number, number] } | null } | null = null
   /**
    * What the reader asked to see: a card (by id, since a live update may number the cards anew),
-   * the whole map, or nothing framed: a camera they moved by hand, or one a jump left somewhere
-   * no framing names (Back, a problem, a feature). The camera follows a framing wherever it is
-   * worked out again: a resize, the bar settling, the map laid out again, a live update moving into
-   * place (each step of it, a repeated update included), and a flight to it under way. It ends only
-   * when the reader moves the camera themselves (Camera.onHand) or asks for something else.
+   * the whole map, several cards framed together (a problem's two ends, an arrow, a comparison:
+   * frameCards), or nothing framed: a camera they moved by hand, or one a jump left somewhere no
+   * framing names (Back, a feature). The camera follows a framing wherever it is worked out again:
+   * a resize, the bar settling, the map laid out again, a live update moving into place (each step
+   * of it, a repeated update included), and a flight to it under way. It ends only when the reader
+   * moves the camera themselves (Camera.onHand) or asks for something else. Cards the map already
+   * showed when they were asked for (showCards) are framed where they stood: `still` names the free
+   * frame and layout that was in (frameKey), and the camera stays until those change. A leaf the
+   * map ends at, asked for as the place to be in (`rest`: a link's `in`), is framed as the wheel rests
+   * on it (leaf.ts), a place the breadcrumb names, not a card looked at from its parent.
    */
-  type Intent = { kind: 'card'; id: string } | { kind: 'whole' } | { kind: 'free' }
+  type Intent = { kind: 'card'; id: string } | { kind: 'rest'; id: string } | { kind: 'whole' } | { kind: 'cards'; ids: string[]; still: string | null } | { kind: 'free' }
   let intent: Intent = { kind: 'free' }
   /** The card the reader asked to see, in the current tree: 0 for the whole map, -1 for none. */
-  const intended = () => (intent.kind === 'whole' ? 0 : intent.kind === 'card' ? tree.byId.get(intent.id) ?? -1 : -1)
+  const intended = () => (intent.kind === 'whole' ? 0 : intent.kind === 'card' || intent.kind === 'rest' ? tree.byId.get(intent.id) ?? -1 : -1)
   cam.onHand = () => { intent = { kind: 'free' }; if (morph) morph.handsOff = true }
+  /** A camera to fly to or set: its centre and zoom, and for cards framed together the hold that keeps them drawn there. */
+  type Framing = { x: number; y: number; z: number; hold?: { ends: number[]; k: number } }
   /**
-   * The camera that frames several cards together in the largest free frame, no closer than any one
-   * of them alone, and close enough that every container they sit in is open, so each is drawn as
-   * itself: on a narrow screen that can leave them past its edges, centred on the space between.
+   * The camera that frames several cards together in the largest free frame below the place's held
+   * tab, no closer than any one of them alone: all of them, and the route between two, whole inside
+   * it, however far apart they stand. Where that is further out than their containers open (a phone,
+   * 200%, cards at opposite corners), the framing holds those containers open (render.ts hold), so
+   * each card is still drawn as itself and named, rather than favouring one and losing the other.
    */
+  const cardBox = (n: number) => { const r = world.rect; return [r[n * 4], r[n * 4 + 1], r[n * 4] + r[n * 4 + 2], r[n * 4 + 1] + r[n * 4 + 3]] }
+  /** The zoom from which cards are drawn as themselves, their arrows ending at them: each one's parent half open (render.ts rep()). */
+  const drawnFrom = (nodes: number[]) => {
+    let least = 0
+    for (const n of nodes) for (let c = tree.parent[n]; c > 0; c = tree.parent[c]) least = Math.max(least, ((OPEN_A + OPEN_B) / 2 + 6) / (CARD_W * openScale(world, c)))
+    return least
+  }
+  /** The route drawn between two cards, every bend of it: none for one card or several. */
+  const routeOf = (nodes: number[]) => (nodes.length === 2 ? renderer.router.route(nodes[0], nodes[1]) ?? [] : [])
   const frameCards = (nodes: number[]) => {
-    const r = world.rect
-    const box = (ns: number[]) => {
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-      for (const n of ns) { x0 = Math.min(x0, r[n * 4]); y0 = Math.min(y0, r[n * 4 + 1]); x1 = Math.max(x1, r[n * 4] + r[n * 4 + 2]); y1 = Math.max(y1, r[n * 4 + 1] + r[n * 4 + 3]) }
-      return { x0, y0, x1, y1 }
-    }
+    const r = world.rect, box = cardBox
     const most = Math.min(...nodes.map(n => frameFor(n).z))
-    // A card is drawn as itself, its arrows ending at it, once its parent is half open (render.ts rep()).
-    let opens = 0
-    for (const n of nodes) for (let c = tree.parent[n]; c > 0; c = tree.parent[c]) opens = Math.max(opens, ((OPEN_A + OPEN_B) / 2 + 6) / (CARD_W * openScale(world, c)))
-    let best = { z: 0, x: 0, y: 0 }
-    // Cards, not the whole map: the minimap shows once the view lands, so they keep clear of it.
-    for (const [l, t, rr, b] of freeFrames(false)) {
-      const all = box(nodes), fw = Math.max(40, rr - l) - 32, fh = Math.max(40, b - t) - 32
-      const fits = Math.min(most, fw / Math.max(1e-9, all.x1 - all.x0), fh / Math.max(1e-9, all.y1 - all.y0))
-      // Too far apart to show both open: the first (a problem's flagged side) is framed in half the
-      // space, so its arrow has room to leave it toward the other.
-      const on = fits >= opens ? all : box(nodes.slice(0, 1))
-      const room = on === all ? 1 : 2
-      const z = Math.max(opens, Math.min(most, fw / room / Math.max(1e-9, on.x1 - on.x0), fh / room / Math.max(1e-9, on.y1 - on.y0)))
-      if (z <= best.z) continue
-      // Only the flagged card shows open: the view is centred a third of the frame along its arrow's
-      // own route from it, so the card and where the arrow leaves it are both in view.
-      let cx = (on.x0 + on.x1) / 2, cy = (on.y0 + on.y1) / 2
-      const route = on !== all && nodes.length > 1 ? renderer.router.route(nodes[0], nodes[1]) : null
-      if (route && route.length >= 4) {
-        let left = Math.min(fw, fh) / 3 / z
-        cx = route[0]; cy = route[1]
-        for (let j = 2; j < route.length && left > 0; j += 2) {
-          const dx = route[j] - cx, dy = route[j + 1] - cy, d = Math.hypot(dx, dy), u = Math.min(1, left / Math.max(1e-9, d))
-          cx += dx * u; cy += dy * u; left -= d
-        }
-        // Not so far that the card's name leaves the view: its top-left corner, and its heading's
-        // first stretch, stay inside the frame. The arrow's first 24 px come first, though: on a
-        // narrow screen a wide card may lose the start of its name rather than its arrow.
-        const hw = (fw + 32) / 2 / z, hh = (fh + 32) / 2 / z, m = 12 / z
-        // On a screen narrower than the card open, its name and the arrow's far end cannot both show: the name does.
-        cx = Math.min(on.x0 + hw - m, Math.max(on.x0 + Math.min(on.x1 - on.x0, 160 / z) - hw + m, cx))
-        cy = Math.min(on.y0 + hh - m, Math.max(on.y0 + Math.min(on.y1 - on.y0, 40 / z) - hh + m, cy))
-        let px = route[0], py = route[1], need = 24 / z
-        for (let j = 2; j < route.length && need > 0; j += 2) {
-          const dx = route[j] - px, dy = route[j + 1] - py, d = Math.hypot(dx, dy), u = Math.min(1, need / Math.max(1e-9, d))
-          px += dx * u; py += dy * u; need -= d
-        }
-        for (const [x, y] of [[route[0], route[1]], [px, py]]) {
-          cx = Math.min(x + hw - m, Math.max(x - hw + m, cx))
-          cy = Math.min(y + hh - m, Math.max(y - hh + m, cy))
-        }
-      }
-      best = { z, x: cx - ((l + rr) / 2 - cam.w / 2) / z, y: cy - ((t + b) / 2 - cam.h / 2) / z }
-    }
-    return best
+    const least = drawnFrom(nodes)
+    const route = routeOf(nodes)
+    // The part they share keeps its top-left corner, where its name is, in view: past it, its name
+    // would be held over the top of the frame, on the cards themselves.
+    const home = nodes.reduce((a, n) => tree.lca(a, n))
+    const at = home > 0 && !nodes.includes(home) ? [r[home * 4], r[home * 4 + 1]] : []
+    // Clear of the minimap, which shows once the view lands. Worked out from the map and the panels
+    // alone, so a resize and back frames them as before.
+    const f = freeFrames(false).map(fr => frameAll(nodes.map(box), [...route, ...at], fr, cam.w, cam.h, most, least)).reduce((a, c) => (c.z > a.z ? c : a))
+    return { x: f.x, y: f.y, z: f.z, hold: { ends: nodes, k: f.hold } }
   }
   /**
    * Flies to cards framed together, each drawn as itself (frameCards), once the panel has settled
    * (a phone's sheet opens with an arrow), so the frame keeps clear of it.
    */
-  const flyToCards = (nodes: number[]) => queueMicrotask(() => { const f = frameCards(nodes), vw = cam.w / f.z, vh = cam.h / f.z; cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1) })
+  const flyToCards = (nodes: number[]) => {
+    const asked: Intent = { kind: 'cards', ids: nodes.map(n => tree.els[n].id), still: null }
+    intent = asked
+    queueMicrotask(() => { const f = intent === asked && framed(); if (f) flyFrame(f) })
+  }
+  /** Flies to a framing (centre and zoom, and cards framed together's hold), as the page steering the camera. */
+  const flyFrame = (f: Framing) => {
+    renderer.hold = f.hold ?? null
+    const vw = cam.w / f.z, vh = cam.h / f.z
+    cam.steer(() => cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1))
+  }
   /** Flies to card i (0: the whole map), which becomes what the reader asked to see. */
   const fit = (i = 0) => {
-    const f = frameNow(i), vw = cam.w / f.z, vh = cam.h / f.z
+    const f = frameNow(i)
     if (i === 0) renderer.wholeZ = f.z
-    cam.steer(() => cam.flyTo(f.x - vw / 2, f.y - vh / 2, vw, vh, now(), 1))
+    flyFrame(f)
     intent = i > 0 ? { kind: 'card', id: tree.els[i].id } : { kind: 'whole' }
   }
-  /** Frames card i at once, no flight (on load), and it becomes what the reader asked to see. */
-  const setFrame = (i: number) => {
-    intent = i > 0 ? { kind: 'card', id: tree.els[i].id } : { kind: 'whole' }
+  /**
+   * Frames card i at once, no flight (on load), and it becomes what the reader asked to see; `place`:
+   * as the place to be in, so a leaf the map ends at rests framed as the wheel left it.
+   */
+  const setFrame = (i: number, place = false) => {
+    intent = i > 0 ? { kind: place && restsAtLeaf(tree, i) ? 'rest' : 'card', id: tree.els[i].id } : { kind: 'whole' }
     reframe()
   }
   const setWhole = () => setFrame(0)
-  /**
-   * Works the camera out again from what the reader asked to see, for the map and the screen as
-   * they are now: set there, or a flight under way sent there. False when nothing is framed (the
-   * camera is the reader's) or the card asked for is gone.
-   */
   /**
    * The framing of card i now. During a live update's move, framings are worked out only for the
    * layouts it runs between (halfway, a container's framing would switch from crowded to roomy in
@@ -474,17 +471,67 @@ async function main() {
     const ox = a[0] + (b[0] - a[0]) * e, oy = a[1] + (b[1] - a[1]) * e, s = Math.exp(Math.log(a[2]) + (Math.log(b[2]) - Math.log(a[2])) * e)
     return { x: r[i * 4] + w / 2 + ox * w, y: r[i * 4 + 1] + r[i * 4 + 3] / 2 + oy * w, z: s / w }
   }
+  /**
+   * The framing of what the reader asked to see, for the map and the screen as they are now: null
+   * when nothing is framed (the camera is the reader's) or every card asked for is gone.
+   */
+  const framed = (): Framing | null => {
+    // Clear of the minimap, as the wheel rests it: it shows once the view lands, never counted as the whole map.
+    if (intent.kind === 'rest') { const i = intended(); return i > 0 ? leafRest(world.rect.subarray(i * 4, i * 4 + 4), freeFrames(false)[0], cam.w, cam.h) : null }
+    if (intent.kind !== 'cards') { const i = intended(); return i < 0 ? null : frameNow(i) }
+    const nodes = intent.ids.map(id => tree.byId.get(id) ?? -1).filter(n => n > 0)
+    if (!nodes.length) return null
+    // Cards the map showed where they stood when asked for: they stay there while the free frame
+    // and the layout do; once either changes (a resize, a panel, the map laid out again), there too
+    // if the camera as it now is still shows them whole (composed), else framed as any cards are.
+    if (intent.still != null) {
+      const key = frameKey()
+      if (key !== intent.still) intent.still = drawnFrom(nodes) <= cam.z && composed(nodes.map(cardBox), routeOf(nodes), freeFrames(false), cam) ? key : null
+      if (intent.still != null) return { x: cam.x, y: cam.y, z: cam.z }
+    }
+    return frameCards(nodes)
+  }
+  /** What a framing is worked out from besides the map: the screen, the free frames, the layout's shape. */
+  const frameKey = () => JSON.stringify([cam.w, cam.h, freeFrames(false), rootAspect])
+  /**
+   * Whether the map shows cards together as they are now drawn: each drawn as itself, nine tenths in
+   * view with its name, below the bars and the place's held tab and clear of the panels, and between
+   * two, the route's every bend and the middle of every stretch, where its label goes (composed).
+   * The minimap, a corner over the map, counts as covering only what it covers.
+   */
+  const cardsShown = (nodes: number[]) => {
+    const frames = freeFrames(true).map(([l, top, r, b]): Frame => [l, Math.max(top, renderer.clipTop), r, b])
+    const seen = (r: [number, number, number, number] | null, k: number) => !!r && Math.max(...frames.map(f => shareIn(r, f))) >= k
+    return nodes.every(i => renderer.rep(i) === i && seen(renderer.nameRect(i), 0.99)) && composed(nodes.map(cardBox), routeOf(nodes), frames, cam)
+  }
+  /**
+   * Shows cards together, the contract every way into a relation keeps (a folded wire, a key
+   * stepping to what the selection uses): the camera stays when the map already shows them
+   * (cardsShown), else flies to them framed together (flyToCards). Either way they are what the
+   * reader asked to see from then on, framed again as the screen or the panels change.
+   */
+  const showCards = (nodes: number[]) => {
+    if (!cardsShown(nodes)) return flyToCards(nodes)
+    intent = { kind: 'cards', ids: nodes.map(n => tree.els[n].id), still: frameKey() }
+    renderer.hold = null
+  }
+  /**
+   * Works the camera out again from what the reader asked to see, for the map and the screen as
+   * they are now: set there, or a flight under way sent there. False when nothing is framed (the
+   * camera is the reader's) or what was asked for is gone.
+   */
   const reframe = () => {
+    const f = framed()
+    if (!f) return false
+    renderer.hold = f.hold ?? null
     const i = intended()
-    if (i < 0) return false
-    const f = frameNow(i)
     if (i === 0) renderer.wholeZ = f.z
     cam.steer(() => {
       if (cam.aim(f.x, f.y, f.z)) return
       // During a move, the gap it began with, closing as it goes: no jump when the new version frames the card otherwise.
       const g = morph?.gap?.of === intent ? morph.gap.d : null, k = g ? 1 - morph!.e : 0
       // A container open before the move stays open through it, at its opening scale now (render.ts draws its cards from there).
-      const open = morph && morph.wasOpen[i] && tree.children[i].length ? (OPEN_A + 12) / (CARD_W * openScale(world, i)) : 0
+      const open = i > 0 && morph && morph.wasOpen[i] && tree.children[i].length ? (OPEN_A + 12) / (CARD_W * openScale(world, i)) : 0
       cam.set(f.x + (g ? g[0] * k : 0), f.y + (g ? g[1] * k : 0), Math.max(open, f.z * (g ? Math.exp(g[2] * k) : 1)))
     })
     return true
@@ -495,11 +542,13 @@ async function main() {
    * else flown to if that framing is elsewhere.
    */
   const refit = () => {
-    const i = intended()
-    if (i < 0) return
+    const f = framed()
+    if (!f) return
     if (cam.flying || morph) { reframe(); return }
-    const f = frameNow(i)
-    if (Math.hypot(f.x - cam.x, f.y - cam.y) * cam.z > 1 || Math.abs(f.z / cam.z - 1) > 1e-3) fit(i)
+    if (Math.hypot(f.x - cam.x, f.y - cam.y) * cam.z > 1 || Math.abs(f.z / cam.z - 1) > 1e-3) {
+      if (intended() === 0) renderer.wholeZ = f.z
+      flyFrame(f)
+    }
   }
   const resize = () => {
     const z0 = cam.z
@@ -571,6 +620,8 @@ async function main() {
   const measureHud = () => {
     // Both legends: the arrows' at the foot, the lens's under the bar.
     renderer.hud = ['stats', 'minimap', 'help', 'details', 'pinned', 'arrows', 'lens-legend', 'zoombar', 'thumb-back'].map(id => { const e = document.getElementById(id) ?? document.querySelector(`.${id}`); const r = e && !e.hidden ? e.getBoundingClientRect() : null; return r ? [r.x, r.y, r.width, r.height] : [0, 0, 0, 0] })
+    // Where a relation's pinned names may stand (render.ts drawSubject): clear of the bar, the panels and the minimap.
+    renderer.free = freeFrames()
   }
   cam.resize(app.screen.width, app.screen.height)
   setWhole()
@@ -595,7 +646,8 @@ async function main() {
     },
     frame: nodes => { controls.leave(); flyToCards(nodes) },
     requests: () => (view === 'requests' ? raw : other), cardOf: (p, near) => cardOf(p, near),
-    requestsHref: id => placeUrl(`?model=${encodeURIComponent(modelName)}&view=requests`, { at: id }),
+    // The stop and the request it is on: a stop outside the endpoint (the caller) says the request too.
+    requestsHref: (at, req, from) => placeUrl(`?model=${encodeURIComponent(modelName)}&view=requests`, { at, req: at === req ? null : req, from: from === at ? null : from }),
     toast: (s, hint) => controls.toast.show(s, hint), announce: s => { $('announce').textContent = s },
   })
   new ResizeObserver(() => {
@@ -641,6 +693,8 @@ async function main() {
    */
   type SheetPos = 'collapsed' | 'half' | 'full'
   const SHEET_POS: SheetPos[] = ['collapsed', 'half', 'full']
+  /** How the sheet stood when a followed wire folded it (followWire), to give back when the wire folds up; null when the wire did not fold it. */
+  let sheetBeforeWire: SheetPos | null = null
   let focusInPanel = false
   details.addEventListener('focusin', () => { focusInPanel = true })
   details.addEventListener('focusout', ev => { if (!details.contains(ev.relatedTarget as Node | null)) focusInPanel = false })
@@ -740,21 +794,24 @@ async function main() {
   let controls: ReturnType<typeof installControls>
   /**
    * How far the wheel may zoom in at a screen point: a file until its code reads at full size across
-   * the view (or, with no code to show, to a screen and a half); empty space in a card until that card is a
-   * screen and a half wide, so a wheel on a gutter never dives into nothing. Pointing at a card
-   * inside goes on.
+   * the view (or, with no code to show, to a screen and a half); a leaf with no file until it rests framed
+   * among its siblings (leaf.ts); empty space in a card until that card is a screen and a half wide, so a
+   * wheel on a gutter never dives into nothing. Pointing at a card inside goes on.
    */
   const zoomLimit = (sx: number, sy: number) => {
     const i = renderer.pick(sx, sy)
+    const rest = (k: number) => leafRest(world.rect.subarray(k * 4, k * 4 + 4), freeFrames()[0], cam.w, cam.h).z
+    if (restsAtLeaf(tree, i)) return rest(i)
     if (i > 0 && !tree.children[i].length) {
       const room = code.room(i)
       if (room) return cam.z * room
     }
-    // Empty space in a container: on until its smallest card is most of a screen wide, so the
-    // wheel never strands you in a gap, yet always reaches readable names.
+    // Empty space in a container: on until its smallest card is most of a screen wide (a leaf that
+    // ends the map, until it would rest), so the wheel never strands you in a gap, yet always reaches
+    // readable names.
     const c = Math.max(0, i), kids = tree.children[c]
-    const smallest = kids.length ? Math.min(...kids.map(k => world.rect[k * 4 + 2])) : world.rect[c * 4 + 2]
-    return Math.max((cam.w * 1.5) / world.rect[c * 4 + 2], (cam.w * 0.6) / smallest)
+    const reach = kids.length ? Math.max(...kids.map(k => (restsAtLeaf(tree, k) ? rest(k) : (cam.w * 0.6) / world.rect[k * 4 + 2]))) : (cam.w * 0.6) / world.rect[c * 4 + 2]
+    return Math.max((cam.w * 1.5) / world.rect[c * 4 + 2], reach)
   }
   /** How far the wheel may zoom out: a little past the whole landscape. */
   const zoomFloor = () => 0.5 * Math.min((cam.w * 0.92) / world.rect[2], (cam.h * 0.92) / world.rect[3])
@@ -773,22 +830,36 @@ async function main() {
   }
   /** Where a card's own code starts: the part of the file it stands for, else its first line. */
   const startOf = (i: number) => Number(tree.els[i].metadata?.span?.split('-')[0]) || 1
-  /** The file being read and its line, while its card is the selection or the place you are in. */
-  let reading: { id: string; line: number } | null = null
   const reader = new Reader()
-  reader.onLine = line => { if (reading) reading.line = line }
   /** Where a file read in place was opened from: the camera to return to, and its card. */
   let readFrom: { i: number; cam: [number, number, number] } | null = null
+  /** What opened the reader (a Read file, Read code, a row): putting it down returns focus there. */
+  let readOpener: HTMLElement | null = null
+  /**
+   * The history entry that is the reader's, -1 when there is none (it came with a jump, or a link
+   * opened the visit). The reader is a place: Back closes it, and putting it down (Back to
+   * map, Esc) goes back off that entry the same way, so Back after it does not open it again.
+   */
+  let readEntry = -1
   // Closed, the panels it hid come back (a phone's sheet): what the reader asked to see is framed for
   // them. Read in place, the map returns exactly where it was, the line last read where the reader left it.
-  reader.onClose = at => {
-    reading = null; document.body.classList.remove('reading'); $('stage').inert = false
-    const from = readFrom
-    readFrom = null
+  reader.onClose = (at, how, path) => {
+    document.body.classList.remove('reading'); $('stage').inert = false
+    const from = how === 'away' ? null : readFrom, opener = readOpener, entry = readEntry
+    readFrom = null; readOpener = null; readEntry = -1
     code.press(0)
-    // Read from a followed wire: back to its code, as it was.
-    if (wire.isOpen) { wire.root.querySelector<HTMLElement>('.w-read:not([hidden])')?.focus({ preventScroll: true }); return }
-    app.canvas.focus({ preventScroll: true })
+    if (how === 'dismiss' && entry >= 0 && places.k === entry) places.back()
+    // Put down where opening it added no place (it came with a jump or a link): the address stops naming the file.
+    else if (how === 'dismiss') places.update(controls.view())
+    // Back where it was opened (left for another place, focus goes there): a followed wire's Read file
+    // for the file read, by Back and Forward too; else the control that opened it; else the map.
+    if (how !== 'away') {
+      const panes = wire.isOpen ? [...wire.root.querySelectorAll<HTMLElement>('.w-pane')] : []
+      const cited = panes.find(p => p.querySelector('.w-where')?.textContent?.startsWith(`${path}:`))?.querySelector<HTMLElement>('.w-read:not([hidden])')
+      const back = cited ?? (opener?.isConnected && opener.checkVisibility() ? opener : null) ?? (wire.isOpen ? wire.root.querySelector<HTMLElement>('.w-read:not([hidden])') : app.canvas)
+      back?.focus({ preventScroll: true })
+    }
+    if (wire.isOpen) return
     requestAnimationFrame(() => {
       refit()
       if (!from) return
@@ -800,14 +871,31 @@ async function main() {
     })
   }
   /**
+   * The reader has opened: by the reader's own hand (not a link, nor the browser's Back or Forward)
+   * it is a new place, unless it came with a jump that made one already. `before`: the view it opened over.
+   */
+  const readerOpened = (before: View, opener: Element | null, restoring: boolean, jumped: boolean) => {
+    document.body.classList.add('reading')
+    // Opened by Back or Forward (or a link), the current entry is the reader's own: putting it down leaves it all the same.
+    if (restoring) { readEntry = places.k > 0 ? places.k : -1; return }
+    readOpener = opener instanceof HTMLElement && opener !== document.body && !opener.closest('.reader') ? opener : readOpener
+    if (jumped) { readEntry = -1; return }
+    const k = places.k
+    places.record(before, controls.view())
+    readEntry = places.k > k ? places.k : -1
+  }
+  /**
    * Reads card i's file at a line: the card is selected and framed among its neighbours, and its
    * code opens over the map in one scrolling column. Double-click, Enter, Read code and a cited
    * line all come here. Offered on the map (`here`: the caption names it), it is read in place: the
    * camera stays, the reader grows out of the reading column, and closing returns to that camera.
+   * `restoring`: a link or the browser's Back or Forward opens it, and the place is already theirs.
    */
-  const openCode = async (i: number, line: number, here: Offer | null, overWire = false) => {
+  const openCode = async (i: number, line: number, here: Offer | null, overWire = false, restoring = false) => {
     const path = tree.els[i]?.metadata?.path
     if (i <= 0 || !path) return
+    const before = controls.view(), opener = document.activeElement
+    let jumped = false
     code.press(0)
     if (here) {
       readFrom = { i, cam: [cam.x, cam.y, cam.z] }
@@ -815,15 +903,13 @@ async function main() {
       // Where the panel is a sheet over the map, selecting would cover the code being read.
       if (renderer.selected !== i && innerWidth >= 1100) select(i)
     // From a followed wire the reader opens over it and the map stays as it was, so closing returns to the wire.
-    } else if (renderer.selected !== i && !overWire) controls.goSelect(i)
+    } else if (renderer.selected !== i && !overWire && !restoring) { controls.goSelect(i); jumped = true }
     // Fetching and preparing a big file takes a moment; say so at once.
     // The map under the reader takes no focus or keys while the code covers it.
     $('stage').inert = true
     const slow = setTimeout(() => controls.toast.show(`Opening ${path.split('/').pop()}:${line}`), 400)
     const src = await code.prepared(i)
     clearTimeout(slow)
-    reading = { id: tree.els[i].id, line }
-    document.body.classList.add('reading')
     // "← back to POST /market/{id}/buy" goes to the endpoint it names, selected; Close and Esc stay on the file.
     // Resolved by id when pressed: a live update may have renumbered the cards meanwhile.
     const fileId = tree.els[i].id
@@ -835,7 +921,28 @@ async function main() {
     // The column's place in screen px, as the reader measures itself.
     const c = app.canvas.getBoundingClientRect(), at = here?.at ?? null
     const from = at && { y: at.y + c.top, x: at.x + c.left, box: { x0: at.box.x0 + c.left, y0: at.box.y0 + c.top, x1: at.box.x1 + c.left, y1: at.box.y1 + c.top } }
-    reader.open(path, tree.els[i].title, tree.els[tree.parent[i]].title, line, src, () => void openCode(i, line, null, overWire), from)
+    reader.open(path, tree.els[i].title, tree.els[tree.parent[i]].title, line, src, () => void openCode(i, line, null, overWire, true), from)
+    readerOpened(before, opener, restoring, jumped)
+  }
+  /** Reads a cited file from a followed wire: its card's code, or a file the map shows nowhere from its uploaded source. */
+  const readCited = (path: string, line: number, restoring = false) => {
+    const e = wire.ends, j = cardOf(path, e ? e[0] : renderer.selected)
+    if (j > 0) return void openCode(j, line, null, true, restoring)
+    // A cited file the map shows nowhere (the dev server's route): read from its uploaded source all the same.
+    const before = controls.view(), opener = document.activeElement
+    void wireLines(path).then(src => {
+      if (!src) return controls.toast.show(`The source of ${path} was not uploaded`)
+      $('stage').inert = true
+      reader.onBack = () => {}
+      reader.open(path, path.split('/').pop()!, path.split('/').slice(-2, -1)[0] ?? '', line, { lines: splitLines(src.text), html: src.html, cited: new Map([[line, []]]), marks: new Map() }, () => {}, null)
+      readerOpened(before, opener, restoring, false)
+    })
+  }
+  /** The reader as a place names it (history): open that file at its line, or close it, recording nothing. */
+  const restoreRead = (r: ReadPlace | null) => {
+    if (!r) return reader.close('history')
+    if (reader.reading?.path === r.path) return
+    readCited(r.path, r.line, true)
   }
   /** A file's lines as markup for the wire view: the card's prepared lines when the map shows it, else coloured here. */
   const wireLines = async (path: string) => {
@@ -858,52 +965,104 @@ async function main() {
     },
     rectOf: i => { const s = $('stage').getBoundingClientRect(), r = renderer.screenRectOf(i); return [s.left + r[0], s.top + r[1], r[2], r[3]] },
     lines: wireLines,
-    read: (path, line) => {
-      const e = wire.ends, j = cardOf(path, e ? e[0] : -1)
-      if (j > 0) return void openCode(j, line, null, true)
-      // A cited file the map shows nowhere (the dev server's route): read from its uploaded source all the same.
-      void wireLines(path).then(src => {
-        if (!src) return controls.toast.show(`The source of ${path} was not uploaded`)
-        $('stage').inert = true
-        document.body.classList.add('reading')
-        reader.onBack = () => {}
-        reader.open(path, path.split('/').pop()!, path.split('/').slice(-2, -1)[0] ?? '', line, { lines: splitLines(src.text), html: src.html, cited: new Map([[line, []]]), marks: new Map() }, () => {}, null)
-      })
-    },
+    read: (path, line) => readCited(path, line),
     go: j => { wire.close(false); controls.goSelect(j) },
     onChange: (from, to) => { const v = controls.view(); places.record({ ...v, wire: from }, { ...v, wire: to }); coachStep(to) },
     onCite: () => places.update(controls.view()),
-    // Folded up: the arrow stays in the panel, where Esc puts it down.
-    onClose: () => { if (document.activeElement === document.body || !document.activeElement) focusHeading() },
+    // Followed from an open problem between the same two cards: its calls as the problem's rule counts them.
+    lens: (s, t, rels) => {
+      const p = problemShown() ? problems!.list[problemAt] : null
+      return p && ((p.a === s && p.b === t) || (p.a === t && p.b === s)) ? strandCounts(tree, p, rels) : null
+    },
+    // Folded up: the arrow stays in the panel, where Esc puts it down, and on the map in view.
+    onClose: (s, t) => {
+      // The sheet the wire folded comes back as it stood, before the map frames the relation in the room it leaves.
+      if (sheetBeforeWire && matchMedia(SHEET).matches && !details.hidden) setSheetPos(sheetBeforeWire)
+      sheetBeforeWire = null
+      if (document.activeElement === document.body || !document.activeElement) focusHeading()
+      showRelation(s, t)
+    },
   })
+  /**
+   * A folded wire lands on a map that shows the relation it was about (showCards): both cards, each
+   * drawn as itself and named, and the route between them, every bend and its label, in the free
+   * frame. The map does not move when it already shows that (folding up lands where the wire opened);
+   * when it does not (a link opened inside a part, a phone, 200%, a route bending past the screen's
+   * edge) the two cards are framed together (frameCards), held open however far apart they stand.
+   * Either way the pair is the camera's subject from then on, so a resize or a panel moving frames it
+   * again: a link and the toolbar's Changes end on the same composition.
+   * Not when the fold made way for something else: a card gone to, another arrow, a flight.
+   */
+  const showRelation = (s: number, t: number) => {
+    const e = renderer.edge
+    if (wire.isOpen || cam.flying || renderer.selected > 0 || !e || s <= 0 || t <= 0) return
+    // The arrow in the panel is this one, or one rolled up from it (its ends stood for by cards holding them when it was picked).
+    if (!(e.s === s || tree.isAncestor(e.s, s)) || !(e.t === t || tree.isAncestor(e.t, t))) return
+    // The arrow is named by the cards themselves, as an opened change's: whatever stood for them before.
+    renderer.edge = { s, t }
+    showCards([s, t])
+  }
+  /**
+   * Followed, the wire owns the investigation space: a phone's sheet, at any height but folded, folds
+   * to its bar before the wire takes its frame, so the evidence reads whole in the first frame (the
+   * half sheet stood at exactly half the screen, and a test on "below the middle" let it stay up over
+   * the far end's line). How it stood is kept, and given back when the wire folds up.
+   */
   const followWire = (s: number, t: number, rels: number[]) => {
-    // A phone's sheet folds to its bar, so the wire has the screen.
-    if (details.getBoundingClientRect().top > cam.h / 2) setSheet(false)
+    if (matchMedia(SHEET).matches && !details.hidden && sheetPos() !== 'collapsed') {
+      if (!wire.isOpen) sheetBeforeWire = sheetPos()
+      setSheetPos('collapsed')
+    }
     wire.open(s, t, rels)
   }
+  /**
+   * An open wire owns its frame as the reader owns its room: no Tab stop sits under it. Each control
+   * outside the wire whose middle hit-tests into the wire (Fit and the zoom buttons under its footer at
+   * 200%, the map's canvas under its body) leaves the Tab order while the wire stands, and is hidden
+   * (index.html) unless it is the map itself; folding the wire gives each its own tabindex back.
+   * Measured again whenever the wire is drawn, moved, resized or starts to fold.
+   */
+  const UNDER = 'data-under-wire'
+  const underWire = () => {
+    for (const e of document.querySelectorAll<HTMLElement>(`[${UNDER}]`)) {
+      const was = e.getAttribute(UNDER)!
+      if (was === '') e.removeAttribute('tabindex'); else e.setAttribute('tabindex', was)
+      e.removeAttribute(UNDER)
+    }
+    if (!wire.isOpen || wire.root.classList.contains('closing')) return
+    for (const e of document.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, summary, [tabindex]')) {
+      if (e.tabIndex < 0 || wire.root.contains(e) || !e.checkVisibility()) continue
+      const r = e.getBoundingClientRect()
+      if (!r.width || !r.height) continue
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      if (!hit || !wire.root.contains(hit)) continue
+      e.setAttribute(UNDER, e.getAttribute('tabindex') ?? '')
+      e.tabIndex = -1
+    }
+  }
+  let underFrame = 0
+  const measureUnder = () => { cancelAnimationFrame(underFrame); underFrame = requestAnimationFrame(underWire) }
+  new MutationObserver(measureUnder).observe(wire.root, { childList: true, attributes: true, attributeFilter: ['hidden', 'style', 'class'] })
+  addEventListener('resize', measureUnder)
   /** A place's followed arrow, set back: the arrow in the panel and its wire, or folded up when the place has none. */
   const restoreWire = (w: WireState | null) => {
     if (!w) return wire.close(false)
+    // The wire as it stands already (Back off the reader over it): left as it is, its focus and scroll kept.
+    if (wire.isOpen && !wire.root.classList.contains('closing') && sameWire(wire.state, w)) return
     const s = tree.byId.get(w.s) ?? -1, t = tree.byId.get(w.t) ?? -1
     if (s < 0 || t < 0) return
     pickEdge({ s, t }, { rels: relationsAcross(tree, s, t) })
     wire.restore(w)
   }
-  /** A followed arrow in the address: its cards by id, its open call by its two ends and kind, the citations it shows. */
-  const wireWords = (st: WireState | null) => {
-    if (!st) return { wire: null, call: null, cite: null }
-    const k = st.call
-    return { wire: `${st.s}~${st.t}`, call: k == null || k >= tree.relKind.length ? null : `${tree.els[tree.rels[k * 2]].id}~${tree.els[tree.rels[k * 2 + 1]].id}~${tree.relKind[k]}`, cite: citeWords(st.pick) }
-  }
+  /**
+   * A followed arrow in the address: its cards by id, its open strand by its words (strandWords:
+   * found again by what it is when the wire opens, said when it is gone), the citations it shows.
+   */
+  const wireWords = (st: WireState | null) => st ? { wire: `${st.s}~${st.t}`, call: st.call, cite: citeWords(st.pick) } : { wire: null, call: null, cite: null }
   const wireFromWords = (w: string | null, c: string | null, cite: string | null): WireState | null => {
     const [s, t] = (w ?? '').split('~')
     if (!s || !t || !tree.byId.has(s) || !tree.byId.has(t)) return null
-    let call: number | null = null
-    if (c) {
-      const [a, b, kind] = c.split('~')
-      for (let k = 0; k < tree.relKind.length && call == null; k++) if (tree.els[tree.rels[k * 2]].id === a && tree.els[tree.rels[k * 2 + 1]].id === b && tree.relKind[k] === kind) call = k
-    }
-    return { s, t, call, pick: citeFromWords(call == null ? null : cite) }
+    return { s, t, call: c || null, pick: citeFromWords(c ? cite : null) }
   }
   /** Reads card i's file: in place when the map offers it now, else from where its part starts. */
   const read = (i: number) => {
@@ -911,7 +1070,7 @@ async function main() {
     void (o?.i === i ? openCode(i, o.line, o) : openCode(i, startOf(i), null))
   }
   // A cited line's glyph opens the arrow it is evidence for; where the reader hides the panel, it closes first.
-  const cite = (x: Cite) => { if (reader.isOpen && innerWidth < 1100) reader.close(); actions.inspect(x.s, x.t) }
+  const cite = (x: Cite) => { actions.inspect(x.s, x.t); if (reader.isOpen && innerWidth < 1100) reader.close('away') }
   code.onRead = read
   code.onCite = cite
   reader.onCite = cite
@@ -1398,17 +1557,22 @@ async function main() {
   /** Problem k in the panel: its arrow (every relation between its two cards, with their lines), why it is listed above, its flagged uses first. */
   const showProblem = (k: number) => {
     const p = problems!.list[k]
-    pickEdge({ s: p.a, t: p.b }, { rels: relationsAcross(tree, p.a, p.b) })
+    const across = relationsAcross(tree, p.a, p.b)
+    pickEdge({ s: p.a, t: p.b }, { rels: across })
     // Named by the cards themselves: the frame flown to shows them, whatever stood for them before.
     renderer.edge = { s: p.a, t: p.b }
-    details.querySelector('.d-head')?.after(problemNote(tree, p, k, problems!.list.length, { step: d => void stepProblem(d), list: backToProblems, whatIf: on => inv.whatIf(k, on) }, inv.previewing(k)))
-    const flagged = new Set(p.kind === 'coupling' ? [] : p.rels)
+    details.querySelector('.d-head')?.after(problemNote(tree, p, k, problems!.list.length, { step: d => void stepProblem(d), list: backToProblems, whatIf: on => inv.whatIf(k, on) }, inv.previewing(k), across))
+    // Each relation as the problem's rule counts it: flagged ones first in their list, those it leaves out said so.
+    const counts = strandCounts(tree, p, across)
     for (const li of [...details.querySelectorAll<HTMLElement>('.d-edge li[data-rel]')].reverse()) {
-      if (!flagged.has(Number(li.dataset.rel))) continue
-      li.classList.add('d-flagged')
-      li.querySelector('.d-why')?.prepend(Object.assign(document.createElement('em'), { className: 'd-flag', textContent: 'flagged' }))
-      li.parentElement!.prepend(li)
+      const c = counts.get(Number(li.dataset.rel))
+      if (!c || c.role === 'counted') continue
+      li.classList.add(c.role === 'flagged' ? 'd-flagged' : 'd-uncounted')
+      li.querySelector('.d-why')?.prepend(Object.assign(document.createElement('em'), { className: 'd-flag', textContent: c.role === 'flagged' ? 'flagged' : 'not counted', title: c.why }))
+      if (c.role === 'flagged') li.parentElement!.prepend(li)
     }
+    // A wire followed from here (or set back before the problem) reads its calls the same way.
+    wire.relens()
   }
   /**
    * Opens problem k: its arrow in the panel, and its two cards framed together in the space the
@@ -1452,7 +1616,7 @@ async function main() {
    */
   const restoreProblem = (s: ProblemPlace | null, frame: boolean) => {
     const k = s && problems ? problemFromWords(tree, problems, s.key) : -1
-    if (!s || k < 0) return
+    if (!s || k < 0) return void wire.relens()
     const p = problems!.list[k]
     listHome = { id: tree.els[p.level].id, view: { ...controls.view(), selected: null, problem: null }, version: -1, size: '' }
     originKey = problemKey(tree, p)
@@ -1460,6 +1624,14 @@ async function main() {
     if (s.whatIf || inv.previewing(k)) inv.whatIf(k, s.whatIf)
     showOpen(k)
     if (frame) flyToCards([p.a, p.b])
+  }
+  /**
+   * The selected card's Why or comparison set back (By coupling): from history, as the entry's camera
+   * has it; from a link, framing the cards it is about rather than the card alone.
+   */
+  const restoreRank = (s: RankPlace | null, frame: boolean) => {
+    const cards = coupling && renderer.selected > 0 ? inv.restoreRank(details, renderer.selected, s) : null
+    if (frame && cards) flyToCards(cards)
   }
   /** ] and [ with nothing selected: the next or previous problem, on from the last one opened; 0 the first. False when the map has none. */
   const stepProblem = (dir: 1 | -1 | 0) => {
@@ -1511,12 +1683,12 @@ async function main() {
   const markProblems = () => {
     const shown = problemShown()
     const inPanel = details.querySelector('.d-problems') != null
-    const key = `${problemsOpen}|${problemsPlace}|${inPanel}|${shown ? problemAt : -1}|${liveVersion}`
+    const preview = inv.previewed()
+    const key = `${problemsOpen}|${problemsPlace}|${inPanel}|${shown ? problemAt : -1}|${liveVersion}|${preview?.k ?? -1}`
     if (key === marked) return
     marked = key
-    const all = problems && problemsOpen && problemsPlace >= 0 && (inPanel || shown) ? problemsAt(tree, problems, problemsPlace).flatMap(k => problems!.list[k].rels) : []
-    const open = problems && shown ? problems.list[problemAt].rels : []
-    renderer.warn = all.length || open.length ? { all: new Set(all), open: new Set(open) } : null
+    const listed = problems && problemsOpen && problemsPlace >= 0 && (inPanel || shown) ? problemsAt(tree, problems, problemsPlace) : []
+    renderer.warn = problems ? problemMarks(problems, listed, shown ? problemAt : -1, preview) : null
     arrowLegend()
   }
 
@@ -1593,24 +1765,26 @@ async function main() {
   }).observe(details)
 
   const places = new Places(v => {
-    const r = reading && (v.selected === reading.id || v.here === reading.id) ? reading : null
-    const path = r ? tree.els[tree.byId.get(r.id) ?? 0]?.metadata?.path : null
-    // The request carried from the Requests view stays in the other views' address; Requests names its own.
-    return { at: v.selected, in: v.here, file: path, line: r?.line, lens: renderer.lens?.name ?? null, req: view === 'requests' ? null : undefined, ...wireWords(v.wire ?? null), problem: v.problem?.key ?? null, whatif: v.problem?.whatIf }
+    // The request carried from the Requests view stays in the other views' address; Requests names the one it follows where the selection does not.
+    return { at: v.selected, in: v.here, file: v.read?.path, line: v.read?.line, lens: renderer.lens?.name ?? null, change: inv.changeWord(), req: view === 'requests' ? inv.routeWord(v.selected) : undefined, from: view === 'requests' ? (v.caller === v.selected ? null : v.caller ?? null) : undefined, ...wireWords(v.wire ?? null), problem: v.problem?.key ?? null, whatif: v.problem?.whatIf, rank: v.rank }
   }, () => cam.w)
   const overview = new Overview(cam, { tree: () => tree, here: () => renderer.breadcrumb().at(-1) ?? 0, frame: i => frameNow(i), now, blocked: () => reader.isOpen || wire.isOpen })
   controls = installControls({
-    app, tree, world, cam, renderer, minimap, overview, lenses, coupling, setLens, select, frameCards: flyToCards, freeFrames: () => freeFrames(), fit, now, zoomLimit, zoomFloor, read, code, rows: () => rows, places, pickEdge: l => pickEdge(l, { follow: true }), edgeOpen, stepProblem, focusPanel: () => focusHeading(),
+    app, tree, world, cam, renderer, minimap, overview, lenses, coupling, setLens, select, frameCards: flyToCards, showCards, freeFrames: () => freeFrames(), fit, now, zoomLimit, zoomFloor, read, code, rows: () => rows, places, pickEdge: l => pickEdge(l, { follow: true }), edgeOpen, stepProblem, focusPanel: () => focusHeading(),
     // One layer at a time: the reader, then a followed wire a step at a time.
     // then an investigation preview or journey.
     closeTop: () => { if (reader.isOpen) { reader.close(); return true } return wire.back() || inv.escape() },
-    wireState: () => wire.state, restoreWire, problemState, restoreProblem: p => restoreProblem(p, false), leaveJourney: () => inv.leave(),
+    readerAway: () => { if (!reader.isOpen) return; reader.close('away'); places.update(controls.view()) },
+    wireState: () => wire.state, restoreWire, readState: () => reader.reading, restoreRead, problemState, restoreProblem: p => restoreProblem(p, false), leaveJourney: () => inv.leave(),
+    rankState: () => (coupling ? inv.rankPlace() : null), restoreRank: r => restoreRank(r, false),
+    callerState: () => inv.callerWord(), restoreCaller: id => inv.chooseCaller(id),
+    requestState: () => (view === 'requests' ? inv.requestWord() : null), restoreRequest: id => { if (view === 'requests') inv.follow(id) },
     api: () => surface.api, requests: view === 'requests', endpoint: id => openEndpoint(id), list: f => showApi(f), showFeature,
   })
   resize()
   // See the API on a narrow screen puts the welcome away: there it would stand over the list it opened.
-  /** The connection the first visit offers to follow (coach.ts), while the invitation is up; and whether the reader took it. */
-  let demo: Demo | null = null, guiding = false
+  /** The connection the first visit offers to follow (coach.ts), while the invitation is up; and the one the reader took, while the coach walks it. */
+  let demo: Demo | null = null, guiding: Demo | null = null
   const intro = (again = false) => {
     demo = demoWire(tree)
     const d = demo, words = d ? demoWords(tree, d) : null
@@ -1623,7 +1797,7 @@ async function main() {
       requestAnimationFrame(refit)
     }
     showIntro(tree, surface, {
-      demo: d && words ? { ...words, follow: () => { guiding = true; pickEdge({ s: d.s, t: d.t }, { rels: d.rels, follow: true }) } } : null,
+      demo: d && words ? { ...words, follow: () => { guiding = d; pickEdge({ s: d.s, t: d.t }, { rels: d.rels, follow: true }) } } : null,
       start: start > 0 ? { title: tree.els[start].title, go: () => controls.enterPlace(start) } : null,
       // See the API on a narrow screen puts the welcome away: there it would stand over the list it opened.
       seeApi: () => { if (narrowIntro()) done(); showApi({}); focusHeading() },
@@ -1631,12 +1805,36 @@ async function main() {
     }, again)
     placeIntro()
   }
+  /**
+   * The welcome steps aside for the reader's own investigation: once they go somewhere (coach.ts
+   * wentOn) it is put away for the rest of the visit, unmarked as seen, so a later plain visit still
+   * gets it. Where the visit stood is taken once the first framing has landed.
+   */
+  let introFrom: Bearing | null = null
+  const bearing = (): Bearing => {
+    const v = controls.view()
+    return { at: v.selected, in: v.here ?? null, wire: v.wire ? `${v.wire.s}~${v.wire.t}` : null, problem: v.problem?.key ?? null, problems: problemsOpen, lens: renderer.lens?.name ?? null, reading: reader.isOpen }
+  }
+  const watchIntro = () => {
+    if ($('welcome').hidden) return
+    if (!introFrom) { if (!cam.flying) introFrom = bearing(); return }
+    if (!wentOn(introFrom, bearing())) return
+    try { sessionStorage.setItem(INTRO_RETIRED, '1') } catch { /* storage blocked: put away for this page */ }
+    $('welcome').hidden = true
+    demo = null
+  }
   /** The steps of a followed first link, said as they are taken. */
   const coachStep = (to: WireState | null) => {
     if (!guiding) return
-    if (to && to.call == null) controls.toast.show('Each strand is one call: pick one to see the code on both ends')
-    else if (to) controls.toast.show('The call, and what answers it · back a step at a time', 'Esc')
-    else { guiding = false; controls.toast.show('Back where you started: scroll for depth, click an arrow to follow it · every control', '?') }
+    // A hand-off is no call: one side writes what the other reads later, and the coach says so.
+    const found = to?.call != null ? findStrand(tree, to.call) : null
+    const k = found && 'k' in found ? found.k : null
+    const through = k != null ? tree.relThrough[k] : ''
+    // Said in the wire's own head while it is open (never a toast over the evidence); the way back onto the map, as a toast.
+    const l = coachLesson(to ? { call: k } : null, through, guiding.handoffs)
+    if (l.where === 'wire') return wire.teach(l.text, l.key)
+    guiding = null
+    controls.toast.show(l.text, l.key)
   }
   refreshSurface()
   // A link that names where to open is its own introduction: the welcome stays away on that visit,
@@ -1652,7 +1850,7 @@ async function main() {
     refreshSurface()
     intro(true)
     // Back from Requests with its card (`req`): that request's route stays on the journey bar.
-    if (view !== 'requests') inv.follow(new URLSearchParams(location.search).get('req'))
+    if (view !== 'requests') { inv.chooseCaller(new URLSearchParams(location.search).get('from')); inv.follow(new URLSearchParams(location.search).get('req')) }
   })()
   // The heading and the browser tab both name the map and how it is shown.
   $('title').textContent = document.title = `${mapTitle()}: ${shownAs}`
@@ -1711,18 +1909,32 @@ async function main() {
     // Back from another view with the Requests card left (`req`): that card, when it shows the file or stands for it (an endpoint, its response).
     const left = view === 'requests' ? tree.byId.get(q.get('req') ?? '') ?? -1 : -1
     const leftOk = left > 0 && !!file && (tree.els[left].metadata?.path === file || (!tree.els[left].metadata?.path && requestOf(left) > 0 && tree.children[requestOf(left)].some(k => stepRole(tree.els[k]) === 'step' && tree.els[k].metadata?.path === file)))
-    const target = at > 0 ? at : leftOk ? left : file ? cardOf(file, left > 0 ? left : inside) : -1
+    // An arrow being followed, with its call open, as the link names it: a file named with it is read over it, selecting nothing.
+    const w = wireFromWords(q.get('wire'), q.get('call'), q.get('cite'))
+    const target = at > 0 ? at : leftOk ? left : file && !w ? cardOf(file, left > 0 ? left : inside) : -1
     // Selected first, so the frame leaves room for the panel it opens.
     if (target > 0) select(target)
+    // The place named is the place framed: a leaf the map ends at rests as the wheel left it, so the address it gives back is the same.
     const framed = inside > 0 ? inside : target
-    if (framed > 0) setFrame(framed)
-    if (target > 0 && file && line) void openCode(target, line, null)
-    // An arrow being followed, with its call open, as the link names it.
-    const w = wireFromWords(q.get('wire'), q.get('call'), q.get('cite'))
+    if (framed > 0) setFrame(framed, framed === inside)
+    // The file read where the link was taken, over the selection (its own card, or the card it is in).
+    const readCard = !file || !line || w ? -1 : target > 0 && tree.els[target].metadata?.path === file ? target : cardOf(file, target > 0 ? target : inside)
+    if (readCard > 0) void openCode(readCard, line, null, false, true)
+    // The request being followed, where the selection is a stop outside it (its caller): its route comes back with the stop.
+    // The caller it is followed from, where several call it: the place keeps which.
+    inv.chooseCaller(q.get('from'))
+    if (view === 'requests' && q.get('req')) inv.follow(q.get('req'))
+    // The change gone to under the Changed lens, wherever the list has it now; said when the list has it no more.
+    const change = q.get('change')
+    if (change && renderer.lens?.name === 'changed' && !inv.goChangeWord(change)) controls.toast.show('The change this link named is no longer in the list of what changed')
     if (w) restoreWire(w)
+    if (w && file && line) readCited(file, line, true)
     // An open problem, with its what-if when the link says so.
     const named = q.get('problem')
     if (named) restoreProblem({ key: named, whatIf: q.get('whatif') === '1' }, !w)
+    // The selected card's Why, or its comparison, framing the cards it is about.
+    const rank = q.get('rank')
+    if (target > 0 && (rank === 'why' || rank === 'compare')) restoreRank(rank, !w && !named)
     places.update(controls.view())
     // Arrived from another view by a pick in the panel or search: focus is on what was picked.
     let crossed = false
@@ -1742,7 +1954,7 @@ async function main() {
     const subject = tree.byId.get(v.selected ?? v.here ?? '') ?? -1
     const file = subject > 0 ? tree.els[subject].metadata?.path ?? null : null
     const lens = renderer.lens?.name ?? null
-    const req = view === 'requests' ? (subject > 0 && requestOf(subject) > 0 ? tree.els[subject].id : null) : new URLSearchParams(location.search).get('req')
+    const req = view === 'requests' ? (subject > 0 && requestOf(subject) > 0 ? tree.els[subject].id : inv.routeWord(v.selected)) : new URLSearchParams(location.search).get('req')
     // Into Requests, from a part or file of this view.
     const intoRequests = (): PlaceWords => {
       const api = surface.api
@@ -1769,10 +1981,12 @@ async function main() {
       return { at: null, in: common[0] ?? null }
     }
     // Out of Requests: a file as itself; an endpoint, or a card of one with no file (its response), as its handler's file.
+    // A card outside every endpoint with no file (a request's caller, the stop current on its route) crosses as the same part there.
     const fromRequests = (): PlaceWords => {
       const r = subject > 0 ? requestOf(subject) : -1
       const ep = r > 0 ? surface.api?.endpoints.find(x => x.id === tree.els[r].id) : null
-      return { at: null, file: file ?? ep?.handler?.path ?? null, req }
+      const part = subject > 0 && v.selected === tree.els[subject].id && r <= 0 && !file && archEls().some(e => e.id === tree.els[subject].id) ? tree.els[subject].id : null
+      return part ? { at: part, req } : { at: null, file: file ?? ep?.handler?.path ?? null, req }
     }
     // Within this view (Architecture's other layout) the code being read comes along too.
     // The reader as it is now, not the address, which a close a moment ago has not caught up with.
@@ -1827,10 +2041,16 @@ async function main() {
     let anchor = renderer.selected > 0 ? renderer.selected : renderer.pick(cam.w / 2, cam.h / 2)
     while (anchor > 0 && !next.byId.has(tree.els[anchor].id)) anchor = tree.parent[anchor]
     // A card asked for that this version no longer has: the nearest part holding it that it still has.
-    if (intent.kind === 'card') {
-      let a = tree.byId.get(intent.id) ?? -1
+    if (intent.kind === 'card' || intent.kind === 'rest') {
+      const was = tree.byId.get(intent.id) ?? -1
+      let a = was
       while (a > 0 && !next.byId.has(tree.els[a].id)) a = tree.parent[a]
-      intent = a > 0 ? { kind: 'card', id: tree.els[a].id } : a === 0 ? { kind: 'whole' } : { kind: 'free' }
+      intent = a > 0 ? { kind: a === was ? intent.kind : 'card', id: tree.els[a].id } : a === 0 ? { kind: 'whole' } : { kind: 'free' }
+    }
+    // Cards framed together: those this version still has, framed together; none, and the camera is the reader's.
+    if (intent.kind === 'cards') {
+      const ids = intent.ids.filter(id => next.byId.has(id))
+      intent = ids.length ? { kind: 'cards', ids, still: null } : { kind: 'free' }
     }
     if (anchor > 0) {
       const o = world.rect, n = target.rect, a = next.byId.get(tree.els[anchor].id)!
@@ -1910,15 +2130,12 @@ async function main() {
     // leaves it be. So is one they took during the last update's move when this one ends at the
     // same layout (the same update again); an update that lays the map out otherwise moves the
     // camera with what it shows from where the reader left it.
-    const theirs = intended() < 0 && (!cam.settled || (sameEnd && morph!.handsOff))
+    const theirs = intent.kind === 'free' && (!cam.settled || (sameEnd && morph!.handsOff))
     morph = { t0: t, dur: 700, e: 0, from: start, to: target, wasOpen, cam0, cam1, handsOff: theirs, gap: null }
     // A camera settled on what the reader asked to see closes any gap to its framing in the new
     // version over the move (a flight to it is sent there instead, on its own clock).
-    const asked = intended()
-    if (asked >= 0 && cam.settled) {
-      const f0 = frameNow(asked)
-      morph.gap = { of: intent, d: [cam.x - f0.x, cam.y - f0.y, Math.log(cam.z / f0.z)] }
-    }
+    const f0 = cam.settled ? framed() : null
+    if (f0) morph.gap = { of: intent, d: [cam.x - f0.x, cam.y - f0.y, Math.log(cam.z / f0.z)] }
     liveVersion++
     // An update that changed nothing (a file written twice) says nothing, so it never hides one that did.
     const changed = diff.added.length + diff.removed.length + diff.changed.length + diff.arrowsAdded + diff.arrowsRemoved + diff.evidenceChanged + diff.viaChanged > 0
@@ -2051,7 +2268,8 @@ async function main() {
     const whole = renderer.breadcrumb().length === 0 && cam.z <= (frameFor(0).z * 1.15)
     minimapEl.classList.toggle('whole', whole)
     if (!cam.flying && !overview.active) { places.update(controls.view()); viewLinks() }
-    zoomBar.show(cam.z, renderer.wholeZ || frameFor(0).z)
+    watchIntro()
+    zoomBar.show(cam.z, renderer.wholeZ || frameFor(0).z, (k => (k ? tree.els[k] : null))(renderer.breadcrumb().at(-1)))
     // Back under the thumb on a phone, once there is somewhere to go back to.
     $('thumb-back').hidden = !matchMedia(SHEET).matches || !places.canBack
     measureHud()
@@ -2070,6 +2288,8 @@ async function main() {
       get problems() { return problems }, get problemAt() { return problemAt }, openProblem, inv,
       /** Which pages call which endpoints: an open feature's panel is drawn for the last time once this settles. */
       pageCalls,
+      /** The framing cards shown together get (frameCards), and what the camera is following. */
+      frameCards, get intent() { return intent },
       code, fit, safeTop, freeFrames, fly: (i: number) => controls.go(i), select, setLens, unhover: () => { renderer.pointer = null }, last: () => last, id: (s: string) => tree.byId.get(s) ?? -1,
       frames: () => ({ cpu: values(cpu), delta: values(delta) }),
       resetFrames: () => { cpu.k = delta.k = 0; cpu.full = delta.full = false },

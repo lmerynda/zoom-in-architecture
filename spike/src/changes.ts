@@ -75,6 +75,8 @@ export function newRelations(tree: Tree, changed: Changes | null | undefined): b
  * One change, as the panel's list, the journey and the map show it: what kind, which way, its
  * words, and the cards it is at in this tree (-1 where gone). `a`, `b`: a pair's two ends; an
  * endpoint's or a part's card in `a`; a moved file's card in `a` and the part it left in `b`.
+ * `key`: the change in the address's words, the same in any tree: its kind, then a pair's two ids,
+ * a part's id, a moved file's path or an endpoint's title (`dependency~viewer.controls~viewer.rendering`).
  */
 export interface ChangeItem {
   kind: 'endpoint' | 'crossing' | 'dependency' | 'part' | 'moved'
@@ -82,6 +84,7 @@ export interface ChangeItem {
   title: string
   a: number
   b: number
+  key: string
 }
 
 /** Every change in list order: endpoints, parts, moved files, crossings, dependencies; new before removed. */
@@ -89,13 +92,13 @@ export function changeItems(tree: Tree, c: Changes): ChangeItem[] {
   const idx = (id: string | null | undefined) => (id == null ? -1 : tree.byId.get(id) ?? -1)
   const path = new Map<string, number>()
   for (let i = 1; i < tree.size; i++) { const p = tree.els[i].metadata?.path; if (p) path.set(p, i) }
-  const pair = (kind: ChangeItem['kind'], how: ChangeItem['how']) => (p: Pair): ChangeItem => ({ kind, how, title: p.title, a: idx(p.from), b: idx(p.to) })
+  const pair = (kind: ChangeItem['kind'], how: ChangeItem['how']) => (p: Pair): ChangeItem => ({ kind, how, title: p.title, a: idx(p.from), b: idx(p.to), key: `${kind}~${p.from}~${p.to}` })
   return [
-    ...c.endpoints.added.map((e): ChangeItem => ({ kind: 'endpoint', how: 'added', title: e.title, a: idx(e.at), b: -1 })),
-    ...c.endpoints.removed.map((e): ChangeItem => ({ kind: 'endpoint', how: 'removed', title: e.title, a: -1, b: -1 })),
-    ...c.parts.added.map((p): ChangeItem => ({ kind: 'part', how: 'added', title: p.title, a: idx(p.id), b: -1 })),
-    ...c.parts.removed.map((p): ChangeItem => ({ kind: 'part', how: 'removed', title: p.title, a: -1, b: -1 })),
-    ...c.moved.map((m): ChangeItem => ({ kind: 'moved', how: 'moved', title: `${m.title}: ${m.fromTitle ?? 'the top'} → ${m.toTitle ?? 'the top'}`, a: path.get(m.path) ?? -1, b: idx(m.from) })),
+    ...c.endpoints.added.map((e): ChangeItem => ({ kind: 'endpoint', how: 'added', title: e.title, a: idx(e.at), b: -1, key: `endpoint~${e.title}` })),
+    ...c.endpoints.removed.map((e): ChangeItem => ({ kind: 'endpoint', how: 'removed', title: e.title, a: -1, b: -1, key: `endpoint~${e.title}` })),
+    ...c.parts.added.map((p): ChangeItem => ({ kind: 'part', how: 'added', title: p.title, a: idx(p.id), b: -1, key: `part~${p.id}` })),
+    ...c.parts.removed.map((p): ChangeItem => ({ kind: 'part', how: 'removed', title: p.title, a: -1, b: -1, key: `part~${p.id}` })),
+    ...c.moved.map((m): ChangeItem => ({ kind: 'moved', how: 'moved', title: `${m.title}: ${m.fromTitle ?? 'the top'} → ${m.toTitle ?? 'the top'}`, a: path.get(m.path) ?? -1, b: idx(m.from), key: `moved~${m.path}` })),
     ...c.crossings.added.map(pair('crossing', 'added')), ...c.crossings.removed.map(pair('crossing', 'removed')),
     ...c.dependencies.added.map(pair('dependency', 'added')), ...c.dependencies.removed.map(pair('dependency', 'removed')),
   ]

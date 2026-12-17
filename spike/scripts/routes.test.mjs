@@ -215,6 +215,25 @@ describe('buildRequests', () => {
     expect(into('HTTP')).toEqual(['HTTP GET /api/orders 2', 'HTTP live cart 2'])
   })
 
+  it("gives each endpoint a caller's link reaches only that endpoint's lines: its own call, its handler's mapping first", () => {
+    const g = fixture('one-link'), ctrl = 'server/src/main/java/shop/OrderApi.java'
+    // One link from the client file to the controller cites every call and every mapping.
+    const m = {
+      nodes: [{ id: 'web', kind: 'webapp', title: 'Shop', files: ['web/**'] }, { id: 'server', kind: 'app', title: 'Orders', files: ['server/**'] }],
+      links: [{ from: 'web/src/api.ts', to: ctrl, title: 'orders', via: 'HTTP', evidence: ['web/src/api.ts:2', 'web/src/api.ts:3', 'web/src/api.ts:4', `${ctrl}:4`, `${ctrl}:7`, `${ctrl}:12`, `${ctrl}:17`] }],
+    }
+    const built = buildModel(g, m, { name: 'orders' })
+    expect(built.errors).toEqual([])
+    const req = buildRequests(g, m, built.model)
+    const cited = title => {
+      const ep = req.elements.find(e => e.title === title)
+      return req.relations.find(x => x.source === 'web' && x.target.startsWith(`${ep.id}.`)).evidence.map(e => e.at.replace(/^.*\//, ''))
+    }
+    expect(cited('GET /api/orders')).toEqual(['OrderApi.java:7', 'api.ts:2', 'OrderApi.java:4'])
+    expect(cited('POST /api/orders/{id}/pay')).toEqual(['OrderApi.java:12', 'api.ts:3'])
+    expect(cited('POST /api/orders/{id}/refund')).toEqual(['OrderApi.java:17', 'api.ts:4'])
+  })
+
   it('has no Requests view for code without endpoints', () => {
     const g = fixture('polyglot')
     expect(buildRequests({ ...g, files: g.files.map(f => ({ ...f, hints: f.hints.filter(h => h.kind !== 'route') })) }, { nodes: [], links: [] }, { name: 'x', title: 'X', elements: [], relations: [] })).toBe(null)

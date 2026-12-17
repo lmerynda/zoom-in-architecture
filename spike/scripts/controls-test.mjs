@@ -260,6 +260,96 @@ try {
   }, png, heldTabs)
   await shot('06c-held-tabs-strip')
   check('the frames\' tabs held at the top left stand in a strip no card shows through', heldTabs.tops.length === 2 && heldTabs.tops.every(y => y < 92) && strip.px > 2000 && strip.off < 0.01, JSON.stringify({ heldTabs, strip }))
+
+  // The wheel on a leaf with nothing inside and no file (Search Module, in Ledger Controller) stops
+  // with it framed at rest among its siblings: whole on screen at about two thirds of the frame,
+  // centred after a pause though the wheel turned near its corner, naming the level, not 228k%;
+  // its neighbours marked and the siblings out of its play receding. A real map's leaf (acme's
+  // Product DB) rests the same way.
+  const restOn = async (leaf, corner) => {
+    await page.evaluate(i => window.__spike.fly(window.__spike.tree.parent[i]), leaf)
+    await landed()
+    for (let k = 0; k < 40; k++) {
+      const [x, y] = await page.evaluate((i, corner) => { const r = window.__spike.renderer.screenRectOf(i); return corner ? [r[0] + r[2] * 0.15, r[1] + r[3] * 0.2] : [r[0] + r[2] / 2, r[1] + r[3] / 2] }, leaf, corner)
+      await page.mouse.move(Math.max(5, Math.min(1435, x)), Math.max(70, Math.min(860, y)))
+      await page.mouse.wheel({ deltaY: -200 })
+      await sleep(60)
+    }
+    await sleep(1400)
+    await landed()
+    return page.evaluate(i => {
+      const s = window.__spike, R = s.renderer, t = s.tree, [x, y, w, h] = R.screenRectOf(i), [l, top, r, b] = s.freeFrames()[0], p = t.parent[i]
+      return {
+        z: s.cam.z, fill: +Math.max(w / (r - l), h / (b - top)).toFixed(3), dx: Math.round(x + w / 2 - (l + r) / 2), dy: Math.round(y + h / 2 - (top + b) / 2),
+        whole: x >= l - 1 && y >= top - 1 && x + w <= r + 1 && y + h <= b + 1, readout: document.querySelector('#zoombar .z-pct').textContent,
+        crumb: t.els[R.breadcrumb().at(-1)]?.title, rest: R.restLeaf === i,
+        sibs: t.children[p].filter(c => c !== i).map(c => ({ title: t.els[c].title, dimmed: R.dimmed(c), linked: R.linked(c) })),
+      }
+    }, leaf)
+  }
+  const searchModule = await page.evaluate(() => { const t = window.__spike.tree, at = (i, n) => t.els[i].title === n; for (let i = 1; i < t.size; i++) if (at(i, 'Search Module') && at(t.parent[i], 'Ledger Controller') && at(t.parent[t.parent[i]], 'Search API')) return i; return -1 })
+  const rested = await restOn(searchModule, true)
+  await shot('06e-leaf-rest')
+  // On, where the pointer was left (beside the leaf once it was centred), then on the leaf itself.
+  for (let k = 0; k < 5; k++) { await page.mouse.wheel({ deltaY: -200 }); await sleep(60) }
+  await page.mouse.move(...await page.evaluate(i => { const r = window.__spike.renderer.screenRectOf(i); return [r[0] + r[2] / 2, r[1] + r[3] / 2] }, searchModule))
+  for (let k = 0; k < 5; k++) { await page.mouse.wheel({ deltaY: -200 }); await sleep(60) }
+  await sleep(900)
+  const further = await page.evaluate(() => window.__spike.cam.z)
+  check('the wheel on a leaf with nothing further rests with it whole, centred at two thirds of the frame, and goes no deeper',
+    searchModule > 0 && rested.whole && Math.abs(rested.fill - 0.66) < 0.03 && Math.abs(rested.dx) <= 3 && Math.abs(rested.dy) <= 3 && further <= rested.z * 1.0001, JSON.stringify({ rested, further }))
+  check('the leaf rested on is the place: named in the breadcrumb and by the zoom readout as a Module, not a magnification',
+    rested.rest && rested.crumb === 'Search Module' && rested.readout === 'Module', JSON.stringify(rested))
+  check('round the leaf rested on, its neighbours are marked and the siblings out of its play recede',
+    rested.sibs.some(s => s.linked && !s.dimmed) && rested.sibs.filter(s => !s.linked).every(s => s.dimmed) && rested.sibs.some(s => s.dimmed), JSON.stringify(rested.sibs))
+  await open('model=acme')
+  const acmeRest = await restOn(await page.evaluate(() => window.__spike.id('acme.catalog.productDb')), false)
+  await shot('06f-acme-leaf-rest')
+  check('a real map\'s leaf rests the same way, its readout naming it', acmeRest.whole && Math.abs(acmeRest.fill - 0.66) < 0.03 && acmeRest.crumb === 'Product DB' && acmeRest.readout === 'Database', JSON.stringify(acmeRest))
+  // An ordinary off-centre wheel journey, the pointer never moved toward the middle (the reviewer's
+  // own, at 1440×900): the leaf the last turn stopped on rests, named by the breadcrumb and the
+  // readout, as a centred approach does.
+  await page.setViewport({ width: 1440, height: 900 })
+  await open('model=synthetic&n=10000')
+  for (const [x, y, d, n] of [[303, 373, -125, 5], [303, 373, -125, 6], [239, 623, -120, 6], [822, 535, -121, 5], [831, 540, -122, 6]]) {
+    await page.mouse.move(x, y)
+    for (let k = 0; k < n; k++) { await page.mouse.wheel({ deltaY: d }); await sleep(50) }
+    await sleep(900)
+    await landed()
+  }
+  await sleep(600)
+  await landed()
+  const leafView = () => page.evaluate(() => {
+    const s = window.__spike, R = s.renderer, t = s.tree, i = R.restLeaf, [l, top, r, b] = s.freeFrames()[0]
+    const sm = (() => { for (let k = 1; k < t.size; k++) if (t.els[k].title === 'Search Module' && t.els[t.parent[k]].title === 'Ledger Controller') return k; return -1 })()
+    const [x, y, w, h] = R.screenRectOf(sm)
+    return { crumbs: R.breadcrumb().map(k => t.els[k].title).join(' › '), readout: document.querySelector('#zoombar .z-pct').textContent, rest: i > 0 ? t.els[i].title : '', whole: x >= l - 1 && y >= top - 1 && x + w <= r + 1 && y + h <= b + 1, fill: +Math.max(w / (r - l), h / (b - top)).toFixed(3), dx: Math.round(x + w / 2 - (l + r) / 2), dy: Math.round(y + h / 2 - (top + b) / 2) }
+  })
+  const offCentre = await leafView()
+  await shot('06g-leaf-rest-off-centre')
+  check('an off-centre wheel journey to Search Module rests on it as a centred one does: breadcrumb, readout and framing agree',
+    offCentre.crumbs === 'Orders Area › Pricing Hub › Search API › Ledger Controller › Search Module' && offCentre.readout === 'Module' && offCentre.rest === 'Search Module' && offCentre.whole && Math.abs(offCentre.fill - 0.66) < 0.03 && Math.abs(offCentre.dx) <= 3 && Math.abs(offCentre.dy) <= 3, JSON.stringify(offCentre))
+  // A drag in the pause after the wheel stopped on a leaf is the reader moving on: no rest pulls the view back.
+  const sm = await page.evaluate(() => { const t = window.__spike.tree; for (let k = 1; k < t.size; k++) if (t.els[k].title === 'Search Module' && t.els[t.parent[k]].title === 'Ledger Controller') return k; return -1 })
+  await page.evaluate(i => window.__spike.fly(window.__spike.tree.parent[i]), sm)
+  await landed()
+  let at = [0, 0]
+  for (let k = 0; k < 30; k++) {
+    const [x, y] = await page.evaluate(i => { const r = window.__spike.renderer.screenRectOf(i); return [r[0] + r[2] * 0.15, r[1] + r[3] * 0.2] }, sm)
+    at = [Math.max(5, Math.min(1435, x)), Math.max(70, Math.min(860, y))]
+    await page.mouse.move(...at)
+    await page.mouse.wheel({ deltaY: -200 })
+    await sleep(40)
+  }
+  await page.mouse.down()
+  await page.mouse.move(at[0] + 260, at[1] + 200, { steps: 6 })
+  await sleep(150)
+  await page.mouse.up()
+  await sleep(1200)
+  await landed()
+  const draggedOff = await leafView()
+  check('a drag in the pause after the wheel stops on a leaf keeps where the drag left it, uncentred', Math.hypot(draggedOff.dx, draggedOff.dy) > 120, JSON.stringify(draggedOff))
+  await page.setViewport({ width: 1600, height: 1000 })
   await page.setViewport({ width: 1600, height: 1000 })
   await open('model=knights-of-darkness')
   await page.evaluate(() => window.__spike.fit(window.__spike.id('backend')))
@@ -596,6 +686,76 @@ try {
   }
   await page.setViewport({ width: 1600, height: 1000 })
 
+  // A plain first visit: the welcome waits while nothing is done, and steps aside for good on the
+  // reader's first purposeful move (a key, Changes, Problems, a search, a deep wheel), on a desktop,
+  // a phone and at 200%. A reload of that tab does not bring it back.
+  const sizes = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844, isMobile: true, hasTouch: true }, '200%': { width: 720, height: 450, deviceScaleFactor: 2 } }
+  const firstVisit = async (vp, move) => {
+    const ctx = await browser.createBrowserContext(), p = await ctx.newPage()
+    p.on('pageerror', e => errors.push(String(e)))
+    await p.setViewport(vp)
+    await p.goto(`${base}?model=zoom-in-architecture&layout=coupling`, { waitUntil: 'load' })
+    await p.waitForFunction(() => window.__spike?.ready && !document.getElementById('welcome').hidden, { timeout: 60000 })
+    await p.waitForFunction(() => !window.__spike.cam.flying, { timeout: 30000 })
+    await sleep(800)
+    const up = () => p.evaluate(() => !document.getElementById('welcome').hidden)
+    const idle = await up()
+    await move(p)
+    await sleep(900)
+    return { p, ctx, idle, after: await up() }
+  }
+  /** A point on the map itself inside card id (the whole map for null), clear of the welcome and the panels. */
+  const mapPoint = (p, id) => p.evaluate(id => {
+    const s = window.__spike, r = id ? s.renderer.screenRectOf(s.id(id)) : [0, 0, innerWidth, innerHeight], canvas = document.querySelector('#stage canvas')
+    for (let fy = 0.5; fy < 1; fy += 0.1) for (const fx of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+      const x = r[0] + r[2] * fx, y = r[1] + r[3] * fy
+      if (document.elementFromPoint(x, y) === canvas) return [x, y]
+    }
+    return null
+  }, id)
+  for (const [label, vp] of Object.entries(sizes)) {
+    const { p, ctx, idle, after } = await firstVisit(vp, async p => {
+      await p.evaluate(() => document.querySelector('#stage canvas').focus())
+      await p.keyboard.press('.')
+    })
+    check(`at ${label} a first visit keeps its welcome while untouched, and . puts it away`, idle && !after, JSON.stringify({ idle, after }))
+    // Why #1? and its comparison open with nothing over them.
+    const why = await p.evaluate(() => { const w = [...document.querySelectorAll('#details summary')].find(e => /Why #/.test(e.textContent)); w?.click(); return !!w })
+    await sleep(600)
+    check(`at ${label} Why #1? opens with no welcome over it`, why && await p.evaluate(() => document.getElementById('welcome').hidden))
+    await p.reload({ waitUntil: 'load' })
+    await p.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await sleep(1500)
+    check(`at ${label} the welcome stays away for the rest of the visit, unmarked as seen`, await p.evaluate(() => document.getElementById('welcome').hidden && localStorage.getItem('zoom.introSeen') === null))
+    await ctx.close()
+  }
+  const moves = [
+    ['phone', 'the Changes button', p => p.evaluate(() => document.getElementById('changes').click())],
+    ['200%', 'the Problems button', p => p.evaluate(() => document.getElementById('problems').click())],
+    ['desktop', 'a search picked', async p => {
+      await p.evaluate(() => document.querySelector('#stage canvas').focus())
+      await p.keyboard.down('Control'); await p.keyboard.press('k'); await p.keyboard.up('Control')
+      await p.keyboard.type('investigations')
+      await sleep(300)
+      await p.keyboard.press('Enter')
+    }],
+    ['desktop', 'a wheel deep into a card', async p => {
+      const at = await mapPoint(p, 'viewer')
+      for (let k = 0; k < 14; k++) { await p.mouse.move(at[0], at[1]); await p.mouse.wheel({ deltaY: -240 }); await sleep(60) }
+    }],
+    ['desktop', 'a shallow wheel and a pan (not a move)', async p => {
+      const [x, y] = await mapPoint(p, null)
+      await p.mouse.move(x, y); await p.mouse.wheel({ deltaY: -100 }); await sleep(100)
+      await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x - 60, y - 30, { steps: 5 }); await p.mouse.up()
+    }],
+  ]
+  for (const [label, what, move] of moves) {
+    const { ctx, idle, after } = await firstVisit(sizes[label], move)
+    const stays = /not a move/.test(what)
+    check(`at ${label} the welcome ${stays ? 'stays through' : 'steps aside on'} ${what}`, idle && after === stays, JSON.stringify({ idle, after }))
+    await ctx.close()
+  }
+
   // Layout: a container of parts fills its body with them, however few they are. Files keep to a
   // 2 × 2 grid's card size, so a one-file app opens with its siblings (publish-test checks that).
   await open('model=knights-of-darkness')
@@ -880,6 +1040,228 @@ try {
   check('the place you are in has a tab, not a band, its name at the place size', !inside.band && inside.placeShown && inside.place >= 24 && inside.place <= 28, JSON.stringify(inside))
   check('the container around the place is framed in view, its name held on the screen', inside.outerShown && inside.outerY >= inside.safeTop - 12 && inside.outerRight <= inside.w, JSON.stringify(inside))
   check('a store is drawn as a drum of layers, not a card', inside.stores.every(Boolean), JSON.stringify(inside))
+
+  // ] steps from the selection to what it uses under the same framing contract as a folded wire:
+  // both cards drawn as themselves and named, and the route between them, every bend and the middle
+  // of every stretch, in the free frame, clear of the inspector and the minimap (Boutique: Checkout → Cart API).
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
+    await page.setViewport(vp)
+    await open('model=boutique')
+    await landed()
+    await page.keyboard.press('/')
+    await sleep(300)
+    await page.keyboard.type('checkout')
+    await sleep(500)
+    await page.keyboard.press('Enter')
+    await landed()
+    await page.keyboard.press(']')
+    await sleep(400); await landed(); await sleep(300)
+    const pair = await page.evaluate(() => {
+      const s = window.__spike, rd = s.renderer, a = rd.selected, b = rd.target, frames = s.freeFrames()
+      if (a <= 0 || b <= 0) return { a, b }
+      const share = r => Math.max(...frames.map(f => { const iw = Math.max(0, Math.min(r[0] + r[2], f[2]) - Math.max(r[0], f[0])), ih = Math.max(0, Math.min(r[1] + r[3], f[3]) - Math.max(r[1], f[1])); return r[2] > 0 && r[3] > 0 ? (iw * ih) / (r[2] * r[3]) : 0 }))
+      const named = i => !!(rd.views[i]?.title?.visible || rd.views[i]?.title2?.visible || rd.tags?.some(t => t.text.visible && t.text.text === s.tree.els[i].title))
+      const ends = [a, b].map(i => ({ id: s.tree.els[i].id, itself: rd.rep(i) === i, named: named(i), share: +share(rd.screenRectOf(i)).toFixed(2) }))
+      const route = rd.router.route(a, b) ?? []
+      const into = (x, y) => frames.some(f => x >= f[0] && x <= f[2] && y >= f[1] && y <= f[3])
+      const out = []
+      for (let j = 2; j + 3 < route.length; j += 2) { const [x, y] = s.cam.toScreen(route[j], route[j + 1]); if (!into(x, y)) out.push(['bend', Math.round(x), Math.round(y)]) }
+      for (let j = 0; j + 3 < route.length; j += 2) { const [x, y] = s.cam.toScreen((route[j] + route[j + 2]) / 2, (route[j + 1] + route[j + 3]) / 2); if (!into(x, y)) out.push(['middle', Math.round(x), Math.round(y)]) }
+      return { ends, bends: route.length / 2, out, intent: s.intent.kind }
+    })
+    await shot(`step-uses-${label.replace('%', '')}`)
+    check(`at ${label}, ] from Checkout shows it and what it uses, named, with the route between, clear of the panels`, !!pair.ends && pair.ends[0].id === 'boutique.frontend.checkout' && pair.ends.every(e => e.itself && e.named && e.share >= 0.9) && pair.bends >= 2 && !pair.out.length && pair.intent === 'cards', JSON.stringify(pair))
+  }
+
+  // A relation framed whole across the whole of a large map (Synthetic 10k: Search Module → Consent
+  // Mapper) is past legibility: its two cards are specks. Both names are pinned at a readable size
+  // inside the free frame, the route is drawn above every other, every bend of it in the free frame,
+  // and the rest recedes. Enter goes to Consent Mapper; Back returns to the place and camera ] left.
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
+    await page.setViewport(vp)
+    await page.goto(`${base}?model=synthetic&n=10000`, { waitUntil: 'load' })
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 120000 })
+    await landed()
+    await page.keyboard.press('/'); await sleep(300)
+    await page.keyboard.type('Search Module'); await sleep(600)
+    await page.keyboard.press('Enter'); await sleep(600); await landed(); await sleep(500)
+    const start = await page.evaluate(() => ({ cam: [window.__spike.cam.x, window.__spike.cam.y, window.__spike.cam.z], url: location.search, sel: window.__spike.tree.els[window.__spike.renderer.selected]?.title }))
+    await page.keyboard.press(']')
+    await sleep(500); await landed(); await sleep(1200)
+    const far = await page.evaluate(() => {
+      const s = window.__spike, rd = s.renderer, sub = rd.subject, frames = s.freeFrames()
+      if (!sub) return { sub: null }
+      const into = (x, y) => frames.some(f => x >= f[0] && x <= f[2] && y >= f[1] && y <= f[3])
+      const boxIn = p => frames.some(f => p.x >= f[0] && p.y >= f[1] && p.x + p.w <= f[2] && p.y + p.h <= f[3])
+      const tags = rd.tags.filter(t => t.text.visible).map(t => ({ text: t.text.text, px: +(t.text.scale.y * 32).toFixed(1) }))
+      const out = []
+      for (let j = 0; j + 1 < sub.route.length; j += 2) if (!into(sub.route[j], sub.route[j + 1])) out.push([Math.round(sub.route[j]), Math.round(sub.route[j + 1])])
+      const layer = o => rd.stage.children.indexOf(o)
+      return {
+        ends: sub.ends.map(i => s.tree.els[i].title), past: sub.past, target: s.tree.els[rd.target]?.title,
+        pins: sub.pins.map(p => ({ name: p.name, px: p.px, inFrame: boxIn(p), edge: p.edge })), tags,
+        bends: sub.route.length / 2, out, above: layer(rd.subjectG) > Math.max(layer(rd.edgeG), layer(rd.hotEdgeG)), recede: rd.edgeG.alpha,
+      }
+    })
+    await shot(`step-far-${label.replace('%', '')}`)
+    check(`at ${label}, ] from Search Module on Synthetic 10k names both ends at a readable size inside the free frame`, far.past && far.target === 'Consent Mapper' && far.pins?.length === 2 && far.pins.every(p => p.px >= 12 && p.inFrame) && ['Search Module', 'Consent Mapper'].every(n => far.tags.some(t => t.text === n && t.px >= 12)), JSON.stringify(far))
+    check(`at ${label}, the far relation's route is drawn above every other, every bend in the free frame, the rest receded`, far.bends >= 3 && !far.out.length && far.above && far.recede < 1, JSON.stringify(far))
+    await page.keyboard.press('Enter'); await sleep(500); await landed(); await sleep(600)
+    const there = await page.evaluate(() => ({ sel: window.__spike.tree.els[window.__spike.renderer.selected]?.title, sub: window.__spike.renderer.subject }))
+    await page.keyboard.press('Backspace'); await sleep(500); await landed(); await sleep(600)
+    const back = await page.evaluate(() => ({ cam: [window.__spike.cam.x, window.__spike.cam.y, window.__spike.cam.z], url: location.search, sel: window.__spike.tree.els[window.__spike.renderer.selected]?.title }))
+    await shot(`step-far-back-${label.replace('%', '')}`)
+    const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * a[2] < 2 && Math.abs(a[2] / b[2] - 1) < 1e-3
+    check(`at ${label}, Enter goes to Consent Mapper with no subject left drawn, and Back returns to Search Module's place and camera`, there.sel === 'Consent Mapper' && !there.sub && back.sel === 'Search Module' && back.url === start.url && near(back.cam, start.cam), JSON.stringify({ start, there, back }))
+  }
+
+  // A file found by search, from the keyboard alone: ? and Esc, /, its name, Enter selects it with
+  // focus on the panel's heading, which says Enter reads it; the second Enter opens its code, as the
+  // controls sheet promises. On a desktop and at 200%.
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=zoom-in-architecture')
+    await landed()
+    await focusMap()
+    await page.keyboard.press('?'); await sleep(300)
+    await page.keyboard.press('Escape'); await sleep(200)
+    await page.keyboard.press('/'); await sleep(200)
+    await page.keyboard.type('install.ts'); await sleep(400)
+    await page.keyboard.press('Enter'); await sleep(600)
+    await landed()
+    const picked = await page.evaluate(() => {
+      const a = document.activeElement, primary = [...document.querySelectorAll('#details > .d-actions > .primary, #details .d-grip-act')].find(b => b.offsetParent)
+      return { heading: a?.tagName === 'H2' && !!a.closest('#details .d-head'), title: a?.textContent, ring: getComputedStyle(a).outlineStyle !== 'none', hint: primary ? getComputedStyle(primary, '::after').content : null, label: primary?.textContent }
+    })
+    await shot(`17-file-found-${label.replace('%', '')}`)
+    check(`at ${label} a file picked in search has focus on its heading, a ring on it, and its Read code says Enter`, picked.heading && picked.title === 'install' && picked.ring && picked.hint === '"Enter"' && picked.label === 'Read code', JSON.stringify(picked))
+    await page.keyboard.press('Enter'); await sleep(900)
+    const read = await page.evaluate(() => ({ reader: !!document.querySelector('.reader') && !document.querySelector('.reader').hidden, file: document.querySelector('.reader')?.textContent.includes('controls/install.ts'), focus: !!document.activeElement?.closest('.reader') }))
+    await shot(`17-file-read-${label.replace('%', '')}`)
+    check(`at ${label} Enter on the found file's heading reads its code, focus in the reader`, read.reader && read.file && read.focus, JSON.stringify(read))
+    await page.keyboard.press('Escape'); await sleep(400)
+  }
+  // Identical names stay findable (review 6, 3.8): the 10k map has 44 Search Modules. Search says
+  // how many, the one in the place you are in comes first, each row names its ancestry, More shows
+  // the rest (by keys, and by touch on a phone), and the full id or the parent's name finds one.
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    await open('model=synthetic&n=10000&in=n4.n7.n3.n3.n2')
+    await landed()
+    const local = await page.evaluate(() => {
+      const t = window.__spike.tree, i = t.byId.get('n4.n7.n3.n3.n2'), path = []
+      for (let a = t.parent[i]; a > 0; a = t.parent[a]) path.unshift(t.els[a].title)
+      return { title: t.els[i].title, path: path.join(' › '), exact: t.els.filter(e => e.title === 'Search Module').length, here: t.els[window.__spike.renderer.breadcrumb().at(-1)].id }
+    })
+    if (vp.hasTouch) await page.tap('#travel')
+    else { await focusMap(); await page.keyboard.press('/') }
+    await sleep(200)
+    await page.keyboard.type('Search Module')
+    await sleep(500)
+    const rows = () => page.evaluate(() => [...document.querySelectorAll('.palette .row')].map(r => ({ kind: r.querySelector('.kind').textContent, label: r.querySelector('b').textContent, sub: r.querySelector('.sub').textContent, on: r.classList.contains('on') })))
+    const first = await page.evaluate(() => ({ groups: [...document.querySelectorAll('.palette .group')].map(g => g.textContent), status: document.querySelector('.palette [role=status]').textContent }))
+    let r = await rows()
+    check(`at ${label} search for Search Module says 12 of the map's 44, and a More row offers the rest`, local.exact === 44 && first.groups.includes('Features and parts · 12 of 44') && /^12 of 44 results$/.test(first.status) && r.length === 13 && r.at(-1).kind === 'more' && r.slice(0, 12).every(x => x.label === 'Search Module'), JSON.stringify({ local, first, r: r.slice(-2) }))
+    check(`at ${label} the Search Module in the place you are in ranks first, named by its ancestry`, local.here === 'n4.n7.n3.n3.n2' && r[0].sub === local.path && new Set(r.slice(0, 12).map(x => x.sub)).size === 12, JSON.stringify({ local, top: r.slice(0, 3) }))
+    // Typing latency on the 10k map: one search and its rows, per key.
+    const ms = await page.evaluate(() => { const i = document.querySelector('.palette input'), v = i.value, out = []; for (const q of ['S', 'Se', 'Search M', 'Search Modul', 'Search Module']) { i.value = q; const t0 = performance.now(); i.dispatchEvent(new Event('input')); out.push(performance.now() - t0) } i.value = v; i.dispatchEvent(new Event('input')); return out.sort((a, b) => a - b) })
+    console.log(`  at ${label} search per key on 10k, ms (sorted): ${ms.map(x => x.toFixed(1)).join(' ')}`)
+    check(`at ${label} a key in search on the 10k map takes under 25 ms`, ms[2] < 25, JSON.stringify(ms))
+    if (vp.hasTouch) {
+      // By touch: tap More, then scroll the list to its end and tap the last Search Module.
+      await page.evaluate(() => [...document.querySelectorAll('.palette .row')].at(-1).scrollIntoView({ block: 'nearest' }))
+      await page.tap('.palette .row:last-child')
+      await sleep(300)
+      r = await rows()
+      check(`at ${label} tapping More shows the other 32, the highlight on the first of them`, r.length === 44 && r.every(x => x.label === 'Search Module') && r.findIndex(x => x.on) === 12 && new Set(r.map(x => x.sub)).size === 44, JSON.stringify({ n: r.length, on: r.findIndex(x => x.on) }))
+      await page.evaluate(() => { const l = document.querySelector('.palette-list'); l.scrollTop = l.scrollHeight })
+      await sleep(200)
+      const last = await page.evaluate(() => { const row = [...document.querySelectorAll('.palette .row')].at(-1), b = row.getBoundingClientRect(), l = document.querySelector('.palette-list').getBoundingClientRect(); return { inside: b.top >= l.top - 1 && b.bottom <= l.bottom + 1, top: document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest('.row') === row, sub: row.querySelector('.sub').textContent } })
+      await shot(`search-same-names-last-${label.replace('%', '')}`)
+      await page.tap('.palette .row:last-child')
+      await sleep(600)
+      await landed()
+      const went = await page.evaluate(() => { const s = window.__spike, t = s.tree, i = s.renderer.selected > 0 ? s.renderer.selected : s.renderer.breadcrumb().at(-1), path = []; for (let a = t.parent[i]; a > 0; a = t.parent[a]) path.unshift(t.els[a].title); return { title: t.els[i].title, path: path.join(' › '), open: !document.querySelector('.palette').hidden } })
+      check(`at ${label} the 44th Search Module can be scrolled to and tapped, and goes there`, last.inside && last.top && went.title === 'Search Module' && went.path === last.sub && !went.open, JSON.stringify({ last, went }))
+      await page.tap('#travel')
+      await sleep(200)
+    } else {
+      // By keys: Down to More, Enter shows the rest, Down reaches the 44th, in view.
+      for (let k = 0; k < 12; k++) await page.keyboard.press('ArrowDown')
+      r = await rows()
+      const onMore = r.findIndex(x => x.on) === 12 && r[12].kind === 'more'
+      await page.keyboard.press('Enter')
+      await sleep(300)
+      r = await rows()
+      const shown = { n: r.length, on: r.findIndex(x => x.on), open: await page.evaluate(() => !document.querySelector('.palette').hidden) }
+      for (let k = 0; k < 40; k++) await page.keyboard.press('ArrowDown')
+      await sleep(200)
+      r = await rows()
+      const last = await page.evaluate(() => { const row = document.querySelector('.palette .row.on'), b = row.getBoundingClientRect(), l = document.querySelector('.palette-list').getBoundingClientRect(), i = document.querySelector('.palette input'); return { inside: b.top >= l.top - 1 && b.bottom <= l.bottom + 1, active: i.getAttribute('aria-activedescendant') === row.id, group: [...document.querySelectorAll('.palette .group')].map(g => g.textContent) } })
+      await shot(`search-same-names-last-${label.replace('%', '')}`)
+      check(`at ${label} Down to More and Enter shows all 44, Down reaches the 44th, in view`, onMore && shown.n === 44 && shown.on === 12 && shown.open && r.findIndex(x => x.on) === 43 && last.inside && last.active && last.group.includes('Features and parts · 44') && new Set(r.map(x => x.sub)).size === 44, JSON.stringify({ onMore, shown, on: r.findIndex(x => x.on), last }))
+    }
+    // The full id finds the one it names; the parent's name qualifies the rest.
+    const searchFor = async q => { await page.evaluate(() => { const i = document.querySelector('.palette input'); i.value = ''; i.dispatchEvent(new Event('input')) }); await page.keyboard.type(q); await sleep(300); return rows() }
+    const byId = await searchFor('n4.n7.n3.n3.n2')
+    await shot(`search-same-names-id-${label.replace('%', '')}`)
+    check(`at ${label} the full id n4.n7.n3.n3.n2 finds that Search Module first`, byId[0]?.label === 'Search Module' && byId[0].sub === local.path, JSON.stringify(byId.slice(0, 2)))
+    const byParent = await searchFor('Routing Handler › Search Module')
+    const words = await searchFor('media api search module')
+    check(`at ${label} "Routing Handler › Search Module" and "media api search module" find it first`, byParent[0]?.sub === local.path && byParent.length < 12 && words[0]?.sub === local.path, JSON.stringify({ byParent: byParent.slice(0, 3), words: words.slice(0, 2) }))
+    await page.keyboard.press('Escape')
+  }
+
+
+  // One Enter in search is one trip, the one picked, whatever control had focus when search opened:
+  // the Enter does not also activate the opener focus goes back to (the journey's Next, the wire's
+  // Next strand and Read file, the reader's Back to map), so Back returns to where search was opened.
+  // Trips are counted as the page adds them to the browser's history (history.length stops at 50).
+  const openers = [
+    ['the journey\'s Next', 'model=knights-of-darkness&view=requests&at=backend.kingdom.e1', '.j-next', true, 'GET /alliance'],
+    ['the wire\'s Next strand', 'model=zoom-in-architecture&wire=viewer~service&call=viewer.code.code~service.store~runtime', '.wire .w-foot .w-step:last-of-type', false, 'install.ts'],
+    ['the wire\'s Read file', 'model=zoom-in-architecture&wire=viewer~service&call=viewer.code.code~service.store~runtime', '.wire .w-read:not([hidden])', false, 'install.ts'],
+    ['the reader\'s Back to map', 'model=zoom-in-architecture&wire=viewer~service&call=viewer.code.code~service.store~runtime', '.reader .reader-close', false, 'install.ts'],
+  ]
+  for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
+    await page.setViewport(vp)
+    for (const [who, q, sel, activate, find] of openers) {
+      await open(q)
+      await landed(); await sleep(1200)
+      const reading = sel.startsWith('.reader')
+      if (reading) { await page.evaluate(() => document.querySelector('.wire .w-read:not([hidden])')?.click()); await sleep(1500) }
+      // Next is reached and used by the keyboard first, as a reader would: the search opens from it.
+      if (activate) { await page.waitForSelector(sel, { visible: true, timeout: 20000 }); await page.focus(sel); await page.keyboard.press('Enter'); await sleep(1500) }
+      const has = await page.evaluate(sel => { const e = document.querySelector(sel); if (!e || !e.checkVisibility()) return false; e.focus(); return document.activeElement === e }, sel)
+      if (!has) { check(`at ${label} search opens from ${who}`, false, `${sel} is not there to focus`); continue }
+      const before = await page.evaluate(() => {
+        window.__trips = 0
+        const push = history.pushState.bind(history)
+        history.pushState = (...a) => { window.__trips++; return push(...a) }
+        return { url: location.search, at: new URLSearchParams(location.search).get('at'), req: new URLSearchParams(location.search).get('req') }
+      })
+      // The keys open search from the map's controls; the reader (a dialog) opens it from the bar's Search, focus staying where it was.
+      if (reading) await page.evaluate(() => document.getElementById('travel').click())
+      else { await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control') }
+      await sleep(300)
+      await page.keyboard.type(find, { delay: 15 }); await sleep(500)
+      const picked = await page.evaluate(() => document.querySelector('.palette .row.on b')?.textContent ?? '')
+      await page.keyboard.press('Enter'); await sleep(1500)
+      await landed()
+      const after = await page.evaluate(() => ({ trips: window.__trips ?? 'page loaded', url: location.search, heading: document.querySelector('#details h2')?.textContent ?? '', reader: !!document.querySelector('.reader:not([hidden])') }))
+      await shot(`18-search-from-${who.replace(/W+/g, '-')}-${label.replace('%', '')}`)
+      await page.goBack(); await sleep(1500)
+      await landed()
+      // Back names the place it returns to whole: its selection, and in Requests the request followed there.
+      const [back, backReq] = await page.evaluate(() => [new URLSearchParams(location.search).get('at'), new URLSearchParams(location.search).get('req')])
+      // Search from over the reader puts it away at the place picked; Back reads the file again.
+      const reread = await page.evaluate(() => !!document.querySelector('.reader:not([hidden])'))
+      // The heading names what was picked: GET /alliance, or the file install.ts as its card install.
+      const named = picked.split(' ').pop().split('.')[0]
+      check(`at ${label} one Enter in search opened from ${who} is one trip, to ${picked}, and Back returns to where it opened`, !!picked && after.trips === 1 && after.heading.includes(named) && !after.reader && back === before.at && backReq === before.req && reread === reading, JSON.stringify({ picked, before, after, back, backReq, reread }))
+    }
+  }
+  await page.setViewport({ width: 1600, height: 1000 })
 } catch (e) {
   failed++
   console.log('FAIL', e.stack ?? e)

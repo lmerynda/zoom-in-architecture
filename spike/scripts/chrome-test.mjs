@@ -18,6 +18,8 @@ const errors = []
 page.on('pageerror', e => errors.push(String(e)))
 page.on('console', m => { if (m.type() === 'error' && !/404/.test(m.text())) errors.push(m.text()) })
 await page.evaluateOnNewDocument(() => { try { localStorage.setItem('zoom.introSeen', '1') } catch { /* */ } })
+// A ResizeObserver loop reaches no page error, only the window's error event: counted here.
+await page.evaluateOnNewDocument(() => { window.__roLoops = 0; addEventListener('error', e => { if (/ResizeObserver loop/.test(e.message)) window.__roLoops++ }) })
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const shot = name => page.screenshot({ path: join(outDir, `${name}.png`) })
 let failed = 0
@@ -180,6 +182,76 @@ try {
   const code = await inFree(await page.evaluate(() => window.__spike.renderer.selected))
   check('at 200% the selected file is in the strip', code.inside, JSON.stringify(code))
   await shot('06-zoom200')
+
+  // The lens legend under the bar and the inspector never overlap: the column steps down for the
+  // legend as tall as it is (its range wraps on a narrow one, and the journey bar pushes it down),
+  // and a phone's sheet raised full stops short of it.
+  for (const [name, viewport, full] of [
+    ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }, false],
+    ['900 × 700', { width: 900, height: 700 }, false],
+    ['1440 × 900', { width: 1440, height: 900 }, false],
+    ['a phone, the sheet full', { width: 390, height: 844, isMobile: true, hasTouch: true }, true],
+  ]) {
+    await open('model=zoom-in-architecture&in=viewer&lens=changed', viewport)
+    await page.evaluate(() => { const s = window.__spike; s.select(s.tree.children[s.id('viewer')][0]) })
+    await sleep(300)
+    await landed()
+    if (full) { await page.click('.d-grip-up'); await sleep(300) }
+    const apart = await page.evaluate(() => {
+      const L = document.querySelector('.lens-legend'), D = document.getElementById('details'), l = L.getBoundingClientRect(), d = D.getBoundingClientRect()
+      return { roLoops: window.__roLoops, lens: window.__spike.renderer.lens?.name, shown: !L.hidden && !D.hidden, full: D.classList.contains('full'), legend: [l.left, l.top, l.right, l.bottom].map(Math.round), details: [d.left, d.top, d.right, d.bottom].map(Math.round), clear: l.bottom + 4 <= d.top || d.bottom <= l.top || l.right <= d.left || d.right <= l.left }
+    })
+    check(`${name}: the Changed legend and the inspector do not overlap`, apart.roLoops === 0 && apart.lens === 'changed' && apart.shown && apart.full === full && apart.clear, JSON.stringify(apart))
+    await shot(`07-legend-${name.replace(/\W+/g, '-')}`)
+  }
+
+  // The investigation's path (a request's route, the problems previewed, Petclinic's note) and the
+  // inspector never overlap: short of the full layout the path keeps its own row and the column
+  // stands under it, a phone's sheet raised full stops below it. Every control of the path drawn in
+  // view is the one a pointer there hits, and Next, focused and pressed where it is drawn, steps on.
+  const stripClear = () => page.evaluate(() => {
+    const J = document.getElementById('journey'), D = document.getElementById('details'), j = J.getBoundingClientRect(), d = D.getBoundingClientRect()
+    const stops = J.querySelector('.j-stops')?.getBoundingClientRect()
+    const covered = [...J.querySelectorAll('button')].filter(b => {
+      const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2
+      // A stop scrolled out of the row is not drawn: only those in view are asked.
+      if (!r.width || (stops && b.closest('.j-stops') && (x < stops.left || x > stops.right))) return false
+      const h = document.elementFromPoint(x, y)
+      return !h || !b.contains(h)
+    }).map(b => b.getAttribute('aria-label') ?? b.textContent.trim().slice(0, 24))
+    return { journey: !J.hidden, details: !D.hidden, full: D.classList.contains('full'), covered, j: [j.left, j.top, j.right, j.bottom].map(Math.round), d: [d.left, d.top, d.right, d.bottom].map(Math.round), clear: j.bottom <= d.top || d.bottom <= j.top || j.right <= d.left || d.right <= j.left }
+  })
+  for (const [name, viewport, full] of [
+    ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }, false],
+    ['900 × 700', { width: 900, height: 700 }, false],
+    ['1440 × 900', { width: 1440, height: 900 }, false],
+    ['a phone, the sheet full', { width: 390, height: 844, isMobile: true, hasTouch: true }, true],
+  ]) {
+    for (const [what, q] of [
+      ['GET /kingdom', 'model=knights-of-darkness&view=requests&at=backend.kingdom.e1'],
+      ['the cycle preview', 'model=zoom-in-architecture&in=viewer&problem=cycle~viewer.controls~viewer.shell'],
+      ['Petclinic’s older request', 'model=petclinic&view=requests&at=petclinic.owners.e1'],
+    ]) {
+      await open(q, viewport)
+      await page.waitForFunction(() => !document.getElementById('journey').hidden && !document.getElementById('details').hidden, { timeout: 15000 })
+      await sleep(400)
+      if (full) { await page.click('.d-grip-up'); await sleep(400); if (!(await page.evaluate(() => document.getElementById('details').classList.contains('full')))) { await page.click('.d-grip-up'); await sleep(400) } }
+      const s = await stripClear()
+      check(`${name}, ${what}: the path and the inspector do not overlap and every control of the path is hit where it is drawn`, s.journey && s.details && s.full === full && s.clear && s.covered.length === 0, JSON.stringify(s))
+      await shot(`08-strip-${name.replace(/\W+/g, '-')}-${what.replace(/\W+/g, '-')}`)
+    }
+  }
+  // At 200%, Next reached by Tab is in view, and pressed where it is drawn it steps to the next stop.
+  await open('model=knights-of-darkness&view=requests&at=backend.kingdom.e1', { width: 720, height: 450, deviceScaleFactor: 2 })
+  await page.waitForFunction(() => !document.getElementById('journey').hidden, { timeout: 15000 })
+  await page.focus('#journey .j-next')
+  const stepAt = () => page.evaluate(() => [...document.querySelectorAll('#journey .j-stop')].findIndex(b => b.getAttribute('aria-current') === 'step'))
+  const before = await stepAt()
+  const next = await page.evaluate(() => { const b = document.activeElement, r = b.getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { focused: b.classList.contains('j-next'), hit: !!h && b.contains(h), x: r.left + r.width / 2, y: r.top + r.height / 2 } })
+  await page.mouse.click(next.x, next.y)
+  await sleep(500)
+  const after = await stepAt()
+  check('at 200% Next, focused, is the control drawn there, and a press where it is drawn steps on', next.focused && next.hit && after !== before && after >= 0, JSON.stringify({ ...next, before, after }))
 } catch (e) {
   failed++
   console.log('FAIL', e.stack ?? e)

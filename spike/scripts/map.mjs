@@ -10,6 +10,7 @@ import { buildGraph } from './graph.mjs'
 import { buildRequests } from './requests.mjs'
 import { declaredTypes, markCallers, markObserved } from './observed.mjs'
 import { isName } from './store.mjs'
+import { pairUp, routeOf, routeWords } from '../src/pairs.ts'
 
 /** Node kinds a map may use, and how the viewer draws them. */
 export const KINDS = {
@@ -29,6 +30,14 @@ const CODE = { color: 'sky', shape: 'rectangle' }
  * the access layer, in the spelling a reader knows. A link between code parts that names none is warned about.
  */
 export const VIA = ['HTTP', 'WebSocket', 'SSE', 'gRPC', 'GraphQL', 'TCP', 'UDP', 'IPC', 'JPA', 'JDBC', 'SQL', 'ORM', 'Redis', 'MongoDB', 'AMQP', 'Kafka', 'NATS', 'SMTP', 'File', 'Process']
+/**
+ * Transports that carry a request and its answer: a link over one is shown as a call and what
+ * answers it, so its evidence should be the request and its handler. A link whose ends share an
+ * artifact instead (one writes a file the other fetches later) names it with `through`.
+ */
+export const REQUEST = new Set(['HTTP', 'WebSocket', 'SSE', 'gRPC', 'GraphQL'])
+/** Marked lines that are other traffic than a request: what a request link should not cite. */
+const OTHER = new Set(['file', 'process', 'store'])
 /** The `via` a marked line reads like, to suggest in a warning; null when it does not say. */
 export function viaOf(hint) {
   const t = hint.text
@@ -200,7 +209,7 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
   // Each says what kind it is and why it exists: the lines of the using file that name what it
   // brings in. Type-only imports are compile-time coupling, not use: kept, marked `types`, so the
   // viewer draws them apart and can hide them. A map link is a call at runtime (below).
-  const relations = graph.edges.map(e => ({ source: fileId.get(e.from), target: fileId.get(e.to), title: e.names.length > 3 ? `${e.names.slice(0, 3).join(', ')} +${e.names.length - 3}` : e.names.join(', '), kind: e.types ? 'types' : 'code', names: e.names, ...(e.lines?.length ? { lines: e.lines } : {}) }))
+  const relations = graph.edges.map(e => ({ source: fileId.get(e.from), target: fileId.get(e.to), title: e.names.length > 3 ? `${e.names.slice(0, 3).join(', ')} +${e.names.length - 3}` : e.names.join(', '), kind: e.types ? 'types' : 'code', names: e.names, ...(e.lines?.length ? { lines: e.lines } : {}), ...(e.unsure?.length ? { unsure: e.unsure } : {}) }))
   const endOf = s => (nodes.has(s) ? s : fileId.get(s))
   const kindOf = s => nodes.get(s)?.kind ?? 'code'
   // Whether a file is a link end, or under the node that is one.
@@ -217,12 +226,13 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
     // publishes anyway, and the map goes out with it).
     const spelled = l.via != null && VIA.find(v => v.toLowerCase() === String(l.via).toLowerCase())
     if (l.via != null && !VIA.includes(l.via)) errors.push(`link ${l.from} → ${l.to} has via "${l.via}"; ${spelled ? `spell it ${spelled}` : `use one of ${VIA.join(', ')}`}`)
+    if (l.through != null && (typeof l.through !== 'string' || !l.through.trim())) errors.push(`link ${l.from} → ${l.to} has through ${JSON.stringify(l.through)}; name what one end writes and the other reads ("models/*.json")`)
     if (!a || !b) { drift(`link ${l.from} → ${l.to}: ${!a ? l.from : l.to} is neither a node id nor an application file`); continue }
     const evidence = l.evidence ?? []
     if (!evidence.length && !NO_EVIDENCE.has(kindOf(l.from)) && !NO_EVIDENCE.has(kindOf(l.to))) errors.push(`link ${l.from} → ${l.to} needs evidence: file:line where the code makes the call`)
     // The viewer cannot read the repository, so each cited line travels with the model.
     // Evidence that no longer resolves (loose re-publish) is kept without code, so the viewer can say so.
-    const proof = [], reads = new Set()
+    const proof = [], reads = new Set(), astray = [], ends = { near: [], far: [] }
     for (const ev of evidence) {
       const m = String(ev).match(/^(.+?):(\d+)(?:-(\d+))?$/)
       const file = m && join(graph.repo, m[1])
@@ -231,11 +241,18 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
       const [from, to] = [Number(m[2]), Number(m[3] ?? m[2])]
       if (to > text.length) { drift(`link ${l.from} → ${l.to}: evidence "${ev}" is past the end of the file (${text.length} lines)`); proof.push({ at: String(ev), line: from, code: null }); continue }
       proof.push({ at: String(ev), line: from, code: snippet(text.slice(from - 1, to)) })
+      // Its end, as the viewer splits it: a file at one end of the link is that end's; elsewhere a request is the caller's, anything else what answers it.
+      const route = routeOf(text[from - 1])
+      ends[atEnd(l.from, m[1]) ? 'near' : atEnd(l.to, m[1]) ? 'far' : route?.role === 'call' ? 'near' : 'far'].push({ ev: String(ev), route })
       // In application code, evidence should land on a route, call, store, schedule or socket,
       // in a file at one end of the link (config and other non-code files can back any link).
       const hints = app.get(m[1])?.hints
       for (let k = from; k <= to; k++) cited.add(`${m[1]}:${k}`)
       for (const h of hints ?? []) if (h.line >= from && h.line <= to && viaOf(h)) reads.add(viaOf(h))
+      const marked = (hints ?? []).filter(h => h.line >= from && h.line <= to)
+      // A line marked as other traffic (a file, a process, a store) and nothing a request is made or answered with.
+      const other = marked.find(h => OTHER.has(h.kind))
+      if (other && !marked.some(h => h.kind === 'call' || h.kind === 'route' || h.kind === 'socket')) astray.push({ ev: String(ev), kind: other.kind })
       if (hints && !atEnd(l.from, m[1]) && !atEnd(l.to, m[1]) && !nearEnd(l.from, m[1]) && !nearEnd(l.to, m[1])) warnings.push(`link ${l.from} → ${l.to}: evidence "${ev}" is in ${m[1]}, which is at neither end of the link`)
       else if (hints && !hints.some(h => h.line >= from && h.line <= to)) {
         // A line someone read and confirmed (a call through a wrapper the scanner does not mark)
@@ -248,9 +265,21 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
         warnings.push(`link ${l.from} → ${l.to}: evidence "${ev}" is not a line the graph recognised; it reads: ${reads.slice(0, 100)}${near ? ` (nearest marked line: ${m[1]}:${near.line} ${near.kind} ${near.text.slice(0, 60)})` : ''}${accepted != null ? ' (it was accepted when it read differently: check it again)' : ''}`)
       }
     }
+    // A request whose route no cited handler serves, while the link cites handlers: the viewer shows it unmatched.
+    if (REQUEST.has(l.via) && l.through == null && ends.far.some(e => e.route)) {
+      for (const u of pairUp(ends.near.map(e => e.route), ends.far.map(e => e.route))) {
+        const req = u.how === 'unmatched' && u.near != null ? ends.near[u.near] : null
+        // A line already said to be no request (a process, a store) is not asked for a handler too.
+        if (req?.route && !astray.some(x => x.ev === req.ev)) warnings.push(`link ${l.from} → ${l.to} over ${l.via}: request "${req.ev}" asks for ${routeWords(req.route)}, and no handler the link cites serves it (they serve ${[...new Set(ends.far.filter(e => e.route).map(e => routeWords(e.route)))].join(', ')}); cite the handler of that route`)
+      }
+    }
     // How it travels. A person using an app is not a protocol, so a link with an actor needs none.
     if (l.via == null && !NO_EVIDENCE.has(kindOf(l.from)) && !NO_EVIDENCE.has(kindOf(l.to))) warnings.push(`link ${l.from} → ${l.to} says no via, how it travels: one of ${VIA.join(', ')}${reads.size === 1 ? ` (its evidence reads like ${[...reads][0]})` : ''}`)
-    relations.push({ source: a, target: b, title: l.title ?? '', kind: 'runtime', ...(VIA.includes(l.via) ? { via: l.via } : {}), evidence: proof })
+    // A request link shown as a call and its answer must cite them; a file written then read is a hand-off.
+    for (const x of REQUEST.has(l.via) && l.through == null ? astray : []) warnings.push(x.kind === 'file'
+      ? `link ${l.from} → ${l.to} over ${l.via}: evidence "${x.ev}" touches a file, not a request or the handler that answers it; if one end writes what the other reads later, name it with through`
+      : `link ${l.from} → ${l.to} over ${l.via}: evidence "${x.ev}" is a ${x.kind} line, not a request or the handler that answers it`)
+    relations.push({ source: a, target: b, title: l.title ?? '', kind: 'runtime', ...(VIA.includes(l.via) ? { via: l.via } : {}), ...(typeof l.through === 'string' && l.through.trim() ? { through: l.through.trim() } : {}), evidence: proof })
   }
   for (const n of nodes.values()) if (byNode.has(n.id) && [...nodes.keys()].some(k => parentOf(k) === n.id)) warnings.push(`node "${n.id}" has child nodes and also holds ${byNode.get(n.id).length} files; move them into a child`)
   for (const n of nodes.values()) if (!['actor', 'database', 'queue', 'external', 'system'].includes(n.kind) && !byNode.has(n.id) && ![...nodes.keys()].some(k => parentOf(k) === n.id)) warnings.push(`node "${n.id}" holds no files and no nodes`)
@@ -311,32 +340,52 @@ export function revision(repo) {
  * Evidence that moved with the code: for each cited line whose text changed since `before` (what
  * a file said when the map was last right, e.g. at the last commit), the one line in the current
  * file that still reads exactly as the cited line did. Only exact, unique matches move; anything
- * else is left for a person, with the reason. `cited` is the evidence the map held at that same
- * point (null when the map was not kept there): evidence written later already reads against
- * today's code, so it stays, and following twice from the same point moves nothing more.
- * Returns the new map and what it did.
+ * else is left for a person, with the reason. `since` is the map as it was at that same point
+ * (null when the map was not kept there). Each line is followed from where the map cited it then:
+ * the same string, or, in the same place of the same link, the line of the same file that an
+ * earlier follow moved here, so following again after more edits converges on the right lines and
+ * following twice from the same code moves nothing more. Evidence written since, against today's
+ * code, stays; so does every line of a file unchanged since. Returns the new map and what it did.
  */
-export function followEvidence(repo, map, before, cited = null) {
+export function followEvidence(repo, map, before, since = null) {
   const moved = [], left = []
   const now = new Map()
   const current = file => now.get(file) ?? (now.set(file, existsSync(join(repo, file)) ? readFileSync(join(repo, file), 'utf8').split('\n') : null), now.get(file))
+  const parse = ev => { const m = String(ev).match(/^(.+?):(\d+)(?:-(\d+))?$/); return m && { file: m[1], from: Number(m[2]), to: Number(m[3] ?? m[2]) } }
+  // The span `at` covers, read from line `from` of `lines`.
+  const text = (lines, at, from) => lines.slice(from - 1, from + at.to - at.from).map(s => s.trim()).join('\n')
+  const cited = since && new Set((since.links ?? []).flatMap(l => (l.evidence ?? []).map(String)))
   const renamed = new Map()
-  const links = (map.links ?? []).map(l => (!l.evidence ? l : { ...l, evidence: l.evidence.map(ev => {
-    const m = String(ev).match(/^(.+?):(\d+)(?:-(\d+))?$/)
-    if (!m || (cited && !cited.has(String(ev)))) return ev
-    const [file, from, to] = [m[1], Number(m[2]), Number(m[3] ?? m[2])]
-    const old = before(file), cur = current(file)
-    if (!old || !cur || !old[from - 1]?.trim()) return ev
-    const was = old.slice(from - 1, to).map(s => s.trim()).join('\n')
-    if (cur.slice(from - 1, to).map(s => s.trim()).join('\n') === was) return ev
-    const hits = []
-    for (let k = 0; k + (to - from) < cur.length; k++) if (cur.slice(k, k + to - from + 1).map(s => s.trim()).join('\n') === was) hits.push(k + 1)
-    if (hits.length !== 1) { left.push(`${ev}: ${hits.length ? `${hits.length} lines read as it did` : 'no line reads as it did'}`); return ev }
-    const next = `${file}:${hits[0]}${to > from ? `-${hits[0] + to - from}` : ''}`
-    moved.push(`${ev} → ${next}`)
-    renamed.set(String(ev), next)
-    return next
-  }) }))
+  const links = (map.links ?? []).map((l, k) => {
+    if (!l.evidence) return l
+    const mine = l.evidence.map(String)
+    // The same link then, at the same place in the map with as many lines: its lines pair with these by position.
+    const t = since?.links?.[k], then = t && t.from === l.from && t.to === l.to && t.evidence?.length === mine.length ? t.evidence.map(String) : null
+    return { ...l, evidence: l.evidence.map((ev, j) => {
+      const at = parse(ev)
+      if (!at) return ev
+      // Where this line was cited at --since: the line in its place then, when an earlier follow can
+      // have moved it here (the same file and span; another line may have moved onto its old number),
+      // else itself, if cited then.
+      const p = then && parse(then[j])
+      const origin = !since ? at : p && p.file === at.file && p.to - p.from === at.to - at.from ? p : cited.has(mine[j]) ? at : null
+      if (!origin) return ev
+      const old = before(at.file), cur = current(at.file)
+      if (!old || !cur || !old[origin.from - 1]?.trim()) return ev
+      // A file that reads as it did at --since moved nothing: a line cited in it now (in another line's
+      // place in the link, a citation changed by hand) is already where it belongs.
+      if (old.length === cur.length && old.every((x, i) => x === cur[i])) return ev
+      const was = text(old, origin, origin.from)
+      if (text(cur, at, at.from) === was) return ev
+      const hits = []
+      for (let i = 0; i + (at.to - at.from) < cur.length; i++) if (text(cur, at, i + 1) === was) hits.push(i + 1)
+      if (hits.length !== 1) { left.push(`${ev}: ${hits.length ? `${hits.length} lines read as it did` : 'no line reads as it did'}`); return ev }
+      const next = `${at.file}:${hits[0]}${at.to > at.from ? `-${hits[0] + at.to - at.from}` : ''}`
+      moved.push(`${ev} → ${next}`)
+      renamed.set(mine[j], next)
+      return next
+    }) }
+  })
   // A line accepted as read keeps its acceptance where it moved.
   const accepted = map.accepted && Object.fromEntries(Object.entries(map.accepted).map(([k, v]) => [renamed.get(k) ?? k, v]))
   return { map: { ...map, links, ...(accepted ? { accepted } : {}) }, moved, left }

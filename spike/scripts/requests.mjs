@@ -14,6 +14,7 @@
 import { posix } from 'node:path'
 import { endpoints } from './routes.mjs'
 import { VIA } from './map.mjs'
+import { endpointEvidence } from '../src/routeEvidence.ts'
 
 const CODE = { color: 'sky', shape: 'rectangle' }
 const RESPONSE = { color: 'green', shape: 'rectangle' }
@@ -94,9 +95,13 @@ export function buildRequests(graph, map, model) {
   // cards read as two (`HTTP ×2`), never as whichever came last.
   const endId = x => (fileEl.has(x) ? fileEl.get(x).id : x)
   const fromLink = new Map()
-  const linked = (l, rel) => {
+  // A link into one endpoint (`ep`) cites only that endpoint's lines (routeEvidence.ts): the call
+  // naming its route and its handler's mapping, not every call the two files share.
+  const routes = eps.map(e => ({ method: e.method, route: e.path }))
+  const linked = (l, rel, ep = null) => {
     const built = proven.get(`${endId(l.from)}>${endId(l.to)}`)
-    const r = { ...rel, kind: 'runtime', ...(VIA.includes(l.via) ? { via: l.via } : {}), ...(built ? { evidence: built.evidence } : {}) }
+    const evidence = built && ep ? endpointEvidence(built.evidence, { method: ep.method, route: ep.path, handler: ep.routeFile ? { path: ep.routeFile, line: ep.line } : null }, routes) : built?.evidence
+    const r = { ...rel, kind: 'runtime', ...(VIA.includes(l.via) ? { via: l.via } : {}), ...(built ? { evidence } : {}) }
     fromLink.set(r, (map.links ?? []).indexOf(l))
     relations.push(r)
   }
@@ -239,7 +244,7 @@ export function buildRequests(graph, map, model) {
         for (const c of callers) {
           if (c.app !== app || c.link.to === app) continue
           const to = c.link.to, under = fileEl.get(e.file)?.parent ?? ''
-          if (fileEl.has(to) ? to === e.file : under === to || under.startsWith(`${to}.`)) linked(c.link, { source: c.from, target: fileEl.has(to) ? sid.get(e.file) : eid, title: c.link.title ?? '' })
+          if (fileEl.has(to) ? to === e.file : under === to || under.startsWith(`${to}.`)) linked(c.link, { source: c.from, target: fileEl.has(to) ? sid.get(e.file) : eid, title: c.link.title ?? '' }, e)
         }
     }
     for (const [key, list] of [...groups].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))) {

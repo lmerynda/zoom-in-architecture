@@ -12,6 +12,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, posix, resolve } from 'node:path'
+import { analyze } from './scope.mjs'
 
 const LANG = { '.ts': 'js', '.tsx': 'js', '.mts': 'js', '.cts': 'js', '.js': 'js', '.jsx': 'js', '.mjs': 'js', '.cjs': 'js', '.cs': 'cs', '.rs': 'rs', '.java': 'java', '.py': 'py', '.go': 'go' }
 // Generated code, vendored dependencies and Java's package and module docs are not the application's own.
@@ -410,32 +411,243 @@ function nameAt(lines, i, at) {
 const USE_LINES = 6
 
 /**
- * Where a file uses what an edge brings in: the lines that name it (its import, then its first
- * uses), up to USE_LINES, so the map can show why the edge exists. An edge that names nothing (a
+ * Statements that bring names in, in the languages the scan reads, each matched whole however many
+ * lines it runs on: `import { a,\n b } from 'x'`, `from x import (\n a)`, Go's `import (…)`, Rust's
+ * `use a::{…};`, `using`, Java's `import`, `require`, `#include`.
+ */
+const IMPORTS = [
+  /^[ \t]*(?:import|export)\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?|[\w$]+)\s*from\s*['"][^'"\n]*['"]/gm,
+  /^[ \t]*import\s*['"]/gm,
+  /^[ \t]*import\s*\([^)]*\)/gm,
+  /^[ \t]*(?:const|let|var)\s+[^=\n]+=\s*require\(/gm,
+  /^[ \t]*from\s+[\w.]+\s+import\s*(?:\([^)]*\)|[^\n]*)/gm,
+  /^[ \t]*import\s+[\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*[ \t]*$/gm,
+  /^[ \t]*import\s+(?:static\s+)?[\w.]+(?:\.\*)?\s*;/gm,
+  /^[ \t]*import\s+[\w.]*\s*"[^"\n]*"/gm,
+  /^[ \t]*using\s+(?:static\s+)?[\w.]+(?:\s*=\s*[\w.<>]+)?\s*;/gm,
+  /^[ \t]*(?:pub(?:\([^)]*\))?\s+)?use\s+[^;]*;/gm,
+  /^[ \t]*#\s*include\b[^\n]*/gm,
+  /^[ \t]*require(?:_relative)?\s*\(?\s*['"][^\n]*/gm,
+]
+
+/** The lines (1-based) of a source that are part of a statement bringing names in. */
+export function importLines(src) {
+  const starts = [0]
+  for (let i = 0; i < src.length; i++) if (src[i] === '\n') starts.push(i + 1)
+  const lineAt = at => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= at) lo = m; else hi = m - 1 } return lo + 1 }
+  const out = new Set()
+  for (const re of IMPORTS) for (const m of src.matchAll(re)) for (let l = lineAt(m.index), end = lineAt(m.index + Math.max(0, m[0].length - 1)); l <= end; l++) out.add(l)
+  return out
+}
+
+/**
+ * Languages whose imported names the scan follows as bindings, not as words: there a name reached
+ * as a member (`text.match(`), written as a key (`{ match: 1 }`), bound again in an inner scope, or
+ * standing in a string or comment is not the name the file imports.
+ */
+const BOUND = new Set(['js', 'py'])
+
+/** A character that can continue an identifier, in any script (\w is ASCII only). */
+const ID_CHAR = /[\p{L}\p{N}_$‌‍]/u
+// Words after which a slash starts a regular expression rather than dividing.
+const BEFORE_REGEX = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await'])
+
+/**
+ * A source as the language reads it: its strings, comments and (JS) regular expressions blanked to
+ * spaces, line breaks kept so every offset and line number still holds, and a template literal's
+ * `${…}` kept, as that is code. `lang` is 'js' or 'py'.
+ */
+export function codeOnly(src, lang) {
+  const out = src.split('')
+  const n = src.length
+  const blank = (a, b) => { for (let k = a; k < Math.min(b, n); k++) if (out[k] !== '\n') out[k] = ' ' }
+  // A quoted string ends at its quote or, unterminated, at the end of its line.
+  const quoted = (i, q) => { let j = i + 1; while (j < n && src[j] !== q && src[j] !== '\n') j += src[j] === '\\' ? 2 : 1; return Math.min(j + 1, n) }
+  if (lang === 'py') {
+    for (let i = 0; i < n;) {
+      const c = src[i]
+      if (c === '#') { const j = src.indexOf('\n', i); blank(i, j < 0 ? n : j); i = j < 0 ? n : j; continue }
+      if (c === '"' || c === "'") {
+        // A string prefix (r, b, f, u and pairs of them) belongs to the string.
+        let a = i; while (a > 0 && /[rbfuRBFU]/.test(src[a - 1]) && i - a < 2) a--
+        if (a < i && a > 0 && ID_CHAR.test(src[a - 1])) a = i
+        const triple = src.startsWith(c.repeat(3), i)
+        let j
+        if (triple) { j = i + 3; while (j < n && !src.startsWith(c.repeat(3), j)) j += src[j] === '\\' ? 2 : 1; j = Math.min(j + 3, n) } else j = quoted(i, c)
+        blank(a, j); i = j; continue
+      }
+      i++
+    }
+    return out.join('')
+  }
+  const holes = [] // brace depth at which each open `${` of a template began
+  let depth = 0, prev = ''
+  // A template from `i` (its backtick, or the `}` closing a `${`), to its end or its next `${`.
+  const template = i => {
+    let j = i + 1
+    while (j < n) {
+      if (src[j] === '\\') { j += 2; continue }
+      if (src[j] === '`') { blank(i, j + 1); return j + 1 }
+      if (src[j] === '$' && src[j + 1] === '{') { blank(i, j + 2); holes.push(depth); return j + 2 }
+      j++
+    }
+    blank(i, n); return n
+  }
+  for (let i = 0; i < n;) {
+    const c = src[i]
+    if (c === '/' && src[i + 1] === '/') { const j = src.indexOf('\n', i); blank(i, j < 0 ? n : j); i = j < 0 ? n : j; continue }
+    if (c === '/' && src[i + 1] === '*') { const j = src.indexOf('*/', i + 2); const e = j < 0 ? n : j + 2; blank(i, e); i = e; continue }
+    if (c === '"' || c === "'") { const j = quoted(i, c); blank(i, j); i = j; prev = 'value'; continue }
+    if (c === '`') { i = template(i); prev = 'value'; continue }
+    if (c === '}' && holes.length && holes.at(-1) === depth) { holes.pop(); i = template(i); prev = 'value'; continue }
+    // A TS non-null assertion (`slot! / cols`) ends a value; a JSX closing tag (`</div>`, `{x} />`) is no regular expression.
+    if (c === '!' && /[\p{L}\p{N}_$)\]]/u.test(src[i - 1] ?? '') && src[i + 1] !== '=') { prev = 'value'; i++; continue }
+    const jsx = c === '/' && ((prev === '<' && /[\p{L}>]/u.test(src[i + 1] ?? '')) || (prev === '}' && src[i + 1] === '>'))
+    if (c === '/' && !jsx && (prev === '' || '(,=:[!&|?{};+-*%<>~^'.includes(prev) || BEFORE_REGEX.has(prev))) {
+      let j = i + 1, cls = false
+      while (j < n && src[j] !== '\n') { if (src[j] === '\\') { j += 2; continue } if (src[j] === '[') cls = true; else if (src[j] === ']') cls = false; else if (src[j] === '/' && !cls) break; j++ }
+      j++
+      while (j < n && /[a-z]/.test(src[j])) j++
+      blank(i, j); i = j; prev = 'value'; continue
+    }
+    if (c === '{') depth++
+    else if (c === '}') depth--
+    if (ID_CHAR.test(c)) { let j = i; while (j < n && ID_CHAR.test(src[j])) j++; prev = src.slice(i, j); i = j; continue }
+    if (!/\s/.test(c)) prev = c
+    i++
+  }
+  return out.join('')
+}
+
+const OPEN = '([{', CLOSE = ')]}'
+/** The bracket closing the one opened at `i` (strings and comments already blanked), or the end. */
+function closer(code, i) {
+  let d = 0
+  for (let j = i; j < code.length; j++) { if (OPEN.includes(code[j])) d++; else if (CLOSE.includes(code[j]) && --d === 0) return j }
+  return code.length
+}
+/** The innermost bracket still open at `i`, or -1. */
+function opener(code, i) {
+  let d = 0
+  for (let j = i - 1; j >= 0; j--) { if (CLOSE.includes(code[j])) d++; else if (OPEN.includes(code[j]) && d-- === 0) return j }
+  return -1
+}
+/** The last character before `i` that is not white space, or -1. */
+const before = (code, i) => { let j = i - 1; while (j >= 0 && /\s/.test(code[j])) j--; return j }
+/** The first character from `i` that is not white space. */
+const after = (code, i) => { let j = i; while (j < code.length && /\s/.test(code[j])) j++; return j }
+/** The word ending at `j` (inclusive), or ''. */
+const wordAt = (code, j) => { let a = j; while (a >= 0 && ID_CHAR.test(code[a])) a--; return code.slice(a + 1, j + 1) }
+/** Whether only white space stands between the start of its line and `i`. */
+const firstOnLine = (code, i) => { const j = before(code, i); return j < 0 || code.slice(j, i).includes('\n') }
+const NOT_A_VALUE_BEFORE = new Set(['const', 'let', 'var', 'function', 'class', 'interface', 'type', 'enum', 'namespace', 'def', 'lambda', 'get', 'set', 'static', 'async', 'public', 'private', 'protected', 'readonly'])
+const DECLARES = new Set(['const', 'let', 'var', 'function', 'class', 'def'])
+
+/**
+ * Whether the occurrence of a name at `i` (of length `len`) in code reads its value as a bare
+ * name: not a member (`x.match`, `x?.match`), not a key or label (`match:`), not a method or field
+ * defined (`match() {`, `match = 1`), not a keyword argument (`f(match=1)`), not a name declared,
+ * not a JSX closing tag (`</Panel>`: its opening tag is the use).
+ */
+function readsName(code, i, len) {
+  const p = before(code, i), q = after(code, i + len)
+  const pc = code[p] ?? '', nc = code[q] ?? ''
+  if (pc === '.' && code.slice(p - 2, p + 1) !== '...') return false
+  if (pc === '/' && code[before(code, p)] === '<') return false
+  if (NOT_A_VALUE_BEFORE.has(wordAt(code, p))) return false
+  // In a type (`x: Tree = …`, `(): View =>`, `A | Tree`) the name is read, whatever follows it.
+  if (pc === ':' || pc === '|' || pc === '&') return true
+  if (code.slice(q, q + 2) === '=>') return false
+  const keyish = '{,;'.includes(pc) && pc !== '' || firstOnLine(code, i)
+  if ((nc === ':' && code[q + 1] !== ':') || (nc === '?' && code[q + 1] === ':')) return !keyish
+  if (nc === '=' && code[q + 1] !== '=' && code[q + 1] !== '>') return false
+  if (nc === '(' && (keyish || pc === '}')) {
+    const e = closer(code, q)
+    if (/^\s*(?::[^{};=]*)?\{/.test(code.slice(e + 1, e + 400))) return false
+  }
+  return true
+}
+
+/** Offset → line (0-based) of a text. */
+function lineIndex(text) {
+  const starts = [0]
+  for (let i = 0; i < text.length; i++) if (text[i] === '\n') starts.push(i + 1)
+  return at => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= at) lo = m; else hi = m - 1 } return lo }
+}
+
+/**
+ * Where a file reads the imported binding `name`, each line once (1-based, in order) with whether
+ * the scan is `sure` of it: whole-word occurrences in code (not strings or comments) that read it as
+ * a bare name and reach the import, not a parameter, local, loop, catch or comprehension variable
+ * that binds the name again in an inner scope (`analyze`). A read the scope pass cannot settle is
+ * kept, not sure. Import lines are left out: they say the name comes in, not that it is used.
+ */
+export function readsOf(src, name, lang) {
+  src = src.replace(/\r/g, '')
+  const code = codeOnly(src, lang), imports = importLines(src), lineOf = lineIndex(code)
+  const { resolve } = analyze(code, lang, imports, lineOf)
+  const re = new RegExp(`(?<!${ID_CHAR.source})${name.replace(/\$/g, '\\$')}(?!${ID_CHAR.source})`, 'gu')
+  const out = []
+  for (const m of code.matchAll(re)) {
+    const l = lineOf(m.index) + 1
+    if (imports.has(l) || !readsName(code, m.index, name.length)) continue
+    const r = resolve(name, m.index)
+    if (r !== 'import' && r !== 'unsure') continue
+    const prev = out.at(-1)
+    if (prev?.line === l) { prev.sure &&= r === 'import'; continue }
+    out.push({ line: l, sure: r === 'import' })
+  }
+  return out
+}
+
+/** The lines where a file reads the imported binding `name` (`readsOf`), sure or not. */
+export const referenceLines = (src, name, lang) => readsOf(src, name, lang).map(r => r.line)
+
+/**
+ * Of the lines `useLines` cites for an edge, those whose read of an imported name the scan cannot
+ * settle (`readsOf`): the viewer offers their far end as a related file, never as the declaration.
+ */
+export function unsureLines(src, names, lines, lang) {
+  if (!BOUND.has(lang)) return []
+  const doubt = new Set(names.flatMap(n => (/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(n) ? readsOf(src, n, lang).filter(r => !r.sure).map(r => r.line) : [])))
+  return lines.filter(l => doubt.has(l))
+}
+
+/**
+ * Where a file uses what an edge brings in, so the map can show why the edge exists: each name's
+ * first two uses, then the import lines naming them, up to USE_LINES; the uses first, as they say
+ * what the edge does, the import last, as it only says it exists. `names` are the names as the file
+ * binds them (an alias, not the exported name). In JS and Python a use is a read of the imported
+ * binding (`referenceLines`); elsewhere a whole word on a line that is no comment, unless comments
+ * are all there is (a directive such as //go:embed is the reference). An edge that names nothing (a
  * side-effect import, a same-package type) falls back to lines naming the target file.
  */
-export function useLines(src, names, to) {
-  const clean = names.map(n => n.replace(/\W+$/, '')).filter(Boolean)
-  const ident = n => /^[A-Za-z_$][\w$]*$/.test(n)
-  if (!clean.length) clean.push(to.slice(to.lastIndexOf('/') + 1).replace(/\.[^.]+$/, ''))
-  // A name is matched as a whole word; one that is no identifier (go:embed) as the text it is.
-  const res = clean.map(w => (ident(w) ? new RegExp(`(^|[^\\w$])${w.replace(/\$/g, '\\$')}(?![\\w$])`) : { test: l => l.includes(w) }))
-  // Each name's first two lines, so every name is accounted for before any repeats. Comments are
-  // skipped unless they are all there is (a directive such as //go:embed is the reference).
-  const pass = (skipComments) => {
-    const out = [], seen = new Map()
-    src.split('\n').forEach((l, i) => {
-      if (skipComments && /^\s*(\/\/|#|\*|\/\*)/.test(l)) return
-      res.forEach((re, k) => {
-        if (!re.test(l)) return
-        const n = seen.get(k) ?? 0
-        if (n < 2) { seen.set(k, n + 1); out.push(i + 1) }
-      })
-    })
-    return out
+export function useLines(src, names, to, lang) {
+  src = src.replace(/\r/g, '')
+  const clean = names.map(n => n.replace(/[^\p{L}\p{N}_$]+$/u, '')).filter(Boolean)
+  const ident = n => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(n)
+  // Names the file binds are looked for as bindings; a target file named in a string (a worker, a side-effect import) as text.
+  const lexical = !clean.length
+  if (lexical) clean.push(to.slice(to.lastIndexOf('/') + 1).replace(/\.[^.]+$/, ''))
+  const imports = importLines(src), lines = src.split('\n')
+  const word = w => (ident(w) ? new RegExp(`(?<![\\p{L}\\p{N}_$])${w.replace(/\$/g, '\\$')}(?![\\p{L}\\p{N}_$])`, 'u') : { test: l => l.includes(w) })
+  // Each name's uses, every one in order; the first two of each are kept.
+  const usesOf = w => {
+    if (BOUND.has(lang) && !lexical && ident(w)) return referenceLines(src, w, lang)
+    const re = word(w)
+    return lines.flatMap((l, i) => (!imports.has(i + 1) && !/^\s*(\/\/|#|\*|\/\*)/.test(l) && re.test(l) ? [i + 1] : []))
   }
-  const out = pass(true)
-  return [...new Set(out.length ? out : pass(false))].sort((a, b) => a - b).slice(0, USE_LINES)
+  const uses = clean.map(usesOf)
+  const named = clean.map(word)
+  const imported = [...imports].filter(l => named.some(re => re.test(lines[l - 1]))).sort((a, b) => a - b)
+  // Every name's first use before any name's second, in the room the import lines leave (they name them all).
+  const firsts = uses.flatMap(u => u.slice(0, 1)), seconds = uses.flatMap(u => u.slice(1, 2))
+  const room = Math.max(1, USE_LINES - imported.length)
+  const kept = [...new Set([...firsts, ...seconds])].slice(0, room).sort((a, b) => a - b)
+  const out = [...new Set([...kept, ...imported])]
+  if (out.length || (BOUND.has(lang) && !lexical)) return out.slice(0, USE_LINES)
+  // Where comments are all there is, they are the reference (a directive such as //go:embed).
+  return lines.flatMap((l, i) => (named.some(re => re.test(l)) ? [i + 1] : [])).slice(0, 2)
 }
 
 /**
@@ -485,10 +697,12 @@ export function buildGraph(repo) {
   }
   // An edge is type-only while every reference along it is a type import, and a re-export while
   // every one is an export … from (a barrel passing a module on, not using it).
-  const relate = (from, to, name, types = false, reexport = false) => {
+  // `local` is the name as the file binds it (`{ a as b }` binds b): where its uses are looked for.
+  const relate = (from, to, name, types = false, reexport = false, local = name) => {
     if (!from || !to || from === to) return
-    const e = from.edges.get(to.path) ?? { names: new Set(), types: true, reexport: true }
+    const e = from.edges.get(to.path) ?? { names: new Set(), locals: new Set(), types: true, reexport: true }
     if (name) e.names.add(name)
+    if (local) e.locals.add(local)
     e.types &&= types
     e.reexport &&= reexport
     from.edges.set(to.path, e)
@@ -536,7 +750,7 @@ export function buildGraph(repo) {
       // A relative import names a module of this repo: one that resolves to nothing is a miss.
       if (!hits.length && imp.relative) missed(f, `from ${imp.spec} import`, imp.spec)
       for (const [t, name] of hits) {
-        relate(f, rec(t), name, imp.types)
+        relate(f, rec(t), name, imp.types, false, imp.names.length ? imp.locals[imp.names.indexOf(name)] : imp.local ?? null)
         if (!pySeen.has(t)) { pySeen.add(t); pyQueue.push(t) }
       }
     }
@@ -599,16 +813,20 @@ export function buildGraph(repo) {
       const clause = m[3].trim()
       const braces = clause.match(/\{([^}]*)\}/)?.[1].split(',').map(x => x.trim()).filter(Boolean) ?? []
       const types = !!m[2] || (braces.length > 0 && braces.every(x => x.startsWith('type ')) && !/^[\w$]+\s*,/.test(clause))
-      const names = braces.map(x => x.replace(/^type\s+/, '').split(/\s+as\s+/)[0])
-      if (/^[\w$]+(\s*,|$)/.test(clause) && m[1] === 'import') names.push('default')
+      const bound = braces.map(x => x.replace(/^type\s+/, '').split(/\s+as\s+/))
+      const names = bound.map(x => x[0]), locals = bound.map(x => x.at(-1))
+      const deflt = m[1] === 'import' && clause.match(/^([\w$]+)(\s*,|$)/)
+      if (deflt) { names.push('default'); locals.push(deflt[1]) }
+      // `import * as ns` binds the module as ns.
+      const space = clause.match(/\*\s+as\s+([\w$]+)/)?.[1]
       // Named imports go to the file defining each name; default, namespace and export * to the module.
       const reexport = m[1] === 'export'
-      if (!names.length || !fileSet.has(target)) { relate(f, rec(target), label(m[4]), types, reexport); continue }
-      for (const name of names) {
+      if (!names.length || !fileSet.has(target)) { for (const l of space ? [space] : locals.length ? locals : [null]) relate(f, rec(target), label(m[4]), types, reexport, l); continue }
+      names.forEach((name, k) => {
         const d = definer(target, name) ?? target
         reach(d)
-        relate(f, rec(d), name === 'default' ? label(m[4]) : name, types, reexport)
-      }
+        relate(f, rec(d), name === 'default' ? label(m[4]) : name, types, reexport, locals[k])
+      })
     }
     for (const m of code.matchAll(importSpec)) {
       if (m[1] != null) continue // static imports were handled above
@@ -616,7 +834,7 @@ export function buildGraph(repo) {
       const spec = m[2] ?? m[3] ?? m[4] ?? m[5] ?? (m[6] && (/^[./]/.test(m[6]) ? m[6] : `./${m[6]}`))
       const target = js.resolve(f.path, spec, f.project)
       if (!target) continue
-      relate(f, rec(target), label(spec))
+      relate(f, rec(target), label(spec), false, false, null)
       // A Rust crate behind wasm-pack output is linked to, not read as JS.
       reach(target)
     }
@@ -680,7 +898,10 @@ export function buildGraph(repo) {
     // Config and deploy files name the other processes: datasources, base URLs, ports, services.
     config: all.filter(p => CONFIG.test(p) && !TEST.test(p)).sort(),
     files: appFiles.map(f => ({ path: f.path, lang: f.lang, project: f.project?.dir ?? null, lines: lineCount(f.src), churn: churn.get(f.path) ?? 0, doc: summary(f.src, f.lang), hints: hintsOf(f.src), entryPoints: entryPointsOf(f.src, { lang: f.lang, main: mainSet.has(f.path), entry: f.lang === 'js' && jsEntries.has(f.path) }), ...(f.misses.length ? { misses: f.misses } : {}) })),
-    edges: appFiles.flatMap(f => [...f.edges].map(([to, e]) => ({ from: f.path, to, names: [...e.names], lines: useLines(f.src, [...e.names], to), ...(e.types ? { types: true } : {}), ...(e.reexport ? { reexport: true } : {}) }))),
+    edges: appFiles.flatMap(f => [...f.edges].map(([to, e]) => {
+      const lines = useLines(f.src, [...e.locals], to, f.lang), unsure = unsureLines(f.src, [...e.locals], lines, f.lang)
+      return { from: f.path, to, names: [...e.names], lines, ...(unsure.length ? { unsure } : {}), ...(e.types ? { types: true } : {}), ...(e.reexport ? { reexport: true } : {}) }
+    })),
     dropped: { generated: all.filter(p => LANG[extOf(p)] && GENERATED.test(p) && !/(^|\/)vendor\//.test(p)).length, tests: tests.length + candidates.filter(p => testProjects.some(t => under(p, t.dir))).length, unreached: candidates.filter(p => !recs.has(p) && !testProjects.some(t => under(p, t.dir))).sort() },
   }
 }
@@ -833,9 +1054,13 @@ function pythonResolver(pyFiles, allSet, read) {
       if (/^\s*if\s+(typing\.)?TYPE_CHECKING\s*:/.test(line)) { typeIndent = indent; continue }
       const types = typeIndent >= 0
       let m = line.match(/^\s*import\s+([\w.,\s]+?)\s*(#.*)?$/)
-      if (m) for (const x of m[1].split(',')) { const mod = x.trim().split(/\s+as\s+/)[0]; if (mod) out.push({ module: mod, names: [], types }) }
+      // Each import with the name the file binds: `import a.b` binds a, `import a.b as c` c, `from m import x as y` y.
+      if (m) for (const x of m[1].split(',')) { const [mod, as] = x.trim().split(/\s+as\s+/); if (mod) out.push({ module: mod, names: [], local: as ?? mod.split('.')[0], types }) }
       m = line.match(/^\s*from\s+([.\w]+)\s+import\s+(.+)$/)
-      if (m) out.push({ spec: m[1], relative: m[1].startsWith('.'), module: absolute(path, m[1]), names: m[2].replace(/#.*$/, '').split(',').map(x => x.trim().split(/\s+as\s+/)[0]).filter(x => /^\w+$/.test(x)), types })
+      if (m) {
+        const bound = m[2].replace(/#.*$/, '').split(',').map(x => x.trim().split(/\s+as\s+/)).filter(x => /^\w+$/.test(x[0]))
+        out.push({ spec: m[1], relative: m[1].startsWith('.'), module: absolute(path, m[1]), names: bound.map(x => x[0]), locals: bound.map(x => x.at(-1)), types })
+      }
     }
     return out
   }

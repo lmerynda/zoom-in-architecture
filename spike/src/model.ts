@@ -1,4 +1,6 @@
 import { newRelations, parseChanges, type Changes } from './changes'
+import { endpointOf } from './endpoints'
+import { endpointEvidence, type EndpointRoute, type Route } from './routeEvidence'
 
 export interface ElementJson {
   id: string
@@ -37,8 +39,20 @@ export interface RelationJson {
   kind?: RelKind
   /** How a runtime link travels (HTTP, JPA, WebSocket, …), from the map; said first on its arrow. */
   via?: string
+  /**
+   * On a runtime link that is a hand-off rather than a request and its answer: what the source end
+   * writes and the target end reads later ("models/*.json", a table, a topic). Its evidence is the
+   * line that writes and the line that reads; `via` says how the reader gets it.
+   */
+  through?: string
   /** Lines of the source's file that name what it uses there: why the relation exists. */
   lines?: number[]
+  /**
+   * Of `lines`, those where the scan could not settle which binding the name reaches (a scope it
+   * could not read, a name the file binds again besides importing it): they say where to look, not
+   * which declaration the line reaches.
+   */
+  unsure?: number[]
   /** On a use in code: every name it imports, all of them (its title may list only the first few). */
   names?: string[]
   /**
@@ -109,7 +123,7 @@ export interface SiblingEdge {
  */
 export function relWord(tree: Tree, k: number): string {
   const kind = tree.relKind[k], origin = tree.relOrigin[k]
-  if (kind === 'runtime') return 'call at runtime'
+  if (kind === 'runtime') return tree.relThrough[k] ? 'written, then read' : 'call at runtime'
   if (origin === 'authored') return 'hand-written link'
   if (origin === 'mapped') return 'mapped link'
   return kind === 'types' ? 'type-only import' : 'use in code'
@@ -156,6 +170,8 @@ export class Tree {
   /** Per relation: its kind, and the lines of its source file that make it (empty for runtime links). */
   readonly relKind: RelKind[]
   readonly relLines: number[][]
+  /** Per relation: of its lines, those whose read of an imported name the scan could not settle. */
+  readonly relUnsure: number[][]
   /** Per relation: the names a use in code imports, to tell which one a cited line uses (empty for runtime links). */
   readonly relNames: string[][]
   /** Per relation: how often the project's own tests made it; 0 when not seen. */
@@ -166,6 +182,8 @@ export class Tree {
   readonly relOrigin: RelOrigin[]
   /** Per relation: how it travels (a map link's `via`), '' when it does not say. */
   readonly relVia: string[]
+  /** Per relation: what a hand-off passes on (a map link's `through`), '' for a call and every other relation. */
+  readonly relThrough: string[]
   /**
    * Per relation: whether the trace could have seen it, so that unseen means not made in the tests.
    * The trace watches only the processes it ran, the top-level parts where some code ran in the tests
@@ -209,17 +227,40 @@ export class Tree {
     this.relEvidence = []
     this.relKind = []
     this.relLines = []
+    this.relUnsure = []
     this.relNames = []
     this.relSeen = []
     this.relSeenOf = []
     this.relTables = []
     this.relOrigin = []
     this.relVia = []
+    this.relThrough = []
     this.relTraceable = []
     this.traced = model.published?.traced ?? null
     const top = (i: number) => { while (this.depth[i] > 1) i = this.parent[i]; return i }
     const ran = new Set<number>()
     if (this.traced) for (let i = 1; i < n; i++) if (ranInTests(this.els[i].metadata?.seen)) ran.add(top(i))
+    // A link into a request (the Requests view): its evidence is the lines about that endpoint, its
+    // own call and its handler's mapping, not every call its two files share (routeEvidence.ts). Maps
+    // published before the mapper split it read the same way.
+    const routes = new Map<number, EndpointRoute>()
+    const routeOf = (i: number): EndpointRoute | null => {
+      for (let a = i; a > 0; a = this.parent[a]) {
+        const known = routes.get(a)
+        if (known) return known
+        const mr = endpointOf(this.els[a], this.els[this.parent[a]].title)
+        if (!mr) continue
+        const first = this.children[a].map(k => this.els[k]).find(c => c.metadata?.role === 'step' && c.metadata.step === '1' && c.metadata.path)
+        // The handler's mapping: the route mark the mapper puts first on its card.
+        const line = Number(first?.metadata?.marks?.split(' ').find(m => m.endsWith(':route'))?.split(':')[0]) || 0
+        const r: EndpointRoute = { ...mr, handler: first && line ? { path: first.metadata!.path, line } : null }
+        routes.set(a, r)
+        return r
+      }
+      return null
+    }
+    let all: Route[] | null = null
+    const allRoutes = () => (all ??= this.els.flatMap((e, i) => { const mr = i > 0 ? endpointOf(e, this.els[this.parent[i]].title) : null; return mr ? [mr] : [] }))
     for (const r of model.relations) {
       const kind: RelKind = r.kind ?? (r.evidence ? 'runtime' : 'code')
       if (kind === 'types' && !types) continue
@@ -228,9 +269,11 @@ export class Tree {
       if (this.isAncestor(s, t) || this.isAncestor(t, s)) continue
       pairs.push(s, t)
       this.relTitles.push(r.title)
-      this.relEvidence.push(r.evidence)
+      const into = r.evidence ? routeOf(t) : null
+      this.relEvidence.push(into && routeOf(s) !== into ? endpointEvidence(r.evidence!, into, allRoutes()) : r.evidence)
       this.relKind.push(kind)
       this.relLines.push(r.lines ?? [])
+      this.relUnsure.push(r.unsure ?? [])
       this.relNames.push(r.names ?? [])
       this.relSeen.push(r.seen ?? 0)
       this.relSeenOf.push(r.seen ? r.seenOf ?? '' : '')
@@ -238,6 +281,7 @@ export class Tree {
       // The scanner links only files it read; a map link carries evidence or comes in a published map.
       this.relOrigin.push(r.origin === 'trace' ? 'trace' : kind !== 'runtime' && this.els[s].metadata?.path ? 'scanned' : r.evidence || model.published ? 'mapped' : 'authored')
       this.relVia.push(kind === 'runtime' ? r.via ?? '' : '')
+      this.relThrough.push(kind === 'runtime' ? r.through ?? '' : '')
       // The trace counts a call by the file that makes it: one drawn from a component, with no file,
       // could never be seen, so it is not judged either.
       this.relTraceable.push(kind === 'runtime' && ran.has(top(s)) && !!this.els[s].metadata?.path)

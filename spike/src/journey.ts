@@ -30,6 +30,11 @@ export interface Journey {
   legend?: string
   /** Why there are no stops to show, said where they would be. */
   note?: string
+  /**
+   * Stop `at` is one of several alternatives (a request's callers, each calling it on its own): the
+   * others stand beside it, joined by "or", never as stops in sequence; `choose` takes another.
+   */
+  fork?: { at: number; options: Stop[]; chosen: number; choose: (k: number) => void }
   /** One more action beside Previous and Next ("Resume in Requests"). */
   extra?: { text: string; label: string; href?: string; run?: () => void }
 }
@@ -90,7 +95,12 @@ export class JourneyBar {
     const fresh = key !== this.key || !this.journey
     this.journey = j
     if (fresh) { this.key = key; this.draw(j) }
-    else this.mark(j.at)
+    else {
+      this.mark(j.at)
+      // A link out (Resume in Requests) names the stop current now, not the one it was drawn at.
+      const a = this.el.querySelector<HTMLAnchorElement>('a.j-extra')
+      if (a && j.extra?.href && a.getAttribute('href') !== j.extra.href) a.href = j.extra.href
+    }
   }
 
   private draw(j: Journey) {
@@ -102,15 +112,34 @@ export class JourneyBar {
     head.append(el('span', 'j-kind', KIND_WORD[j.kind]), el('b', 'j-title', j.title))
     if (j.legend) head.append(el('span', 'j-legend', j.legend))
     const list = el('ol', `j-stops${j.route ? ' j-route' : ''}`)
-    j.stops.forEach((s, k) => {
-      const li = el('li')
-      const b = el('button', `j-stop t-${s.tone}`)
+    const stop = (s: Stop, cls: string) => {
+      const b = el('button', `${cls} t-${s.tone}`)
       b.type = 'button'
       b.append(el('span', 'j-label', s.label))
       if (s.sub) b.append(el('small', '', s.sub))
       b.title = s.title ?? [s.label, s.sub].filter(Boolean).join(' · ')
-      b.onclick = () => j.go(k)
-      li.append(b)
+      return b
+    }
+    j.stops.forEach((s, k) => {
+      const li = el('li')
+      const f = j.fork?.at === k ? j.fork : null
+      if (f) {
+        // Alternatives side by side, the one followed counted as the stop; no arrow joins them.
+        li.className = 'j-fork'
+        li.setAttribute('role', 'group')
+        li.setAttribute('aria-label', `Called by any of ${f.options.length}, each on its own: ${f.options[f.chosen].label} followed`)
+        f.options.forEach((o, q) => {
+          if (q) li.append(el('span', 'j-or', 'or'))
+          const b = q === f.chosen ? stop(s, 'j-stop') : stop(o, 'j-alt')
+          if (q === f.chosen) b.onclick = () => j.go(k)
+          else { b.setAttribute('aria-label', `Follow from ${o.label} instead`); b.onclick = () => f.choose(q) }
+          li.append(b)
+        })
+      } else {
+        const b = stop(s, 'j-stop')
+        b.onclick = () => j.go(k)
+        li.append(b)
+      }
       list.append(li)
     })
     const nav = el('div', 'j-nav')

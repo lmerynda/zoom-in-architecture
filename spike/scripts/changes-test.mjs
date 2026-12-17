@@ -217,6 +217,45 @@ try {
   // The changes list goes with the lens; the outline was not asked for, so the map takes the room back.
   check('the count turns the lens off, and the panel goes with its list', off.lens === null && !off.outline && !off.panel, JSON.stringify(off))
 
+  // The change gone to is part of the place: picked, its evidence followed and the wire closed again,
+  // the address names it and a reload comes back to it, the arrow in the panel and its stop current,
+  // on a phone, at 200% and on a desktop. A link naming a change no longer listed says so.
+  const changeNow = () => page.evaluate(() => ({
+    change: new URLSearchParams(location.search).get('change'),
+    h2: document.querySelector('#details h2')?.textContent ?? '',
+    current: [...document.querySelectorAll('#journey .j-stop')].find(b => b.getAttribute('aria-current') === 'step')?.querySelector('.j-label').textContent ?? null,
+    edge: (e => (e ? [window.__spike.tree.els[e.s].id, window.__spike.tree.els[e.t].id].sort().join('~') : null))(window.__spike.renderer.edge),
+  }))
+  const kept = c => c.change === 'dependency~server.orders~server.store' && c.current === 'Orders → Order store' && /Orders/.test(c.h2) && /Order store/.test(c.h2) && c.edge === 'server.orders~server.store'
+  for (const [label, vp] of [['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 800, height: 500, deviceScaleFactor: 2 }], ['desktop', { width: 1600, height: 1000 }]]) {
+    await page.setViewport(vp)
+    await open('&lens=changed')
+    await page.evaluate(() => [...document.querySelectorAll('#journey .j-stop')].find(b => b.querySelector('.j-label').textContent === 'Orders → Order store').click())
+    await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 30000 })
+    await sleep(500)
+    await page.evaluate(() => document.querySelector('#details .d-follow')?.click())
+    await page.waitForFunction(() => { const w = document.querySelector('.wire'); return w && !w.hidden }, { timeout: 15000 }).catch(() => {})
+    await sleep(600)
+    const followed = await page.evaluate(() => new URLSearchParams(location.search).get('wire'))
+    await page.click('.wire .w-close')
+    await page.waitForFunction(() => document.querySelector('.wire')?.hidden, { timeout: 15000 }).catch(() => {})
+    await sleep(900)
+    const closedNow = await changeNow()
+    await shot(`7-change-closed-${label.replace('%', 'pct')}`)
+    check(`${label}: a change followed and folded back is in the address, its arrow in the panel`, !!followed && kept(closedNow), JSON.stringify({ followed, closedNow }))
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForFunction(() => window.__spike?.ready, { timeout: 60000 })
+    await page.waitForFunction(() => !window.__spike.cam.flying, { timeout: 30000 })
+    await sleep(900)
+    const reloadedNow = await changeNow()
+    await shot(`7-change-reloaded-${label.replace('%', 'pct')}`)
+    check(`${label}: a reload comes back to the change, its stop current and its arrow in the panel`, kept(reloadedNow), JSON.stringify(reloadedNow))
+  }
+  await open('&lens=changed&change=dependency~server.nothing~db')
+  const goneNow = await page.evaluate(() => ({ toast: document.querySelector('.toast')?.textContent ?? '', change: new URLSearchParams(location.search).get('change') }))
+  check('a link naming a change no longer listed says so, and the address drops it', /no longer in the list/.test(goneNow.toast) && goneNow.change === null, JSON.stringify(goneNow))
+  await page.setViewport({ width: 1600, height: 1000 })
+
   check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '))
 } finally {
   await browser.close()

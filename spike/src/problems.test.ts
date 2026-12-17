@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Tree, type ModelJson, type RelKind } from './model'
-import { COUPLING_MIN, findProblem, findProblems, isEntry, judgedRelations, MAX_COUPLINGS, namedLayer, problemFromWords, problemKey, problemLine, problemWords, problemsAt, ringCuts, sccs, whatIf, whatIfText } from './problems'
+import { COUPLING_MIN, findProblem, findProblems, isEntry, judgedRelations, MAX_COUPLINGS, namedLayer, problemFromWords, problemKey, problemLine, problemMarks, problemWords, problemsAt, ringCuts, sccs, strandCounts, uncounted, wayCounts, whatIf, whatIfText, entryFiles } from './problems'
 
 /** A part (with children) or a file (with a path), titled by the last word of its id unless given. */
 const part = (id: string, title?: string, extra = {}) => ({ id, parent: id.includes('.') ? id.slice(0, id.lastIndexOf('.')) : null, title: title ?? id.split('.').pop()!, kind: 'component', description: '', technology: '', tags: [], color: 'primary', shape: 'rectangle', ...extra })
@@ -382,5 +382,109 @@ describe('whatIf: the graph without a problem’s uses', () => {
     expect(w.removed).toHaveLength(COUPLING_MIN)
     expect(w.survives).toBe(false)
     expect(whatIfText(t, r.list[0], w).verdict).toBe(`Without the ${COUPLING_MIN} uses between Billing and Orders, this coupling is gone.`)
+  })
+})
+
+describe('problemMarks: one answer for what the map marks', () => {
+  const els = [part('app'), ...['a', 'b', 'c'].flatMap(k => [part(`app.${k}`, k.toUpperCase()), file(`app.${k}.f`, `F${k}`)])]
+  const t = build(els, [...uses('app.a.f', 'app.b.f', 1), ...uses('app.b.f', 'app.a.f', 5), ...uses('app.a.f', 'app.c.f', 3), ...uses('app.c.f', 'app.b.f', 3)])
+  const r = findProblems(t)
+  const k = r.list.findIndex(p => p.title === 'A → B' && p.ring?.length === 3)
+  const listed = r.list.map((_, j) => j)
+  const sorted = (s: Iterable<number>) => [...new Set(s)].sort((x, y) => x - y)
+
+  it('marks nothing with nothing listed or open', () => {
+    expect(problemMarks(r, [], -1, null)).toBeNull()
+  })
+
+  it('marks the listed problems faint and the open one strong', () => {
+    const m = problemMarks(r, listed, k, null)!
+    expect(sorted(m.open)).toEqual(sorted(r.list[k].rels))
+    expect(sorted(m.all)).toEqual(sorted(r.list.flatMap(p => p.rels)))
+  })
+
+  it('draws the open problem’s preview: its uses lose the strong mark, what is left at its level keeps the faint one', () => {
+    const w = whatIf(t, r, k)
+    const m = problemMarks(r, listed, k, { k, w })!
+    expect(m.open.size).toBe(0)
+    for (const rel of w.removed) expect(m.all.has(rel)).toBe(false)
+    expect(m.all.size).toBeGreaterThan(0)
+    expect(sorted(m.all)).toEqual(sorted(w.report.list.flatMap(p => p.rels)))
+  })
+
+  it('ignores a preview of a problem that is not the open one', () => {
+    const other = r.list.findIndex((_, j) => j !== k)
+    expect(other).toBeGreaterThanOrEqual(0)
+    expect(problemMarks(r, listed, other, { k, w: whatIf(t, r, k) })).toEqual(problemMarks(r, listed, other, null))
+  })
+})
+
+describe('how a cycle counts its uses: flagged, counted, left out', () => {
+  // The shell's entry file wires the controls three times; one other shell file uses them once, and
+  // the controls use the shell three times. Judged, the shell → controls way carries one use.
+  const els = [part('app'), part('app.shell', 'App shell'), file('app.shell.main', 'main'), file('app.shell.places', 'places'), file('app.shell.api', 'api'),
+    part('app.ctl', 'Controls'), file('app.ctl.install', 'install'), file('app.ctl.logic', 'logic')]
+  const rels = [...uses('app.shell.main', 'app.ctl.install'), ...uses('app.shell.main', 'app.ctl.logic', 2), ...uses('app.shell.places', 'app.ctl.logic'), ...uses('app.ctl.install', 'app.shell.api', 3)]
+  const t = build(els, rels)
+  const r = findProblems(t)
+  const p = r.list[0]
+  const across = Array.from({ length: t.relKind.length }, (_, k) => k)
+  const id = (s: string) => t.byId.get(s)!
+  const from = (k: number) => t.els[t.rels[k * 2]].title
+
+  it('flags the one judged use, though the map holds four that way', () => {
+    expect(titles(t, r)).toEqual(['cycle:App shell → Controls'])
+    expect(p.rels.map(from)).toEqual(['places'])
+    expect(entryFiles(t, across)).toEqual(['main.ts'])
+  })
+
+  it('says each relation’s part: the flagged use, the way back counted, the entry file’s wiring left out', () => {
+    const c = strandCounts(t, p, across)
+    const by = (role: string) => across.filter(k => c.get(k)!.role === role).map(from)
+    expect(by('flagged')).toEqual(['places'])
+    expect(by('counted')).toEqual(['install', 'install', 'install'])
+    expect(by('excluded')).toEqual(['main', 'main', 'main'])
+    expect(c.get(across.find(k => from(k) === 'main')!)!.why).toBe('Not counted: main.ts is an entry file')
+    expect(c.get(across.find(k => from(k) === 'install')!)!.why).toBe('Counted: the way back')
+    expect(c.get(p.rels[0])!.why).toBe('Flagged: the use to cut')
+  })
+
+  it('counts each way: all, left out, counted, and after the preview, the flagged way first', () => {
+    const [fwd, back] = wayCounts(t, p, across, whatIf(t, r, 0).removed)
+    expect([fwd.from, fwd.to]).toEqual([id('app.shell'), id('app.ctl')])
+    expect(fwd).toMatchObject({ all: 4, entry: 3, other: 0, counted: 1, after: 0 })
+    expect(back).toMatchObject({ all: 3, entry: 0, other: 0, counted: 3, after: 3 })
+    // Before any preview nothing is removed: after is what is counted.
+    expect(wayCounts(t, p, across, [])[0]).toMatchObject({ counted: 1, after: 1 })
+  })
+
+  it('counts nothing for no relations', () => {
+    const [fwd, back] = wayCounts(t, p, [], [])
+    for (const w of [fwd, back]) expect([w.all, w.entry, w.other, w.counted, w.after]).toEqual([0, 0, 0, 0, 0])
+    expect(strandCounts(t, p, []).size).toBe(0)
+    expect(entryFiles(t, [])).toEqual([])
+  })
+
+  it('leaves out every relation when all are an entry file’s or at runtime: none counted', () => {
+    const t2 = build([...els, file('app.shell.Program', 'Program')], [...uses('app.shell.main', 'app.ctl.logic', 2), ...uses('app.shell.Program', 'app.ctl.logic'), ...uses('app.ctl.install', 'app.shell.api', 1, 'runtime')])
+    const all = Array.from({ length: t2.relKind.length }, (_, k) => k)
+    const q = { ...p, a: t2.byId.get('app.shell')!, b: t2.byId.get('app.ctl')!, rels: [] }
+    expect([...strandCounts(t2, q, all).values()].map(c => c.role)).toEqual(['excluded', 'excluded', 'excluded', 'excluded'])
+    expect(uncounted(t2, all[3])).toBe('a call at runtime')
+    expect(findProblems(t2).list).toEqual([])
+    const [fwd, back] = wayCounts(t2, q, all, [])
+    expect(fwd).toMatchObject({ all: 3, entry: 3, other: 0, counted: 0, after: 0 })
+    expect(back).toMatchObject({ all: 1, entry: 0, other: 1, counted: 0, after: 0 })
+    expect(entryFiles(t2, all)).toEqual(['Program.ts', 'main.ts'])
+  })
+
+  it('flags both ways of a tangle, and a coupling flags none', () => {
+    const tangle = build(pair(), [...uses('app.a.x', 'app.b.y', 3), ...uses('app.b.y', 'app.a.x', 2)])
+    const q = findProblems(tangle).list[0]
+    const all = Array.from({ length: tangle.relKind.length }, (_, k) => k)
+    expect(new Set([...strandCounts(tangle, q, all).values()].map(c => c.why))).toEqual(new Set(['Flagged: one way of the tangle']))
+    const heavy = build(pair(), uses('app.a.x', 'app.b.y', COUPLING_MIN))
+    const c = findProblems(heavy).list[0]
+    expect(new Set([...strandCounts(heavy, c, c.rels).values()].map(x => x.role))).toEqual(new Set(['counted']))
   })
 })

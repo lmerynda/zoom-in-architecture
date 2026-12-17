@@ -1,0 +1,4 @@
+<project>
+  <artifactId>orders</artifactId>
+  <parent><artifactId>spring-boot-starter-parent</artifactId></parent>
+</project>

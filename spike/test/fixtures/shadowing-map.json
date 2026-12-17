@@ -1,0 +1,8 @@
+{
+  "title": "Shadowed names",
+  "nodes": [
+    { "id": "web", "kind": "webapp", "title": "Web", "technology": "JavaScript", "description": "A method whose parameter is named match, beside the imported match.", "files": ["web/**"] },
+    { "id": "app", "kind": "app", "title": "App", "technology": "Python", "description": "A comprehension binding named match, and a module that binds match again.", "files": ["app/**"] }
+  ],
+  "links": []
+}
