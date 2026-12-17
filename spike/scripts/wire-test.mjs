@@ -22,6 +22,7 @@ const outDir = process.argv[2] ?? 'shots/wire'
 const base = process.env.SPIKE_URL ?? 'http://localhost:5180/'
 // The sixth review's shadowing fixture is published under a name no developer's map has, and removed after.
 const SHADOW = `zoom-wire-shadowing-${process.pid}`
+const ROUTES = `zoom-wire-routes-${process.pid}`
 // The call that reads a file's source, as the served map cites it: the line in code.ts that makes it.
 const served = await (await fetch(new URL('models/zoom-in-architecture.json', base))).json()
 const near = served.relations.find(r => /uploaded source/.test(r.title)).evidence.map(e => e.at).find(at => at.startsWith('spike/src/code.ts:'))
@@ -1027,6 +1028,24 @@ try {
   const patCites = await cycle()
   check('patterns.py leads with line 10, the call of the imported match, wired to where rules.py declares it; the match statement (4) and the case capture (5, 6) are not cited',
     patCites[0].caller === 'app/patterns.py:10' && patCites[0].far === 'app/rules.py:1 · declares match' && patCites[0].firm && JSON.stringify(patCites.map(c => c.caller)) === '["app/patterns.py:10","app/patterns.py:1"]', JSON.stringify(patCites))
+  // The seventh review's routes (finding 3.2): a fetch that sets no method sends GET, so against a POST
+  // handler of the same path it is a conflict; /admin/health against /health with nothing cited that
+  // mounts it is only possible; /info matches. Only the match is wired line to line.
+  execFileSync(process.execPath, [join(import.meta.dirname, 'zoom.mjs'), 'publish', 'test/fixtures/routes', 'test/fixtures/routes-map.json', '--name', ROUTES, '--to', base], { encoding: 'utf8' })
+  await open(`model=${ROUTES}&wire=web~app&call=web.main~app.server~runtime`)
+  await settled()
+  await shot('routes-conflict')
+  const routePairs = []
+  for (let j = 0; j < 3; j++) {
+    if (j) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
+    routePairs.push({ ...(await reach()), match: await page.evaluate(() => document.querySelector('.wire .w-match')?.textContent) })
+  }
+  check('a default GET against a POST handler is a conflict, an unmounted prefix a possible match, and only the agreeing route is matched and wired firm',
+    JSON.stringify(routePairs.map(p => [p.caller, p.far, p.match, p.firm])) === JSON.stringify([
+      ['web/main.js:2', 'app/server.py:6', 'Conflict · request GET /orders, handler POST /orders', false],
+      ['web/main.js:3', 'app/server.py:11', 'Possible match · GET /admin/health', false],
+      ['web/main.js:4', 'app/server.py:16', 'Matched · GET /info', true],
+    ]), JSON.stringify(routePairs))
   for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
     await page.setViewport(vp)
     await open(`model=${SHADOW}&in=app&wire=app.traced~app.rules&call=app.traced~app.rules~code`)
@@ -1128,8 +1147,10 @@ try {
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {
   await browser.close()
-  rmSync(join('imports', SHADOW), { recursive: true, force: true })
-  for (const f of [`${SHADOW}.json`, `${SHADOW}.requests.json`]) rmSync(join('public/models', f), { force: true })
+  for (const name of [SHADOW, ROUTES]) {
+    rmSync(join('imports', name), { recursive: true, force: true })
+    for (const f of [`${name}.json`, `${name}.requests.json`]) rmSync(join('public/models', f), { force: true })
+  }
   writeIndex()
 }
 console.log(failed ? `${failed} failed` : 'all passed')

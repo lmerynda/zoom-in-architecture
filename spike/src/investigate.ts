@@ -56,8 +56,9 @@ const endpointIn = (m: ModelJson, id: string) => {
   return null
 }
 
-/** A stop as the bar says it: its line and stores; seen in tests or only read from code. */
-function stopOf(s: RouteStop): Stop {
+/** A stop as the bar says it: its line and stores; seen in tests or only read from code; a caller mapped with no cited call of it, so. */
+export function stopOf(s: RouteStop): Stop {
+  if (s.kind === 'caller' && s.uncited) return { label: s.label, sub: 'mapped · no cited call', tone: 'unsupported', title: `${s.label} · mapped as a caller of this request, and none of its cited lines makes it` }
   const sub = [s.line ? `line ${s.line}` : '', ...s.stores].filter(Boolean).join(' · ')
   const tone = s.seen === true ? 'observed' : s.seen === false ? 'inferred' : 'plain'
   const said = s.seen === true ? 'seen running in the tests' : s.seen === false ? 'read from code; no test ran it' : ''

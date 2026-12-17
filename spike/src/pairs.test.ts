@@ -21,9 +21,9 @@ describe('what a cited line names', () => {
     expect(r("app.post('/kingdom/build', handler)")).toMatchObject({ method: 'POST', role: 'handler' })
     expect(r('@app.get("/different")')).toMatchObject({ method: 'GET', role: 'handler' })
     expect(r("repost('/x')")).toMatchObject({ role: null })
-    // The helper's request pairs with the controller's mapping under its class prefix, the method agreeing.
-    expect(units(['  build: (b) => post("/kingdom/build", b),'], ['    @PostMapping("/build")'])).toEqual(['0>0 route'])
-    expect(units(['  demolish: (b) => post("/kingdom/demolish", b),'], ['    @GetMapping("/demolish")'])).toEqual(['0>- unmatched', '->0 unmatched'])
+    // The helper's request pairs with the controller's mapping, the method agreeing: possible only, while no class mapping cited says where /kingdom comes from.
+    expect(units(['  build: (b) => post("/kingdom/build", b),'], ['    @PostMapping("/build")'])).toEqual(['0>0 possible'])
+    expect(units(['  demolish: (b) => post("/kingdom/demolish", b),'], ['    @GetMapping("/demolish")'])).toEqual(['0>0 conflict'])
   })
 
   it('drops an origin, a base before the path, the query string and the fragment', () => {
@@ -67,7 +67,8 @@ describe('whether two lines name the same route', () => {
   it('keeps methods apart where both are known, and lets an unknown one match either', () => {
     expect(s("fetch('/items', { method: 'POST' })", "app.get('/items', h)")).toBe(0)
     expect(s("fetch('/items', { method: 'POST' })", "app.post('/items', h)")).toBeGreaterThan(0)
-    expect(s("fetch('/items')", "app.post('/items', h)")).toBeGreaterThan(0)
+    expect(s("fetch('/items')", "app.post('/items', h)")).toBe(0)
+    expect(s("const r = await fetch('/items', {", "app.post('/items', h)")).toBeGreaterThan(0)
   })
   it('aligns a router mounted under a prefix at the end, a literal segment shared', () => {
     expect(s("fetch('/api/orders/7')", "router.get('/orders/:id', h)")).toBeGreaterThan(0)
@@ -112,6 +113,36 @@ describe('a handler’s route split between its class and its method', () => {
     expect(words([[10, '[Route("api/orders")]'], [20, '[HttpGet("{id}")]']])).toEqual(['/api/orders', 'GET /api/orders/*'])
     expect(words([[10, '@Path("/orders")'], [20, '@GET'], [21, '@Path("{id}")']])).toEqual(['/orders', null, '/orders/*'])
     expect(words([[10, "@Controller('cats')"], [20, "@Get(':id')"]])).toEqual(['/cats', 'GET /cats/*'])
+  })
+})
+
+describe('how sure a pair is: matched, possible, or in conflict', () => {
+  const how = (near: string[], far: string[]) => pairUp(near.map(routeOf), far.map(routeOf)).map(u => `${u.near ?? '-'}>${u.far ?? '-'} ${u.how}${u.why ? ` (${u.why})` : ''}`)
+
+  it('reads a fetch that sets no method as the GET it sends, and one whose options run on as unknown', () => {
+    expect(r("fetch('/orders')")).toEqual({ method: 'GET', implied: true, segs: ['orders'], mount: false, rooted: true, role: 'call' })
+    expect(r("const res = await fetch(`/orders/${id}`, { headers })").method).toBe('GET')
+    expect(r("fetch('/orders', { method: 'POST' })").method).toBe('POST')
+    expect(r("const res = await fetch('/orders', {").method).toBe(null)
+    expect(r("new EventSource('/events')").method).toBe('GET')
+  })
+
+  it('says a request and a handler whose known methods differ are in conflict, never matched, where neither has a partner that agrees', () => {
+    expect(how(["fetch('/orders')"], ['@app.post("/orders")'])).toEqual(['0>0 conflict'])
+    // A GET with its GET handler pairs; the POST handler beside it is only unmatched, not in conflict with it.
+    expect(how(["fetch('/orders')"], ['@app.get("/orders")', '@app.post("/orders")'])).toEqual(['0>0 route', '->1 unmatched'])
+  })
+
+  it('says a pair is possible, not matched, where a prefix or a method stays unresolved', () => {
+    expect(how(["fetch('/admin/health')"], ['@app.get("/health")'])).toEqual(['0>0 possible (prefix)'])
+    expect(how(["fetch('/health')"], ['@app.get("/admin/health")'])).toEqual(['0>0 possible (prefix)'])
+    expect(how(["const res = await fetch('/orders', {"], ['@app.post("/orders")'])).toEqual(['0>0 possible (method)'])
+  })
+
+  it('keeps the established ones matched: the same whole route, a mounted prefix, a handler that takes any method', () => {
+    expect(how(["fetch('/info')"], ['@app.get("/info")'])).toEqual(['0>0 route'])
+    expect(how(['fetch(`/maps/${a}.json`)'], ["server.middlewares.use('/maps', h)"])).toEqual(['0>0 route'])
+    expect(how(["const res = await fetch('/orders', {"], ["app.all('/orders', h)"])).toEqual(['0>0 route'])
   })
 })
 

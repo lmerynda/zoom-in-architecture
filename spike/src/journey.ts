@@ -5,7 +5,7 @@
 import './journey.css'
 
 /** How a stop is drawn: a request's step seen running or only read from code, a change's way, a problem's kind. */
-export type StopTone = 'observed' | 'inferred' | 'plain' | 'added' | 'removed' | 'moved' | 'cycle' | 'grain' | 'coupling'
+export type StopTone = 'observed' | 'inferred' | 'unsupported' | 'plain' | 'added' | 'removed' | 'moved' | 'cycle' | 'grain' | 'coupling'
 
 export interface Stop {
   label: string

@@ -1,6 +1,7 @@
 import { clientParts, endpointOf, featureFacts, filterApi, groupApi, declLine, handlerParams, isPage, methodCounts, routeParams, servedBy, takenTypes, wordRe, type Api, type ApiFilter, type Endpoint, type Mark, type Marks } from './endpoints'
 import { kindName, relWord, type ElementJson, type EvidenceJson, type RelKind, type Tree } from './model'
 import { count } from './render'
+import { callerCites } from './routeEvidence'
 import { traceSections } from './traces'
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
@@ -1096,13 +1097,23 @@ export function endpointEffects(tree: Tree, i: number, act: PanelActions, api: A
     for (let k = 0; k < tree.rels.length; k += 2) if (inside(tree.rels[k + 1]) && !inside(tree.rels[k])) by.set(tree.rels[k], [...(by.get(tree.rels[k]) ?? []), k >> 1])
     const s = section('callers', `Called by · ${by.size}`)
     const ul = el('ul')
+    // A caller none of whose cited lines makes this request is the map's say-so: marked, as on the route.
+    const own = new Set<string>()
+    for (let n = 1; n < tree.size; n++) { const p = tree.els[n].metadata?.path; if (p && inside(n)) own.add(p) }
     for (const [src, rels] of by) {
       const li = rowBtn(tree.els[src].title, [...new Set(rels.map(k => tree.relTitles[k]).filter(Boolean))].join(' · '), () => act.go(src), '←')
       const b = li.firstElementChild as HTMLElement
+      // One tag a row: a sighting in the tests wins; else a caller with no cited call says so, the trace's word in its title.
       const seen = rels.find(k => tree.relSeen[k]), unseen = rels.some(k => tree.relTraceable[k] && !tree.relSeen[k])
+      const runtime = rels.some(k => tree.relKind[k] === 'runtime'), outside = !unseen && tree.traced && runtime
       if (seen != null) b.append(seenTag(tree.relSeen[seen], tree.relSeenOf[seen]))
+      else if (runtime && !rels.some(k => callerCites(tree.relEvidence[k] ?? [], own))) {
+        const t = el('em', 'd-seen-tag none', 'mapped · no cited call')
+        t.title = `The map links this caller here, and none of its cited lines makes this request${unseen ? '; the tests did not see it either' : outside ? '; the caller is outside the trace' : ''}`
+        b.append(t)
+      }
       else if (unseen) b.append(el('em', 'd-seen-tag none', 'not seen in tests'))
-      else if (tree.traced && rels.some(k => tree.relKind[k] === 'runtime')) { const t = el('em', 'd-seen-tag outside', 'outside the trace'); t.title = 'The trace watched only the apps the tests ran; this caller is outside them'; b.append(t) }
+      else if (outside) { const t = el('em', 'd-seen-tag outside', 'outside the trace'); t.title = 'The trace watched only the apps the tests ran; this caller is outside them'; b.append(t) }
       ul.append(li)
     }
     const none = el('div', 'd-none', 'no caller on this map')

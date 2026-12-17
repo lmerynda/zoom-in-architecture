@@ -273,6 +273,10 @@ export function buildModel(graph, map, { name, loose = false } = {}) {
         const req = u.how === 'unmatched' && u.near != null ? ends.near[u.near] : null
         // A line already said to be no request (a process, a store) is not asked for a handler too.
         if (req?.route && !astray.some(x => x.ev === req.ev)) warnings.push(`link ${l.from} → ${l.to} over ${l.via}: request "${req.ev}" asks for ${routeWords(asked[u.near])}, and no handler the link cites serves it (they serve ${[...new Set(served.filter(Boolean).map(routeWords))].join(', ')}); cite the handler of that route`)
+        // A pair the viewer will not call matched: the methods differ, or a prefix nothing cited establishes.
+        const [q, h] = [asked[u.near], served[u.far]], pair = u.near != null && u.far != null ? `request "${ends.near[u.near].ev}" and handler "${ends.far[u.far].ev}"` : ''
+        if (u.how === 'conflict') warnings.push(`link ${l.from} → ${l.to} over ${l.via}: ${pair} name one path, but the request sends ${q.method} and the handler serves ${h.method}`)
+        if (u.how === 'possible' && u.why === 'prefix') warnings.push(`link ${l.from} → ${l.to} over ${l.via}: ${pair} share only the end of their paths (${routeWords({ ...q, method: null })} and ${routeWords({ ...h, method: null })}); cite the line that mounts the handler under its prefix`)
       }
     }
     // How it travels. A person using an app is not a protocol, so a link with an actor needs none.

@@ -69,6 +69,16 @@ const closer = (x: ReturnType<typeof pathFit>, y: ReturnType<typeof pathFit>) =>
 
 const pathOf = (at: string) => at.replace(/:\d+(-\d+)?$/, '')
 
+/** The line of a handler's mapping, from its step card's marks: the route mark the mapper puts first (0: none). */
+export const handlerLine = (marks: string | undefined): number => Number(marks?.split(' ').find(m => m.endsWith(':route'))?.split(':')[0]) || 0
+
+/**
+ * Whether a caller's cited lines show it making this endpoint's request: among its evidence for the
+ * endpoint (endpointEvidence), a line outside the endpoint's own files (`own`). A caller the map links
+ * here whose only lines are the handler's is mapped, not shown making the call.
+ */
+export const callerCites = (evidence: readonly Citation[], own: ReadonlySet<string>): boolean => evidence.some(c => c.code != null && !own.has(pathOf(c.at)))
+
 /** A mapping that can stand on a class, naming the prefix its methods' mappings sit under (`@RequestMapping("/kingdom")`): no method of its own. */
 const CLASS_MAPPING = /^\s*(?:@RequestMapping\b(?![^)]*\bmethod\s*=)|@Path\b|@Controller\s*\(|\[Route\b)/
 

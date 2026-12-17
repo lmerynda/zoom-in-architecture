@@ -430,6 +430,25 @@ try {
   }
   await page.setViewport({ width: 1600, height: 1000 })
 
+  // The seventh review (3.2): GET /auth/account's second caller, Development tools, is the map's say-so:
+  // none of its cited lines makes the request. The bar's alternative and the details' Called by say so,
+  // the row with that one tag, not stacked over the trace's.
+  await page.goto(`${base}?${map}&view=requests&at=backend.auth.e1`, { waitUntil: 'load' })
+  await ready()
+  await forkUp()
+  const account = await page.evaluate(() => {
+    const j = document.getElementById('journey'), d = document.getElementById('details')
+    const alt = j.querySelector('.j-fork .j-alt'), chosen = j.querySelector('.j-fork .j-stop')
+    return {
+      alt: [alt?.querySelector('.j-label')?.textContent, alt?.querySelector('small')?.textContent, [...(alt?.classList ?? [])].find(c => c.startsWith('t-'))],
+      chosen: [chosen?.querySelector('.j-label')?.textContent, [...(chosen?.classList ?? [])].find(c => c.startsWith('t-'))],
+      callers: [...d.querySelectorAll('.d-effect.callers .d-rel')].map(b => `${b.querySelector('b').textContent}|${[...b.querySelectorAll('em')].map(e => e.textContent).join('+')}`),
+    }
+  })
+  await shot('11-caller-uncited')
+  check('GET /auth/account: Development tools stands on the bar as mapped with no cited call, Game client as the caller it is', JSON.stringify(account.alt) === '["Development tools","mapped · no cited call","t-unsupported"]' && account.chosen[0] === 'Game client' && account.chosen[1] !== 't-unsupported', JSON.stringify(account))
+  check('GET /auth/account: Called by tags Development tools "mapped · no cited call", one tag on the row', account.callers.includes('Development tools|mapped · no cited call') && account.callers.some(c => c.startsWith('Game client|') && !c.includes('no cited call')), JSON.stringify(account.callers))
+
   // The request being followed is part of the place: on its first stop, its caller (outside the
   // endpoint), the address names the request too, and a reload comes back to that stop on that
   // route, on a phone, at 200% and on a desktop. Switched to Architecture from there, the caller is

@@ -11,6 +11,8 @@
  */
 export interface Route {
   method: string | null
+  /** The method is the request's default, not written on its line (a fetch that sets none sends GET). */
+  implied?: true
   segs: string[]
   mount: boolean
   /** Whether it names a path from the root (a URL's), not one relative to a folder (a file written under public/). */
@@ -18,15 +20,20 @@ export interface Route {
   role: 'call' | 'handler' | null
 }
 
-/** How a unit of a strand's evidence stands: a matched pair, the one line on each end (routes unread), one line no line on the other end answers, or one end of a strand that cites only that end. */
-export type How = 'route' | 'only' | 'unmatched' | 'end'
+/**
+ * How a unit of a strand's evidence stands: a pair matched on its whole route; a `possible` pair, whose
+ * paths agree but a prefix or the request's method is not established (`why`); a `conflict`, the same
+ * path with known methods that differ; the one line on each end (routes unread); one line no line on
+ * the other end answers; or one end of a strand that cites only that end.
+ */
+export type How = 'route' | 'possible' | 'conflict' | 'only' | 'unmatched' | 'end'
 
 /**
  * One selectable unit of a strand's evidence: an index into its near and far cited lines (null: none
  * on that end), and how they correspond; `under`, the class-level mapping a handler's line is read
  * under (routesOf), on its side.
  */
-export interface Unit { near: number | null; far: number | null; how: How; under?: { side: 'near' | 'far'; at: number } }
+export interface Unit { near: number | null; far: number | null; how: How; why?: 'prefix' | 'method'; under?: { side: 'near' | 'far'; at: number } }
 
 const MIME = /^(application|text|image|audio|video|multipart|font)\/[\w.+-]+$/i
 const EXT = /\.[\p{L}\p{N}]{1,8}$/u
@@ -128,7 +135,24 @@ export function routeOf(code: string): Route | null {
   const verb = role === 'call'
     ? /\bmethod\s*[:=]\s*['"](\w+)['"]/i.exec(line)?.[1] ?? VERB.exec(line)?.[1] ?? HELPER.exec(line)?.[1]
     : role === 'handler' ? handlerVerb(line) : undefined
-  return { method: verb ? verb.toUpperCase() : null, segs, rooted, mount: role === 'handler' && /\.(?:use|mount)\s*\(/.test(line), role }
+  // A fetch whose arguments close on its line without a method, or an EventSource, sends GET.
+  const implied = role === 'call' && !verb && (/\bnew\s+EventSource\s*\(/.test(line) || fetchSetsNoMethod(line))
+  return { method: verb ? verb.toUpperCase() : implied ? 'GET' : null, ...(implied ? { implied: true as const } : {}), segs, rooted, mount: role === 'handler' && /\.(?:use|mount)\s*\(/.test(line), role }
+}
+
+/** Whether a line's fetch call closes on it with no `method` among its arguments (its options run on to later lines otherwise). */
+function fetchSetsNoMethod(line: string): boolean {
+  const m = /\bfetch\s*\(/.exec(line)
+  if (!m) return false
+  let depth = 1, j = m.index + m[0].length
+  while (j < line.length) {
+    const c = line[j]
+    if (c === '"' || c === "'" || c === '`') { j = readString(line, j).end; continue }
+    if (c === '(' || c === '[' || c === '{') depth++
+    else if (c === ')' || c === ']' || c === '}') { depth--; if (!depth) return !/\bmethod\s*:/.test(line.slice(m.index, j)) }
+    j++
+  }
+  return false
 }
 
 /** The method a handler's line serves, upper case, where it names one. */
@@ -184,9 +208,9 @@ export function pairCites(near: readonly Cited[], far: readonly Cited[]): Unit[]
   return units
 }
 
-/** A route in words: its method where known, then its path, each parameter as `*`. */
+/** A route in words: its method where its line names one (a default is not said), then its path, each parameter as `*`. */
 export function routeWords(r: Route): string {
-  return `${r.method ? `${r.method} ` : ''}${r.rooted ? '/' : ''}${r.segs.map(s => s.replace(/\0/g, '*')).join('/')}`
+  return `${r.method && !r.implied ? `${r.method} ` : ''}${r.rooted ? '/' : ''}${r.segs.map(s => s.replace(/\0/g, '*')).join('/')}`
 }
 
 /** How strongly two segments correspond: 2 the same, 1 a parameter's place, 0 not at all. */
@@ -205,7 +229,11 @@ function segScore(a: string, b: string): number {
  * whole of the shorter matching, a literal segment among them unless both are whole.
  */
 export function routeScore(a: Route, b: Route): number {
-  if (a.method && b.method && a.method !== b.method) return 0
+  return a.method && b.method && a.method !== b.method ? 0 : pathScore(a, b)
+}
+
+/** routeScore, methods aside: how strongly the two paths alone correspond. */
+function pathScore(a: Route, b: Route): number {
   if (a.mount || b.mount) {
     const [m, o] = a.mount ? [a, b] : [b, a]
     if (!m.segs.length || m.segs.length > o.segs.length) return 0
@@ -236,14 +264,25 @@ export function pairUp(near: (Route | null)[], far: (Route | null)[], context: {
     const ends = Array.from({ length: n }, (_, j) => j).filter(j => !skip[side].has(j))
     return ends.length ? ends.map(j => ({ near: side === 'near' ? j : null, far: side === 'far' ? j : null, how: 'end' as How })) : [{ near: null, far: null, how: 'end' }]
   }
-  const score = near.map((a, i) => far.map((b, j) => (a && b && !skip.near.has(i) && !skip.far.has(j) ? routeScore(a, b) : 0)))
+  // Paths that agree score their agreement; methods that agree too (or that one side leaves open) count
+  // above any that differ, so a line pairs in conflict only where nothing on the other end agrees with it.
+  const AGREE = 1000
+  const differ = (a: Route, b: Route) => !!a.method && !!b.method && a.method !== b.method
+  const score = near.map((a, i) => far.map((b, j) => {
+    if (!a || !b || skip.near.has(i) || skip.far.has(j)) return 0
+    const s = pathScore(a, b)
+    return s && !differ(a, b) ? s + AGREE : s
+  }))
   const bestNear = score.map(row => Math.max(...row))
   const bestFar = far.map((_, j) => Math.max(...score.map(row => row[j])))
   const out: Unit[] = []
   const used = { near: new Set<number>(), far: new Set<number>() }
-  near.forEach((_, i) => far.forEach((_, j) => {
+  near.forEach((a, i) => far.forEach((b, j) => {
     const s = score[i][j]
-    if (s > 0 && (s === bestNear[i] || s === bestFar[j])) { out.push({ near: i, far: j, how: 'route' }); used.near.add(i); used.far.add(j) }
+    if (!(s > 0 && (s === bestNear[i] || s === bestFar[j]))) return
+    if (s < AGREE && (bestNear[i] >= AGREE || bestFar[j] >= AGREE)) return
+    out.push({ near: i, far: j, ...(s < AGREE ? { how: 'conflict' as const } : sureness(a!, b!)) })
+    used.near.add(i); used.far.add(j)
   }))
   if (!out.length && near.length === 1 && far.length === 1 && (!near[0] || !far[0])) return [{ near: 0, far: 0, how: 'only' }]
   near.forEach((_, i) => { if (!used.near.has(i) && !skip.near.has(i)) out.push({ near: i, far: null, how: 'unmatched' }) })
@@ -251,8 +290,21 @@ export function pairUp(near: (Route | null)[], far: (Route | null)[], context: {
   return out
 }
 
-/** What a pair names, said once: the more specific of its two routes, with a method either names. */
+/**
+ * How sure a pair of a request (a) and its handler (b) whose methods agree is: matched where both
+ * name the whole route (or one serves all under a mounted prefix) and the request's method is known
+ * or the handler takes any; possible where URL paths only share their ends (a prefix nothing cited
+ * establishes), or where the handler serves one method and the request's is not on its line.
+ */
+function sureness(a: Route, b: Route): Pick<Unit, 'how' | 'why'> {
+  if (!a.mount && !b.mount && a.rooted && b.rooted && a.segs.length !== b.segs.length) return { how: 'possible', why: 'prefix' }
+  if (!a.method && b.method && b.role === 'handler' && a.role !== 'handler') return { how: 'possible', why: 'method' }
+  return { how: 'route' }
+}
+
+/** What a pair names, said once: the more specific of its two routes, with a method either line names. */
 export function unitRoute(near: Route | null, far: Route | null): string {
   const r = !near ? far : !far ? near : far.segs.length > near.segs.length ? far : near
-  return r ? routeWords({ ...r, method: near?.method ?? far?.method ?? null }) : ''
+  const named = (x: Route | null) => (x && !x.implied ? x.method : null)
+  return r ? routeWords({ ...r, method: named(near) ?? named(far), implied: undefined }) : ''
 }
