@@ -1,0 +1,10 @@
+{
+  "title": "Routes",
+  "nodes": [
+    { "id": "web", "kind": "webapp", "title": "Web", "technology": "JavaScript", "description": "Three requests to the app.", "files": ["web/**"] },
+    { "id": "app", "kind": "app", "title": "App", "technology": "Python · FastAPI", "description": "Three routes.", "files": ["app/**"] }
+  ],
+  "links": [
+    { "from": "web/main.js", "to": "app/server.py", "title": "calls the app", "via": "HTTP", "evidence": ["web/main.js:2", "web/main.js:3", "web/main.js:4", "app/server.py:6", "app/server.py:11", "app/server.py:16"] }
+  ]
+}

@@ -1,4 +1,5 @@
 import type { ElementJson, EntryPointJson, ModelJson } from './model'
+import { callerCites, endpointEvidence, handlerLine, type EndpointRoute } from './routeEvidence'
 
 /**
  * A map's HTTP surface, read from its Requests model: every endpoint with its method and path, the
@@ -460,6 +461,8 @@ export interface RouteStop {
   stores: string[]
   /** What the project's own tests saw: true ran, false did not; null where the map was not traced or the trace says nothing of it (a caller, the answer). */
   seen: boolean | null
+  /** A caller the map links to the request while none of its cited lines makes it (callerCites): mapped, not shown. */
+  uncited?: true
 }
 
 /** Why an upload made before request steps were marked has no route: what is missing, and what fixes it. */
@@ -499,7 +502,14 @@ export function requestRoute(model: ModelJson, id: string): RequestRoute | null 
   const inside = new Set([id, ...kids.map(e => e.id)])
   const stores = (sid: string) => model.relations.filter(r => r.source === sid && !inside.has(r.target) && byId.get(r.target)?.kind === 'database')
     .map(r => `${byId.get(r.target)!.title} · ${r.tables || r.title}`)
-  const callers = [...new Set(model.relations.filter(r => inside.has(r.target) && !inside.has(r.source) && (r.kind ?? (r.evidence ? 'runtime' : 'code')) === 'runtime').map(r => r.source))]
+  const into = model.relations.filter(r => inside.has(r.target) && !inside.has(r.source) && (r.kind ?? (r.evidence ? 'runtime' : 'code')) === 'runtime')
+  const callers = [...new Set(into.map(r => r.source))]
+  // Which callers a line of their own shows making this request: their evidence for it (routeEvidence.ts) outside its files.
+  const first = steps.find(s => s.metadata?.step === '1'), line = handlerLine(first?.metadata?.marks)
+  const ep1: EndpointRoute = { ...mr, handler: first?.metadata?.path && line ? { path: first.metadata.path, line } : null }
+  const routes = model.elements.flatMap(e => { const x = endpointOf(e, e.parent ? byId.get(e.parent)?.title : ''); return x ? [x] : [] })
+  const own = new Set(kids.flatMap(k => (k.metadata?.path ? [k.metadata.path] : [])))
+  const cites = (c: string) => into.some(r => r.source === c && r.evidence && callerCites(endpointEvidence(r.evidence, ep1, routes), own))
   const seenOf = (e: ElementJson) => (traced ? Number(e.metadata?.seen ?? 0) > 0 : null)
   const path: RouteStop[] = [
     ...steps.map((s): RouteStop => {
@@ -512,6 +522,6 @@ export function requestRoute(model: ModelJson, id: string): RequestRoute | null 
   const gap = steps.length ? null : model.elements.some(e => e.metadata?.role) ? 'The map shows none of the code files this request runs through, so there is no route to follow.' : UNMARKED_ROUTE
   return {
     title: `${mr.method} ${mr.route}`, traced, gap, path,
-    callers: callers.map((c): RouteStop => ({ id: c, kind: 'caller', label: byId.get(c)?.title ?? c, path: byId.get(c)?.metadata?.path ?? null, line: 0, stores: [], seen: null })),
+    callers: callers.map((c): RouteStop => ({ id: c, kind: 'caller', label: byId.get(c)?.title ?? c, path: byId.get(c)?.metadata?.path ?? null, line: 0, stores: [], seen: null, ...(cites(c) ? {} : { uncited: true as const }) })),
   }
 }

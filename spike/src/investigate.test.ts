@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { requestRoute, routeWalk, UNMARKED_ROUTE, type RouteStop } from './endpoints'
 import { importance, rankKey, rankLine, rankParts, ranks, siblingPartners } from './layout'
 import { Tree, type ModelJson } from './model'
+import { stopOf } from './investigate'
 import { offsetPath, revealed } from './overlay'
 import { compareWords, rankWords, rival } from './rank'
 import type { RankParts } from './layout'
@@ -89,6 +90,30 @@ describe("a request's route", () => {
     const m = model(false)
     m.elements = m.elements.filter(e => e.metadata?.role !== 'step')
     expect(requestRoute(m, 'api.e1')!.gap).toMatch(/none of the code files/)
+  })
+
+  it('says which callers a cited line shows making this request, and which the map links here with none (Knights’ dev tools on GET /auth/account)', () => {
+    const AUTH = 'backend/web/user/AuthController.java'
+    const ev = (at: string, code: string) => ({ at, line: Number(at.split(':').pop()), code })
+    const m = {
+      name: 'k · requests',
+      elements: [el('browser', null, { title: 'Game client' }), el('devtools', null, { title: 'Development tools' }), el('cli', null, { title: 'Ops script' }), el('api', null),
+        el('api.e1', 'api', { title: 'GET /auth/account', metadata: { method: 'GET', route: '/auth/account' } }),
+        el('api.e2', 'api', { title: 'POST /auth/register', metadata: { method: 'POST', route: '/auth/register' } }),
+        el('api.e1.s1', 'api.e1', { title: '1 · account()', metadata: { role: 'step', step: '1', path: AUTH, span: '110-117', marks: '110:route 55:route' } })],
+      relations: [
+        { source: 'browser', target: 'api.e1.s1', title: 'account', kind: 'runtime', evidence: [ev('browser/src/api/endpoints.ts:71', 'account: () => get("/auth/account"),'), ev(`${AUTH}:110`, '@GetMapping("/auth/account")')] },
+        // Its client registers and signs in; only the handler's own mapping is this request's.
+        { source: 'devtools', target: 'api.e1.s1', title: 'signs in', kind: 'runtime', evidence: [ev('acceptance/src/api/client.ts:40', 'return this.post("/auth/register", body);'), ev(`${AUTH}:55`, '@PostMapping("/auth/register")'), ev(`${AUTH}:110`, '@GetMapping("/auth/account")')] },
+        // A link with no cited line at all.
+        { source: 'cli', target: 'api.e1.s1', title: 'checks', kind: 'runtime' },
+      ],
+    } as ModelJson
+    const r = requestRoute(m, 'api.e1')!
+    expect(r.callers.map(c => [c.label, !c.uncited])).toEqual([['Game client', true], ['Development tools', false], ['Ops script', false]])
+    // On the bar: a caller with a cited call "calls it"; the others are mapped only, and say so.
+    expect(stopOf(r.callers[0])).toMatchObject({ sub: 'calls it', tone: 'plain' })
+    expect(stopOf(r.callers[1])).toEqual({ label: 'Development tools', sub: 'mapped · no cited call', tone: 'unsupported', title: 'Development tools · mapped as a caller of this request, and none of its cited lines makes it' })
   })
 
   it('says nothing of what ran on a map not traced, and nothing for an id that is no endpoint', () => {

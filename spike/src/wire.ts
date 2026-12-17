@@ -1,6 +1,6 @@
 import { relationsAcross } from './details'
 import { relWord, type RelKind, type RelOrigin, type Tree } from './model'
-import { pairUp, routeOf, unitRoute, type Unit } from './pairs'
+import { pairCites, pairUp, routesOf, routeWords, unitRoute, type Route, type Unit } from './pairs'
 import type { StrandCount, StrandRole } from './problems'
 
 /**
@@ -145,7 +145,8 @@ export function endOf(tree: Tree, x: Strand, side: 'near' | 'far', at: number | 
   if (file && side === 'far' && x.origin === 'scanned') return { show: 'declaration', path: file, names: x.names }
   const why = x.origin === 'trace' ? observedWhy(tree, x)
     : x.kind !== 'runtime' ? 'The mapping agent drew this link without citing a line on this end.'
-      : x[side === 'near' ? 'far' : 'near'].length ? 'No line is cited on this end: the map names the link, and the other end’s line makes it.'
+      : side === 'near' && !x.through && x.far.length ? 'No cited line on this end makes this request: the map links the two, and only the handler’s line is cited.'
+        : x[side === 'near' ? 'far' : 'near'].length ? 'No line is cited on this end: the map names the link, and the other end’s line makes it.'
         : 'The map names this link without citing a line on either end.'
   return file ? { show: 'file', path: file, why } : { show: 'nothing', why }
 }
@@ -198,6 +199,25 @@ function cardIn(tree: Tree, root: number, path: string): number {
   return -1
 }
 
+/** A path's first folder ('' for a file at the root). */
+const topFolder = (p: string) => (p.includes('/') ? p.slice(0, p.indexOf('/')) : '')
+
+/**
+ * Which end a line cited in a file neither end's cards show belongs to, by where the files are: the
+ * end whose files share its first folder while the other's do not; where neither's do, the end that
+ * shows no file at all (a caller drawn as one card, as the Requests view draws the dev tools), its
+ * files being elsewhere. Null when that does not settle it: what the line does decides (strands).
+ */
+function ownerOf(tree: Tree, path: string, near: number, far: number): 'near' | 'far' | null {
+  const top = topFolder(path)
+  const files = (root: number) => { const out: string[] = []; for (let i = 1; i < tree.size; i++) { const p = tree.els[i].metadata?.path; if (p && (i === root || tree.isAncestor(root, i))) out.push(p) } return out }
+  const a = files(near), b = files(far)
+  const shares = (fs: string[]) => fs.some(p => topFolder(p) === top)
+  if (shares(a) !== shares(b)) return shares(a) ? 'near' : 'far'
+  if (!shares(a) && !a.length !== !b.length) return a.length ? 'far' : 'near'
+  return null
+}
+
 /** What backs relation k (Provenance): who says it exists, its cited lines, what the tests showed. */
 export function provenanceOf(tree: Tree, k: number): Provenance[] {
   const out: Provenance[] = [{ key: tree.relOrigin[k] }]
@@ -235,12 +255,16 @@ export function strands(tree: Tree, s: number, t: number, rels: number[], counts
       else if (cardIn(tree, nearCard, path) > 0) near.push(cite)
       else loose.push(cite)
     }
-    // A line in a file the map shows nowhere (the dev server's config): a request's side is what the
-    // line does, the caller's where it makes the request, the far end's where it serves one or says neither.
+    // A line in a file the map shows nowhere: its side is the end that holds its file, where the files
+    // say (ownerOf). Else (the dev server's config) what the line does: the caller's where it makes a
+    // request, the far end's where it serves one or says neither.
     const through = tree.relThrough[k]
-    for (const c of loose) (kind === 'runtime' && !through && routeOf(c.code ?? '')?.role !== 'call' ? far : near).push(c)
+    for (const c of loose) {
+      const side = (kind === 'runtime' ? ownerOf(tree, c.path, nearCard, farCard) : null) ?? (kind === 'runtime' && !through && routesOf([c]).routes[0]?.role !== 'call' ? 'far' : 'near')
+      ;(side === 'near' ? near : far).push(c)
+    }
     // A runtime link's unit is a matched pair (a request and its handler, a write and its read); a use's, each of its lines.
-    const units = kind === 'runtime' ? pairUp(near.map(c => routeOf(c.code ?? '')), far.map(c => routeOf(c.code ?? ''))) : pairUp(near.map(() => null), [])
+    const units = kind === 'runtime' ? pairCites(near, far) : pairUp(near.map(() => null), [])
     return { k, from: a, to: b, dir, kind, origin: tree.relOrigin[k], word: relWord(tree, k), via: tree.relVia[k], through, title: tree.relTitles[k] || `${tree.els[a].title} → ${tree.els[b].title}`, near, far, units, names: tree.relNames[k], provenance: provenanceOf(tree, k), count: counts?.get(k) ?? null }
   })
   const role = (x: Strand) => (x.count ? ROLE_ORDER[x.count.role] : 0)
@@ -899,6 +923,13 @@ export class WireView {
     head.append(el('span', 'w-kind', endWord(x, side)), name)
     const where = el('code', 'w-where')
     head.append(where)
+    // A handler's mapping read under its class's: the class line is part of the route, said under the file and line.
+    const unit = this.unitOf(x), ctx = unit.under?.side === side ? cites[unit.under.at] : null
+    if (ctx) {
+      const under = el('code', 'w-under', `under line ${ctx.line}: ${(ctx.code ?? '').trim()}`)
+      under.title = 'The class-level mapping this handler’s path sits under: the two lines make one route'
+      head.append(under)
+    }
     // One stepper, on the near end, for the strand's units: a request moves with its handler, a write with its read.
     const units = x.units
     if (side === 'near' && units.length > 1) {
@@ -1175,14 +1206,16 @@ export class WireView {
     const a = rel(at(near).getBoundingClientRect()), b = rel(at(far).getBoundingClientRect())
     const np = rel(near.getBoundingClientRect()), fp = rel(far.getBoundingClientRect())
     const d = narrow ? curve(Math.min(a.r, np.cx), np.b, Math.min(b.l + 40, fp.cx), fp.t, true) : curve(np.r, a.cy, fp.l, b.cy, false)
-    // Line to line only where both ends have a line that is established; else a loose wire, pane to pane.
-    const firm = [near, far].every(p => p.querySelector('.w-at') && !p.classList.contains('w-related'))
+    // Line to line only where both ends have a line that is established and the two are sure to answer
+    // each other; else a loose wire, pane to pane (a possible match, a conflict).
+    const how = this.unitOf(x).how
+    const firm = how !== 'possible' && how !== 'conflict' && [near, far].every(p => p.querySelector('.w-at') && !p.classList.contains('w-related'))
     const line = svg('path', { class: `w-line ${firm ? 'w-one' : 'w-loose'} k-${x.kind}`, d, 'marker-end': `url(#w-arrow-${x.kind})` })
     svgEl.append(line)
     const mid = narrow ? { x: (np.cx + fp.cx) / 2, y: (np.b + fp.t) / 2 } : { x: (np.r + fp.l) / 2, y: (a.cy + b.cy) / 2 }
     const label = svg('text', { class: 'w-label', x: mid.x, y: mid.y - 8, 'text-anchor': 'middle' })
-    // One line alone answers nothing on the other end: the loose wire says so, never a transport.
-    label.textContent = this.unitOf(x).how === 'unmatched' ? 'unmatched' : x.through || x.via || x.word
+    // One line alone answers nothing on the other end, two may not answer each other: the loose wire says so, never a transport.
+    label.textContent = how === 'unmatched' || how === 'conflict' ? how : how === 'possible' ? 'possible match' : x.through || x.via || x.word
     svgEl.append(label)
     // One pulse along it, from the call to what it reaches: the direction, said once.
     if (!this.reduced.matches) {
@@ -1265,15 +1298,33 @@ export function unitNamed(units: readonly Unit[], near: number | null, far: numb
 
 /**
  * How the two lines of a unit correspond, said beside them in a few words (`said`) and in full
- * (`full`, its hover): matched on the route or artifact both name, the link's only two lines whose
- * routes could not be read, or one line nothing answers; '' for a strand that cites one end (a use).
+ * (`full`, its hover): matched on the route or artifact both name (a handler's read whole, under the
+ * class mapping it sits under, which the hover names); possible, with what is not established (a
+ * prefix, the request's method); in conflict, both methods said; the link's only two lines whose
+ * routes could not be read; one line nothing answers; a request the map links to a handler with no
+ * cited line of the caller making it (unsupported); '' for a strand that cites one end (a use).
  */
 export function unitWords(x: Strand, u: Unit): { said: string; full: string } {
-  const r = (side: 'near' | 'far', at: number | null) => (at == null ? null : routeOf(x[side][at]?.code ?? ''))
+  const routes = { near: routesOf(x.near).routes, far: routesOf(x.far).routes }
+  const r = (side: 'near' | 'far', at: number | null) => (at == null ? null : routes[side][at] ?? null)
   const what = unitRoute(r('near', u.near), r('far', u.far))
   const [a, b] = x.through ? ['write', 'read'] : ['request', 'handler']
+  const ctx = u.under && x[u.under.side][u.under.at]
+  const under = ctx ? `: the ${b}’s mapping under its class’s, ${(ctx.code ?? '').trim()} (line ${ctx.line})` : ''
   switch (u.how) {
-    case 'route': return { said: `Matched · ${what}`, full: `The ${a} and the ${b} both name ${what}` }
+    case 'route': return { said: `Matched · ${what}`, full: `The ${a} and the ${b} both name ${what}${under}` }
+    case 'possible': {
+      const q = r('near', u.near)!, h = r('far', u.far)!, said = `Possible match · ${what}`
+      if (u.why === 'method') return { said, full: `The ${a} names ${routeWords(q)} and the ${b} serves ${routeWords(h)}${under}: the ${a}’s method is not on its line` }
+      const [long, short] = q.segs.length > h.segs.length ? [q, h] : [h, q], extra = routeWords({ ...long, method: null, segs: long.segs.slice(0, long.segs.length - short.segs.length) })
+      const words = (x: Route) => routeWords({ ...x, method: x.method ?? (x === q ? h.method : q.method), implied: undefined })
+      return { said, full: `The ${a} asks for ${words(q)} and the ${b} serves ${words(h)}${under}: ${long === q ? `no cited line mounts it under ${extra}` : `nothing cited says the ${a} reaches it under ${extra}`}` }
+    }
+    case 'conflict': {
+      const q = r('near', u.near)!, h = r('far', u.far)!, path = (x: Route) => routeWords({ ...x, method: null })
+      const why = q.implied ? ` (${/\bfetch\s*\(/.test(x.near[u.near!].code ?? '') ? 'a fetch that sets no method' : 'its only method'})` : ''
+      return { said: `Conflict · ${a} ${q.method} ${path(q)}, ${b} ${h.method} ${path(h)}`, full: `The ${a} sends ${q.method}${why} and the ${b} serves ${h.method}${under}: the same path, a different method` }
+    }
     case 'only': return { said: 'Only pair · unread', full: `The link’s only ${a} and only ${b}: what they name could not be read to compare` }
     case 'unmatched': {
       const full = u.near != null
@@ -1281,7 +1332,10 @@ export function unitWords(x: Strand, u: Unit): { said: string; full: string } {
         : `No cited ${a} ${x.through ? 'makes' : 'asks for'} ${what || `what this ${b} ${x.through ? 'reads' : 'serves'}`}`
       return { said: `Unmatched · ${full.charAt(0).toLowerCase()}${full.slice(1)}`, full }
     }
-    case 'end': return { said: '', full: '' }
+    case 'end':
+      // A request the map links to its handler while no line of the caller is cited for it.
+      if (x.kind === 'runtime' && !x.through && !x.near.length && x.far.length) return { said: 'Unsupported · no cited request', full: `The map links this caller to the ${b}, and none of its cited lines makes this ${a}` }
+      return { said: '', full: '' }
   }
 }
 

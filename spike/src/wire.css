@@ -67,6 +67,7 @@ body:has(.wire:not([hidden]):not(.closing)) :is(#arrows, .lens-legend) { display
 /* A line a link named that says something else now: said on its own row of the head, above the line shown instead. */
 .wire .w-changed { flex-basis: 100%; margin: 6px 0 0; padding: 4px 8px; border-left: 3px solid var(--warn); background: rgba(252, 165, 165, 0.1); color: var(--text); font: 12px/1.4 system-ui, sans-serif; }
 .wire .w-where { flex-basis: 100%; color: var(--dim); font: 12px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.wire .w-under { flex-basis: 100%; color: var(--dim); font: 12px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 .wire .w-cites { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); font-size: 12px; }
 .wire .w-cites button { background: rgba(170, 196, 208, 0.1); border: 1px solid var(--line); color: var(--text); border-radius: 6px; min-width: 28px; min-height: 28px; cursor: pointer; }
 .wire .w-code { position: relative; margin: 0; padding: 10px 0; overflow: auto; font: 13px/20px ui-monospace, Consolas, monospace; color: var(--syn-text); white-space: pre; }
@@ -135,7 +136,7 @@ body:has(#thumb-back:not([hidden])) .wire .w-foot { padding-left: 60px; }
 .wire.short .w-pane-head { grid-column: 1; grid-row: 1; padding: 6px 10px 4px; }
 .wire.short .w-pane-head .w-kind { display: none; }
 .wire.short .w-pane-head .w-name { font-size: 14px; }
-.wire.short .w-where { font-size: 11px; }
+.wire.short .w-where, .wire.short .w-under { font-size: 11px; }
 .wire.short .w-actions { display: contents; }
 .wire.short .w-actions .w-read { grid-column: 2; grid-row: 1; align-self: center; margin-right: 8px; min-height: 28px; padding: 2px 10px; }
 .wire.short .w-actions .w-show { display: none; }
@@ -157,7 +158,8 @@ body:has(#thumb-back:not([hidden])) .wire .w-foot { padding-left: 60px; }
 /* How the two lines shown correspond: a matched pair plain, the link's only two lines muted, one line alone dashed like its wire. */
 .wire .w-match { color: var(--text); }
 .wire .w-match.m-only { color: var(--dim); }
-.wire .w-match.m-unmatched { color: #fcd34d; border: 1px dashed currentColor; border-radius: 999px; padding: 0 7px; }
+.wire .w-match.m-unmatched, .wire .w-match.m-possible { color: #fcd34d; border: 1px dashed currentColor; border-radius: 999px; padding: 0 7px; }
+.wire .w-match.m-conflict, .wire .w-match.m-end { color: #fca5a5; border: 1px solid currentColor; border-radius: 999px; padding: 0 7px; }
 .wire .r-flagged .w-strand { border: 1px solid #f43f5e; border-left-width: 4px; background: rgba(244, 63, 94, 0.1); }
 .wire .r-excluded .w-strand { border-style: dashed; background: rgba(15, 23, 42, 0.72); }
 .wire .r-excluded .w-strand b { color: var(--dim); font-weight: 500; }

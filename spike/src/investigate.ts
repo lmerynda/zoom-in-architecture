@@ -56,8 +56,9 @@ const endpointIn = (m: ModelJson, id: string) => {
   return null
 }
 
-/** A stop as the bar says it: its line and stores; seen in tests or only read from code. */
-function stopOf(s: RouteStop): Stop {
+/** A stop as the bar says it: its line and stores; seen in tests or only read from code; a caller mapped with no cited call of it, so. */
+export function stopOf(s: RouteStop): Stop {
+  if (s.kind === 'caller' && s.uncited) return { label: s.label, sub: 'mapped · no cited call', tone: 'unsupported', title: `${s.label} · mapped as a caller of this request, and none of its cited lines makes it` }
   const sub = [s.line ? `line ${s.line}` : '', ...s.stores].filter(Boolean).join(' · ')
   const tone = s.seen === true ? 'observed' : s.seen === false ? 'inferred' : 'plain'
   const said = s.seen === true ? 'seen running in the tests' : s.seen === false ? 'read from code; no test ran it' : ''
@@ -77,6 +78,8 @@ export class Investigations {
    */
   private caller: string | null = null
   private dismissed: string | null = null
+  /** The stop last named (by the place, or gone to on the bar), by its Requests id: in Architecture, where stops share a file's card, the one meant. */
+  private stopAt: string | null = null
   private changeAt = -1
   /** A what-if being previewed: the problem (by its place in the list now) and the graph's answer. */
   private preview: { k: number; w: WhatIf } | null = null
@@ -112,6 +115,7 @@ export class Investigations {
   follow(id: string | null) {
     const m = this.host.requests()
     if (!m || !id) return
+    this.stopAt = id
     const ep = endpointIn(m, id)
     if (!ep || ep === this.route?.endpoint || ep === this.dismissed) return
     const r = requestRoute(m, ep)
@@ -161,9 +165,12 @@ export class Investigations {
     const r = this.route, w = this.walk()
     if (!r || !w) return null
     const sel = this.host.renderer().selected
-    const at = sel > 0 && !r.gap ? w.stops.findIndex(s => this.stopCard(s) === sel) : -1
+    // The stop on the card selected: in Architecture, where a handler and its answer share the file's card, the one last named.
+    const named = sel > 0 && !r.gap ? w.stops.findIndex(s => s.id === this.stopAt && this.stopCard(s) === sel) : -1
+    const at = named >= 0 ? named : sel > 0 && !r.gap ? w.stops.findIndex(s => this.stopCard(s) === sel) : -1
     const arch = this.host.view !== 'requests'
     const go = (s: RouteStop) => {
+      this.stopAt = s.id
       const j = this.stopCard(s)
       if (j > 0) this.host.select(j)
       else this.host.toast(`${s.label} has no card in this view`)
@@ -216,8 +223,29 @@ export class Investigations {
   /** What the map takes off and marks: muted relations here, the problems' marks redrawn from the preview by the host. */
   private applyMarks() {
     const r = this.host.renderer()
-    r.mute = this.comparing ? new Set(this.host.tree().relNew.flatMap((n, k) => (n ? [k] : []))) : this.preview ? new Set(this.preview.w.removed) : null
+    const fork = this.forkMuted()
+    r.mute = this.comparing ? new Set(this.host.tree().relNew.flatMap((n, k) => (n ? [k] : []))) : this.preview ? new Set(this.preview.w.removed) : fork.length ? new Set(fork) : null
+    this.marked = this.forkKey()
     this.host.remark()
+  }
+
+  /** What the fork's marks were last taken for: the view, the request followed and its caller. */
+  private marked = ''
+  private forkKey(): string { return `${this.host.view}|${this.route?.endpoint ?? ''}|${this.callerWord() ?? ''}` }
+
+  /**
+   * In Requests, while a request's callers fork: each caller not followed has its arrows into the
+   * endpoint taken off the map, so a selection's own drawing shows only the one followed; the
+   * overlay draws the others as dashed forks into the route.
+   */
+  private forkMuted(): number[] {
+    const rt = this.route, w = this.walk(), m = this.host.requests()
+    if (!rt || rt.gap || !w?.fork || !m || this.host.view !== 'requests') return []
+    const t = this.host.tree()
+    const others = new Set(w.fork.options.filter((_, q) => q !== w.fork!.chosen).map(c => this.stopCard(c)).filter(i => i > 0))
+    const out: number[] = []
+    for (let k = 0; k < t.rels.length; k += 2) if (others.has(t.rels[k]) && endpointIn(m, t.els[t.rels[k + 1]].id) === rt.endpoint) out.push(k >> 1)
+    return out
   }
 
   /** The routes a problem draws: each way of its ring, the flagged way in red, the way back grey, side by side. */
@@ -414,6 +442,8 @@ export class Investigations {
     if (this.host.view === 'requests' && r.selected > 0) this.follow(tree.els[r.selected].id)
     // Selecting one of the route's callers follows the route from it.
     if (r.selected > 0 && this.route && !this.route.gap) { const c = this.route.callers.find(s => this.stopCard(s) === r.selected); if (c) this.caller = c.id }
+    // The caller followed changed (chosen, or the request): what its fork takes off the map follows.
+    if (this.forkKey() !== this.marked) this.applyMarks()
     if (this.why && r.selected !== this.why.i) this.why = null
     r.freshReveal = this.revealFrom < 0 || this.host.reducedMotion() ? 1 : Math.min(1, (t - this.revealFrom) / 900)
   }
@@ -441,14 +471,21 @@ export class Investigations {
       for (const i of this.why.partners) o.rings.push({ i, color: COLOR.partner, alpha: 0.85 })
       for (const i of this.why.compared ?? []) o.rings.push({ i, color: 0x22d3ee, alpha: 0.85, width: 1.5 })
     }
-    // A request's route on the map, from stop to stop, wherever both ends have a card and no selection
-    // draws it already: from the caller followed; each other caller only into the first step, dashed,
-    // so alternatives fork into the route and are never joined to each other.
+    // A request's route on the map, from stop to stop, wherever both ends have a card: from the caller
+    // followed; each other caller only into the first step, dashed, so alternatives fork into the route
+    // and are never joined to each other. Where a selection in the endpoint draws its own arrows, the
+    // fork still: the caller followed into the route as the strongest line, the others dashed.
     const rt = this.route, rw = this.walk()
-    if (rt && rw && !rt.gap && !(this.host.view === 'requests' && r.selected > 0 && endpointIn(this.host.requests()!, t.els[r.selected].id) === rt.endpoint)) {
-      const cards = rw.stops.map(s => this.stopCard(s)).filter(i => i > 0)
-      for (let j = 0; j + 1 < cards.length; j++) if (cards[j] !== cards[j + 1]) o.routes.push({ a: cards[j], b: cards[j + 1], color: 0x6ee7b7, alpha: 0.8, width: 2.5, side: 0 })
+    if (rt && rw && !rt.gap) {
+      const own = this.host.view === 'requests' && r.selected > 0 && endpointIn(this.host.requests()!, t.els[r.selected].id) === rt.endpoint
       const into = rt.path.map(s => this.stopCard(s)).find(i => i > 0) ?? -1
+      if (!own) {
+        const cards = rw.stops.map(s => this.stopCard(s)).filter(i => i > 0)
+        for (let j = 0; j + 1 < cards.length; j++) if (cards[j] !== cards[j + 1]) o.routes.push({ a: cards[j], b: cards[j + 1], color: 0x6ee7b7, alpha: 0.8, width: 2.5, side: 0 })
+      } else if (rw.fork && into > 0) {
+        const a = this.stopCard(rw.fork.options[rw.fork.chosen])
+        if (a > 0 && a !== into) o.routes.push({ a, b: into, color: 0x6ee7b7, alpha: 0.8, width: 2.5, side: 0 })
+      }
       if (rw.fork && into > 0) for (const [q, c] of rw.fork.options.entries()) {
         const a = this.stopCard(c)
         if (q !== rw.fork.chosen && a > 0 && a !== into) o.routes.push({ a, b: into, color: 0x6ee7b7, alpha: 0.4, width: 1.5, side: 0, ghost: true })

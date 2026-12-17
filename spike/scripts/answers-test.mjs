@@ -112,7 +112,11 @@ try {
   for (let k = 0; k < 12; k++) { await page.mouse.wheel({ deltaY: -240 }); await sleep(40) }
   await sleep(1200)
   const zoomedIn = await page.evaluate(() => window.__spike.cam.z)
+  // Back goes through history: its flight starts on the popstate, which can come after the key's own
+  // round trip, so the landing waited for is the one Back began.
+  const popped = page.evaluate(() => new Promise(r => addEventListener('popstate', () => r(true), { once: true })))
   await page.keyboard.press('Backspace')
+  await popped
   await landed()
   const zBack = await page.evaluate(() => window.__spike.cam.z)
   check('Back returns from a wheel excursion', zoomedIn > wheel.z0 * 3 && Math.abs(Math.log(zBack / wheel.z0)) < 0.2, JSON.stringify({ wheel, zoomedIn, zBack }))

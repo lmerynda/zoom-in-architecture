@@ -518,6 +518,103 @@ describe('a runtime strand steps through matched pairs', () => {
   })
 })
 
+describe('a request into an endpoint, from a caller drawn as one card (the Requests view)', () => {
+  // As Knights of Darkness's Requests model has it: the dev tools are one card with no files, the
+  // endpoint's first step is its controller, and the link cites the client's calls and the controller's mappings.
+  const CTRL = 'backend/web/kingdom/KingdomController.java', CLIENT = 'acceptance/src/api/client.ts'
+  const ev = (path: string, line: number, code: string) => ({ at: `${path}:${line}`, line, code })
+  const evidence = [
+    ev(CLIENT, 198, 'return this.get("/kingdom");'), ev(CLIENT, 219, 'return this.post("/kingdom/build", buildings);'),
+    ev(CTRL, 34, '@RequestMapping("/kingdom")'), ev(CTRL, 45, '@GetMapping()'), ev(CTRL, 59, '@PostMapping("/build")'),
+  ]
+  const endpoint = (k: number, method: string, route: string, line: number) => [
+    el(`backend.kingdom.e${k}`, 'backend.kingdom', { title: `${method} ${route}`, metadata: { method, route } }),
+    el(`backend.kingdom.e${k}.s1`, `backend.kingdom.e${k}`, { title: '1 · handler()', kind: 'code', metadata: { path: CTRL, role: 'step', step: '1', marks: `${line}:route 34:route` } }),
+  ]
+  const t = new Tree({
+    name: 'r',
+    elements: [el('devtools', null, { kind: 'system' }), el('backend', null), el('backend.kingdom', 'backend', { title: '/kingdom' }), ...endpoint(1, 'GET', '/kingdom', 45), ...endpoint(2, 'POST', '/kingdom/build', 59)],
+    relations: [
+      { source: 'devtools', target: 'backend.kingdom.e1.s1', title: 'plays kingdoms', kind: 'runtime', via: 'HTTP', evidence },
+      { source: 'devtools', target: 'backend.kingdom.e2.s1', title: 'plays kingdoms', kind: 'runtime', via: 'HTTP', evidence },
+    ],
+  })
+  const into = (k: number) => strands(t, t.byId.get('devtools')!, t.byId.get(`backend.kingdom.e${k}.s1`)!, [k - 1])[0]
+  const at = (cs: { path: string; line: number }[]) => cs.map(c => `${c.path.split('/').pop()}:${c.line}`)
+
+  it('shows the client’s call on the caller’s end, whatever its receiver, and the controller’s mappings on the endpoint’s', () => {
+    const build = into(2)
+    expect(at(build.near)).toEqual(['client.ts:219'])
+    expect(at(build.far)).toEqual(['KingdomController.java:59', 'KingdomController.java:34'])
+  })
+
+  it('pairs the call with the method’s mapping read under its class mapping, one route: the class line is context, never unmatched', () => {
+    for (const [k, words] of [[1, 'Matched · GET /kingdom'], [2, 'Matched · POST /kingdom/build']] as const) {
+      const x = into(k)
+      expect(x.units).toHaveLength(1)
+      const u = x.units[0]
+      expect([x.near[u.near!].line, x.far[u.far!].line, u.under && x[u.under.side][u.under.at].line]).toEqual([k === 1 ? 198 : 219, k === 1 ? 45 : 59, 34])
+      expect(unitWords(x, u).said).toBe(words)
+    }
+    expect(unitWords(into(1), into(1).units[0]).full).toBe('The request and the handler both name GET /kingdom: the handler’s mapping under its class’s, @RequestMapping("/kingdom") (line 34)')
+  })
+})
+
+describe('a pair says how sure it is', () => {
+  // The seventh review's routes fixture: a client in web/, a server in app/, three requests and their handlers.
+  const ev = (at: string, code: string) => ({ at, line: Number(at.split(':').pop()), code })
+  const json: ModelJson = {
+    name: 'routes',
+    elements: [el('web', null), el('web.main', 'web', { metadata: { path: 'web/main.js' } }), el('app', null), el('app.server', 'app', { metadata: { path: 'app/server.py' } })],
+    relations: [{ source: 'web.main', target: 'app.server', title: 'calls the app', kind: 'runtime', via: 'HTTP', evidence: [
+      ev('web/main.js:2', "fetch('/orders')"), ev('web/main.js:3', "fetch('/admin/health')"), ev('web/main.js:4', "fetch('/info')"),
+      ev('app/server.py:5', '@app.post("/orders")'), ev('app/server.py:9', '@app.get("/health")'), ev('app/server.py:13', '@app.get("/info")'),
+    ] }],
+  }
+  const t = new Tree(json)
+  const x = strands(t, t.byId.get('web')!, t.byId.get('app')!, [0])[0]
+
+  it('never matches a default GET with a POST handler: a conflict, both methods said', () => {
+    expect(unitWords(x, x.units[0])).toEqual({ said: 'Conflict · request GET /orders, handler POST /orders', full: 'The request sends GET (a fetch that sets no method) and the handler serves POST: the same path, a different method' })
+  })
+
+  it('calls a request under a prefix nothing cited establishes a possible match, saying which part is unexplained', () => {
+    expect(unitWords(x, x.units[1])).toEqual({ said: 'Possible match · GET /admin/health', full: 'The request asks for GET /admin/health and the handler serves GET /health: no cited line mounts it under /admin' })
+  })
+
+  it('keeps a whole route with agreeing methods matched', () => {
+    expect(unitWords(x, x.units[2]).said).toBe('Matched · GET /info')
+  })
+
+  it('says a method it could not read leaves the pair possible', () => {
+    const one = new Tree({ ...json, relations: [{ ...json.relations[0], evidence: [ev('web/main.js:2', "const res = await fetch('/orders', {"), ev('app/server.py:5', '@app.post("/orders")')] }] })
+    const y = strands(one, one.byId.get('web')!, one.byId.get('app')!, [0])[0]
+    expect(unitWords(y, y.units[0])).toEqual({ said: 'Possible match · POST /orders', full: 'The request names /orders and the handler serves POST /orders: the request’s method is not on its line' })
+  })
+})
+
+describe('a caller the map links to a request with no cited call of it', () => {
+  // Knights of Darkness's dev tools on GET /auth/account: their client cites sign-in and registration only.
+  const AUTH = 'backend/web/user/AuthController.java'
+  const ev = (at: string, code: string) => ({ at, line: Number(at.split(':').pop()), code })
+  const t = new Tree({
+    name: 'r',
+    elements: [el('devtools', null, { kind: 'system' }), el('backend', null), el('backend.auth', 'backend', { title: '/auth' }),
+      el('backend.auth.e1', 'backend.auth', { title: 'GET /auth/account', metadata: { method: 'GET', route: '/auth/account' } }),
+      el('backend.auth.e1.s1', 'backend.auth.e1', { title: '1 · account()', kind: 'code', metadata: { path: AUTH, role: 'step', step: '1', marks: '110:route 55:route' } })],
+    relations: [{ source: 'devtools', target: 'backend.auth.e1.s1', title: 'signs in', kind: 'runtime', via: 'HTTP', evidence: [
+      ev('acceptance/src/api/client.ts:40', 'return this.post("/auth/register", body);'), ev(`${AUTH}:55`, '@PostMapping("/auth/register")'), ev(`${AUTH}:110`, '@GetMapping("/auth/account")'),
+    ] }],
+  })
+  const x = strands(t, t.byId.get('devtools')!, t.byId.get('backend.auth.e1.s1')!, [0])[0]
+
+  it('shows only the handler’s line, and says the request is unsupported: no cited line of the caller makes it', () => {
+    expect([x.near.length, x.far.map(c => c.line)]).toEqual([0, [110]])
+    expect(unitWords(x, x.units[0])).toEqual({ said: 'Unsupported · no cited request', full: 'The map links this caller to the handler, and none of its cited lines makes this request' })
+    expect(endOf(t, x, 'near', x.units[0].near)).toEqual({ show: 'nothing', why: 'No cited line on this end makes this request: the map links the two, and only the handler’s line is cited.' })
+  })
+})
+
 describe('strand words', () => {
   // Between one pair: two calls made for different reasons, a use in code, and twelve twins (one title, one kind).
   const rel = (source: string, target: string, title: string, kind: 'code' | 'runtime' = 'runtime') => ({ source, target, title, kind, ...(kind === 'runtime' ? { evidence: [{ at: `${source}.ts:1`, line: 1, code: "call()" }] } : {}) })

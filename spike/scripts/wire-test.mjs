@@ -22,6 +22,7 @@ const outDir = process.argv[2] ?? 'shots/wire'
 const base = process.env.SPIKE_URL ?? 'http://localhost:5180/'
 // The sixth review's shadowing fixture is published under a name no developer's map has, and removed after.
 const SHADOW = `zoom-wire-shadowing-${process.pid}`
+const ROUTES = `zoom-wire-routes-${process.pid}`
 // The call that reads a file's source, as the served map cites it: the line in code.ts that makes it.
 const served = await (await fetch(new URL('models/zoom-in-architecture.json', base))).json()
 const near = served.relations.find(r => /uploaded source/.test(r.title)).evidence.map(e => e.at).find(at => at.startsWith('spike/src/code.ts:'))
@@ -548,6 +549,25 @@ try {
   check('a trace-only call says tests observed the store activity and the map has no source location, never that the other end’s line makes it', traced.code.length === 2 && /Tests observed/.test(traced.code[1]) && /no source location/.test(traced.code[1]) && !traced.code.some(t => /other end’s line/.test(t)) && !traced.firm, JSON.stringify(traced))
   await shot('13-trace-only')
 
+  // The seventh review's 3.1 and 3.3: the dev tools' client call (`this.post(...)`, in a file no card of
+  // the Requests view shows) is on the caller's side, and a Spring handler's route, split between the
+  // class's @RequestMapping and the method's mapping, is one route: a single pair, the class line its context.
+  for (const [q, near, far] of [
+    ['in=backend.kingdom.e2&wire=devtools~backend.kingdom.e2.s1&call=devtools~backend.kingdom.e2.s1~runtime', 'acceptance/src/api/client.ts:219', 'POST /kingdom/build'],
+    ['in=backend.kingdom.e1&wire=browser~backend.kingdom.e1.s1&call=browser~backend.kingdom.e1.s1~runtime', 'browser/src/api/endpoints.ts:83', 'GET /kingdom'],
+  ]) {
+    await open(`model=knights-of-darkness&view=requests&${q}`)
+    await page.waitForFunction(() => document.querySelector('.wire .w-match'), { timeout: 15000 }).catch(() => {})
+    await sleep(600)
+    const got = await page.evaluate(() => ({
+      near: document.querySelector('.wire .w-near .w-where')?.textContent, far: document.querySelector('.wire .w-far .w-where')?.textContent,
+      under: document.querySelector('.wire .w-far .w-under')?.textContent ?? null, match: document.querySelector('.wire .w-match')?.textContent, pairs: !!document.querySelector('.wire .w-cites'),
+    }))
+    check(`Knights ${far}: the caller's own line ${near} faces the method's mapping, read under the class's @RequestMapping as one matched route, one pair`,
+      got.near === near && /KingdomController\.java:(45|59)$/.test(got.far ?? '') && /^under line 34: @RequestMapping\("\/kingdom"\)$/.test(got.under ?? '') && got.match === `Matched · ${far}` && !got.pairs, JSON.stringify(got))
+  }
+  await shot('13-class-mapping')
+
   // A use's far end is the declaration of the name its selected caller line uses; where no one name is
   // established, a related file with the names to choose from, and no line-to-line wire.
   const settled = () => page.waitForFunction(() => { const f = document.querySelector('.wire .w-far .w-code, .wire .w-far .w-chooser'); return document.querySelector('.wire .w-near .w-at') && f && !/^Finding/.test(f.textContent) }, { timeout: 15000 }).then(() => sleep(400)).catch(() => {})
@@ -1000,6 +1020,32 @@ try {
   const pyCites = await cycle()
   check('client.py leads with line 5, after the comprehension, wired to where rules.py declares match',
     pyCites[0].caller === 'app/client.py:5' && pyCites[0].far === 'app/rules.py:1 · declares match' && pyCites[0].firm && JSON.stringify(pyCites.map(c => c.caller)) === '["app/client.py:5","app/client.py:1"]', JSON.stringify(pyCites))
+  // The seventh review's (finding 3.7): a match statement and a case pattern's capture of match are syntax and a
+  // binding of its own; line 10, under __main__, is the one call of the import.
+  await open(`model=${SHADOW}&in=app&wire=app.patterns~app.rules&call=app.patterns~app.rules~code`)
+  await settled()
+  await shot('shadow-patterns')
+  const patCites = await cycle()
+  check('patterns.py leads with line 10, the call of the imported match, wired to where rules.py declares it; the match statement (4) and the case capture (5, 6) are not cited',
+    patCites[0].caller === 'app/patterns.py:10' && patCites[0].far === 'app/rules.py:1 · declares match' && patCites[0].firm && JSON.stringify(patCites.map(c => c.caller)) === '["app/patterns.py:10","app/patterns.py:1"]', JSON.stringify(patCites))
+  // The seventh review's routes (finding 3.2): a fetch that sets no method sends GET, so against a POST
+  // handler of the same path it is a conflict; /admin/health against /health with nothing cited that
+  // mounts it is only possible; /info matches. Only the match is wired line to line.
+  execFileSync(process.execPath, [join(import.meta.dirname, 'zoom.mjs'), 'publish', 'test/fixtures/routes', 'test/fixtures/routes-map.json', '--name', ROUTES, '--to', base], { encoding: 'utf8' })
+  await open(`model=${ROUTES}&wire=web~app&call=web.main~app.server~runtime`)
+  await settled()
+  await shot('routes-conflict')
+  const routePairs = []
+  for (let j = 0; j < 3; j++) {
+    if (j) { await page.click('.wire .w-near .w-cites button:last-child'); await settled() }
+    routePairs.push({ ...(await reach()), match: await page.evaluate(() => document.querySelector('.wire .w-match')?.textContent) })
+  }
+  check('a default GET against a POST handler is a conflict, an unmounted prefix a possible match, and only the agreeing route is matched and wired firm',
+    JSON.stringify(routePairs.map(p => [p.caller, p.far, p.match, p.firm])) === JSON.stringify([
+      ['web/main.js:2', 'app/server.py:6', 'Conflict · request GET /orders, handler POST /orders', false],
+      ['web/main.js:3', 'app/server.py:11', 'Possible match · GET /admin/health', false],
+      ['web/main.js:4', 'app/server.py:16', 'Matched · GET /info', true],
+    ]), JSON.stringify(routePairs))
   for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
     await page.setViewport(vp)
     await open(`model=${SHADOW}&in=app&wire=app.traced~app.rules&call=app.traced~app.rules~code`)
@@ -1101,8 +1147,10 @@ try {
   check('no page errors', errors.length === 0, errors.join('\n'))
 } finally {
   await browser.close()
-  rmSync(join('imports', SHADOW), { recursive: true, force: true })
-  for (const f of [`${SHADOW}.json`, `${SHADOW}.requests.json`]) rmSync(join('public/models', f), { force: true })
+  for (const name of [SHADOW, ROUTES]) {
+    rmSync(join('imports', name), { recursive: true, force: true })
+    for (const f of [`${name}.json`, `${name}.requests.json`]) rmSync(join('public/models', f), { force: true })
+  }
   writeIndex()
 }
 console.log(failed ? `${failed} failed` : 'all passed')

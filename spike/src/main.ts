@@ -1955,6 +1955,8 @@ async function main() {
     const file = subject > 0 ? tree.els[subject].metadata?.path ?? null : null
     const lens = renderer.lens?.name ?? null
     const req = view === 'requests' ? (subject > 0 && requestOf(subject) > 0 ? tree.els[subject].id : inv.routeWord(v.selected)) : new URLSearchParams(location.search).get('req')
+    // Of a request's several callers, the one followed: it crosses with the request, either way.
+    const from = req ? inv.callerWord() : null
     // Into Requests, from a part or file of this view.
     const intoRequests = (): PlaceWords => {
       const api = surface.api
@@ -1986,7 +1988,7 @@ async function main() {
       const r = subject > 0 ? requestOf(subject) : -1
       const ep = r > 0 ? surface.api?.endpoints.find(x => x.id === tree.els[r].id) : null
       const part = subject > 0 && v.selected === tree.els[subject].id && r <= 0 && !file && archEls().some(e => e.id === tree.els[subject].id) ? tree.els[subject].id : null
-      return part ? { at: part, req } : { at: null, file: file ?? ep?.handler?.path ?? null, req }
+      return part ? { at: part, req, from } : { at: null, file: file ?? ep?.handler?.path ?? null, req, from }
     }
     // Within this view (Architecture's other layout) the code being read comes along too.
     // The reader as it is now, not the address, which a close a moment ago has not caught up with.
@@ -1995,8 +1997,8 @@ async function main() {
       const base = (a.dataset.base ??= a.getAttribute('href') ?? '')
       const toRequests = new URLSearchParams(base).get('view') === 'requests'
       a.href = toRequests === (view === 'requests')
-        ? placeUrl(base, { at: v.selected, in: v.here, lens, req: view === 'requests' ? null : req, file: reading?.path ?? null, line: reading?.line ?? null })
-        : placeUrl(base, toRequests ? intoRequests() : fromRequests())
+        ? placeUrl(base, { at: v.selected, in: v.here, lens, req: view === 'requests' ? null : req, from: inv.callerWord(), file: reading?.path ?? null, line: reading?.line ?? null })
+        : placeUrl(base, toRequests ? { ...intoRequests(), from } : fromRequests())
     }
   }
   // A link is brought up to date as it is used, not only on the timer: picked mid-flight, it carries

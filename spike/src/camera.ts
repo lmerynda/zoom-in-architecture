@@ -204,7 +204,9 @@ export class Camera {
     const logZ = Math.log(this.z)
     const d = this.targetLogZ - logZ
     if (Math.abs(d) > 1e-4) {
-      this.z = Math.exp(logZ + d * (1 - Math.exp(-dt / 70)))
+      // The step that comes within settling distance lands on the target: settled is then where it stays.
+      const left = d * Math.exp(-dt / 70)
+      this.z = Math.exp(Math.abs(left) > 1e-4 ? this.targetLogZ - left : this.targetLogZ)
       moving = true
     } else if (d !== 0) {
       this.z = Math.exp(this.targetLogZ)

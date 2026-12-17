@@ -282,6 +282,49 @@ describe('a shadowed name is not the import (Python)', () => {
     const src = js('from rules import café', 'def f(café):', '    return café(1)', 'x = [café(4) for c in cs]', 'cafés(5)')
     expect(sure(src, 'café', 'py')).toEqual([4])
   })
+  it('reads the seventh review’s fixture as python runs it: the match statement and a pattern’s capture are no reads, the capture binds, line 10 calls the import', () => {
+    // Verbatim from the review (6.3 r7, finding 3.7): `python client.py` prints "Local 11", "Imported 200".
+    const src = js(
+      'from rules import match',
+      '',
+      'def apply(options):',
+      '    match options:',
+      '        case {"callback": match}:',
+      '            return match(1)',
+      '',
+      'if __name__ == "__main__":',
+      '    print("Local", apply({"callback": lambda n: n + 10}))',
+      '    print("Imported", match(2))',
+    )
+    expect(readsOf(src, 'match', 'py')).toEqual([{ line: 10, sure: true }])
+    expect(useLines(src, ['match'], 'rules.py', 'py')).toEqual([10, 1])
+  })
+  it('reads a match statement’s subject and a pattern’s value, class and guard as reads; captures, `as`, star and keyword names are not', () => {
+    const src = js(
+      'from rules import match, Point, Color, limit, x, rest',
+      'def f(cmd):',
+      '    match match(cmd):',
+      '        case Point(y=limit) if limit > 0:',
+      '            return limit',
+      '        case [Color.RED, *rest]:',
+      '            return rest',
+      '        case {"k": 1, **rest}:',
+      '            pass',
+      'def g(v):',
+      '    match (v):',
+      '        case (Point(x=1) | Color.RED) as limit: return Point(limit)',
+      'match(13)',
+    )
+    // A class pattern's class and a value pattern's name are read where the pattern stands.
+    expect(sure(src, 'Point', 'py')).toEqual([4, 12])
+    expect(sure(src, 'Color', 'py')).toEqual([6, 12])
+    // A capture (`y=limit`), `as limit`, `*rest` and `**rest` bind in the def; a keyword's name (`x=1`) is an attribute.
+    expect(readsOf(src, 'limit', 'py')).toEqual([])
+    expect(readsOf(src, 'rest', 'py')).toEqual([])
+    expect(readsOf(src, 'x', 'py')).toEqual([])
+    // The soft keyword `match` is syntax: the subject on line 3 and the call on line 13 read the import.
+    expect(readsOf(src, 'match', 'py')).toEqual([{ line: 3, sure: true }, { line: 13, sure: true }])
+  })
   it('says it cannot tell where the module binds the name again besides importing it', () => {
     const src = js('from rules import match', 'if debug:', '    match = traced(match)', 'match(4)', 'def f():', '    return match(6)', 'def g(match):', '    return match(8)')
     expect(sure(src, 'match', 'py')).toEqual([])
@@ -296,6 +339,9 @@ describe('the graph of the review’s fixture', () => {
   it('cites the import’s genuine uses and no shadowed one, in both languages', () => {
     expect(edge('web/ui.js')).toEqual({ from: 'web/ui.js', to: 'web/logic.js', names: ['match'], lines: [7, 1] })
     expect(edge('app/client.py')).toEqual({ from: 'app/client.py', to: 'app/rules.py', names: ['match'], lines: [5, 1] })
+  })
+  it('cites the imported call a match statement’s file makes, not the statement or the capture that binds the name again', () => {
+    expect(edge('app/patterns.py')).toEqual({ from: 'app/patterns.py', to: 'app/rules.py', names: ['match'], lines: [10, 1] })
   })
   it('says which cited lines it cannot settle, where the module binds the name again', () => {
     expect(edge('app/traced.py')).toEqual({ from: 'app/traced.py', to: 'app/rules.py', names: ['match'], lines: [4, 7, 1], unsure: [4, 7] })

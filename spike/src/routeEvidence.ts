@@ -69,11 +69,32 @@ const closer = (x: ReturnType<typeof pathFit>, y: ReturnType<typeof pathFit>) =>
 
 const pathOf = (at: string) => at.replace(/:\d+(-\d+)?$/, '')
 
+/** The line of a handler's mapping, from its step card's marks: the route mark the mapper puts first (0: none). */
+export const handlerLine = (marks: string | undefined): number => Number(marks?.split(' ').find(m => m.endsWith(':route'))?.split(':')[0]) || 0
+
+/**
+ * Whether a caller's cited lines show it making this endpoint's request: among its evidence for the
+ * endpoint (endpointEvidence), a line outside the endpoint's own files (`own`). A caller the map links
+ * here whose only lines are the handler's is mapped, not shown making the call.
+ */
+export const callerCites = (evidence: readonly Citation[], own: ReadonlySet<string>): boolean => evidence.some(c => c.code != null && !own.has(pathOf(c.at)))
+
+/** A mapping that can stand on a class, naming the prefix its methods' mappings sit under (`@RequestMapping("/kingdom")`): no method of its own. */
+const CLASS_MAPPING = /^\s*(?:@RequestMapping\b(?![^)]*\bmethod\s*=)|@Path\b|@Controller\s*\(|\[Route\b)/
+
+/** Whether every segment of `named` stands, in order, at the start of `route`, which goes on past it. */
+function leads(named: string, route: string): boolean {
+  const a = segments(named), b = segments(route)
+  return a.length > 0 && a.length < b.length && a.every((s, k) => s === b[k] || isParam(s) || isParam(b[k]))
+}
+
 /**
  * The citations that are this endpoint's evidence, best first: the handler's mapping line, then
- * lines naming its exact path, then lines naming it under a prefix, then lines of a file that names
- * no route at all (a call through a wrapper, `load()`: that file does not say which endpoint, so
- * its lines stay); none naming another method. A path another of the map's endpoints (`all`) fits
+ * lines naming its exact path, then lines naming it under a prefix, then the class mapping its
+ * handler's path sits under (a mapping above the handler in its file that names the start of the
+ * route: the two read as one route), then lines of a file that names no route at all (a call
+ * through a wrapper, `load()`: that file does not say which endpoint, so its lines stay); none
+ * naming another method. A path another of the map's endpoints (`all`) fits
  * more closely is that one's (/market/allies is not GET /market/{resource}'s). Lines about another
  * route, and route-less lines of a file whose other lines name routes, are not its evidence.
  */
@@ -94,7 +115,8 @@ export function endpointEvidence<T extends Citation>(evidence: readonly T[], ep:
       const mine = pathFit(p, ep.route)
       return mine && !others.some(r => takes(r.method.toUpperCase()) && closer(pathFit(p, r.route), mine)) ? mine : null
     })
-    const score = fits.some(f => f?.fit === 'exact') ? 1 : fits.some(f => f?.fit === 'suffix') ? 2 : -1
+    const above = !!ep.handler && pathOf(c.at) === ep.handler.path && c.line < ep.handler.line && CLASS_MAPPING.test(code) && paths.some(p => leads(p, ep.route))
+    const score = fits.some(f => f?.fit === 'exact') ? 1 : fits.some(f => f?.fit === 'suffix') ? 2 : above ? 2.5 : -1
     if (score > 0) scored.push({ c, score, k })
   })
   return scored.sort((x, y) => x.score - y.score || x.k - y.k).map(x => x.c)

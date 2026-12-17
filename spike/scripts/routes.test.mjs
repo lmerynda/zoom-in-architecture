@@ -215,7 +215,16 @@ describe('buildRequests', () => {
     expect(into('HTTP')).toEqual(['HTTP GET /api/orders 2', 'HTTP live cart 2'])
   })
 
-  it("gives each endpoint a caller's link reaches only that endpoint's lines: its own call, its handler's mapping first", () => {
+  it('checks a Spring handler read under its class mapping as one route, and warns where only the ends of two paths agree', () => {
+    const g = fixture('one-link'), ctrl = 'server/src/main/java/shop/OrderApi.java'
+    const warn = evidence => buildModel(g, { nodes: [{ id: 'web', kind: 'webapp', title: 'Shop', files: ['web/**'] }, { id: 'server', kind: 'app', title: 'Orders', files: ['server/**'] }], links: [{ from: 'web/src/api.ts', to: ctrl, title: 'orders', via: 'HTTP', evidence }] }, { name: 'o' }).warnings.filter(w => /share only|name one path|no handler/.test(w))
+    // With the class's @RequestMapping("/api/orders") cited, @PostMapping("/{id}/pay") is POST /api/orders/{id}/pay: nothing to say.
+    expect(warn(['web/src/api.ts:3', `${ctrl}:4`, `${ctrl}:12`])).toEqual([])
+    // Without it, the request and the handler share only the end of their paths: the viewer calls that possible, and check says what to cite.
+    expect(warn(['web/src/api.ts:3', `${ctrl}:12`])).toEqual([`link web/src/api.ts → ${ctrl} over HTTP: request "web/src/api.ts:3" and handler "${ctrl}:12" share only the end of their paths (/api/orders/*/pay and /*/pay); cite the line that mounts the handler under its prefix`])
+  })
+
+  it("gives each endpoint a caller's link reaches only that endpoint's lines: its own call, its handler's mapping first, the class mapping its route sits under", () => {
     const g = fixture('one-link'), ctrl = 'server/src/main/java/shop/OrderApi.java'
     // One link from the client file to the controller cites every call and every mapping.
     const m = {
@@ -230,8 +239,8 @@ describe('buildRequests', () => {
       return req.relations.find(x => x.source === 'web' && x.target.startsWith(`${ep.id}.`)).evidence.map(e => e.at.replace(/^.*\//, ''))
     }
     expect(cited('GET /api/orders')).toEqual(['OrderApi.java:7', 'api.ts:2', 'OrderApi.java:4'])
-    expect(cited('POST /api/orders/{id}/pay')).toEqual(['OrderApi.java:12', 'api.ts:3'])
-    expect(cited('POST /api/orders/{id}/refund')).toEqual(['OrderApi.java:17', 'api.ts:4'])
+    expect(cited('POST /api/orders/{id}/pay')).toEqual(['OrderApi.java:12', 'api.ts:3', 'OrderApi.java:4'])
+    expect(cited('POST /api/orders/{id}/refund')).toEqual(['OrderApi.java:17', 'api.ts:4', 'OrderApi.java:4'])
   })
 
   it('has no Requests view for code without endpoints', () => {

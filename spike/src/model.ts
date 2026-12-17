@@ -1,6 +1,6 @@
 import { newRelations, parseChanges, type Changes } from './changes'
 import { endpointOf } from './endpoints'
-import { endpointEvidence, type EndpointRoute, type Route } from './routeEvidence'
+import { endpointEvidence, handlerLine, type EndpointRoute, type Route } from './routeEvidence'
 
 export interface ElementJson {
   id: string
@@ -252,7 +252,7 @@ export class Tree {
         if (!mr) continue
         const first = this.children[a].map(k => this.els[k]).find(c => c.metadata?.role === 'step' && c.metadata.step === '1' && c.metadata.path)
         // The handler's mapping: the route mark the mapper puts first on its card.
-        const line = Number(first?.metadata?.marks?.split(' ').find(m => m.endsWith(':route'))?.split(':')[0]) || 0
+        const line = handlerLine(first?.metadata?.marks)
         const r: EndpointRoute = { ...mr, handler: first && line ? { path: first.metadata!.path, line } : null }
         routes.set(a, r)
         return r
