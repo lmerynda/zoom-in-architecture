@@ -495,6 +495,54 @@ try {
     await shot(`09-request-resumed-${tag}`)
     check(`${label}: Resume opens GET /kingdom's route on the caller's stop it was left on`, resumed.title === 'GET /kingdom' && resumed.current === 0 && resumed.sel === stop.sel, JSON.stringify({ archBar: archBar.current, resumed: resumed.current, sel: resumed.sel, title: resumed.title }))
   }
+  // The seventh review (3.2, 3.5): the caller chosen governs the drawing, the stops after it, Architecture,
+  // Resume and a reload. Development tools chosen on GET /kingdom, at every stop of its route: the map
+  // draws its arrow into the handler as the route and Game client's only as a dashed fork, Game client's
+  // own arrows into the endpoint taken off; switched to Architecture the address and the bar keep
+  // Development tools, and Resume and a reload come back to the same stop from it. Next goes on from there.
+  await page.setViewport({ width: 1440, height: 900 })
+  await page.goto(`${base}?${map}&view=requests&at=backend.kingdom.e1`, { waitUntil: 'load' })
+  await ready()
+  await forkUp()
+  await page.evaluate(() => document.querySelector('#journey .j-fork .j-alt').click())
+  await landed()
+  const devStops = (await fork()).stops
+  const mutedFrom = () => page.evaluate(() => { const s = window.__spike; return [...new Set([...(s.renderer.mute ?? [])].map(k => s.tree.els[s.tree.rels[k * 2]]?.id))] })
+  const archLink = () => page.evaluate(() => { const a = [...document.querySelectorAll('#views a')].find(a => !/view=requests/.test(a.href)); a.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); return a.href })
+  const devChosen = f => f.options?.[1] === '*Development tools'
+  // An address names the caller once: as the stop itself on the caller's stop, as from= on every other.
+  const namesDev = (q, k) => k === 0 ? q.get('at') === 'devtools' && !q.has('from') : q.get('from') === 'devtools'
+  check('GET /kingdom from Development tools has a route of more than two stops to walk', devStops.length > 2, JSON.stringify(devStops))
+  for (let k = 0; k < devStops.length; k++) {
+    if (k) await next()
+    const here = { ...(await fork()), muted: await mutedFrom() }
+    await shot(`13-chosen-caller-${k}`)
+    check(`stop ${k + 1} (${here.stops[k]}): Development tools followed, its arrow into the handler drawn as the route, Game client's dashed and its own arrows off the map`,
+      devChosen(here) && here.current === k && namesDev(new URLSearchParams(here.q), k) &&
+      here.routes.some(([a, b, g]) => a === 'devtools' && b === 'backend.kingdom.e1.s1' && !g) && here.routes.some(([a, b, g]) => a === 'browser' && b === 'backend.kingdom.e1.s1' && g) &&
+      !here.routes.some(([a, b, g]) => a === 'browser' && !g) && JSON.stringify(here.muted) === '["browser"]', JSON.stringify(here))
+    const toArch = await archLink()
+    check(`stop ${k + 1}: switching to Architecture carries the caller chosen`, new URL(toArch).searchParams.get('from') === 'devtools', toArch)
+    await page.goto(toArch, { waitUntil: 'load' })
+    await ready()
+    await forkUp()
+    const arch = await fork()
+    const resume = (await route()).extra
+    await shot(`13-chosen-caller-${k}-architecture`)
+    check(`stop ${k + 1}: Architecture follows GET /kingdom from Development tools, and Resume names it`, devChosen(arch) && arch.q.from === 'devtools' && !!resume && namesDev(new URL(resume, base).searchParams, k), JSON.stringify({ arch, resume }))
+    await page.goto(new URL(resume, base).href, { waitUntil: 'load' })
+    await ready()
+    await forkUp()
+    await landed()
+    const back = await fork()
+    check(`stop ${k + 1}: Resume comes back to ${here.stops[k]} followed from Development tools`, devChosen(back) && back.current === k && back.sel === here.sel, JSON.stringify({ back, was: here.sel }))
+    await page.reload({ waitUntil: 'load' })
+    await ready()
+    await forkUp()
+    await landed()
+    const again = { ...(await fork()), muted: await mutedFrom() }
+    check(`stop ${k + 1}: a reload keeps it, Game client's arrows still off the map`, devChosen(again) && again.current === k && again.sel === here.sel && JSON.stringify(again.muted) === '["browser"]', JSON.stringify(again))
+  }
   await page.setViewport({ width: 1600, height: 1000 })
   // An upload from before a request's steps were marked (served here with the marks taken off) has
   // no route to draw: the bar says so where the stops would be, and how to get one, in both views.
