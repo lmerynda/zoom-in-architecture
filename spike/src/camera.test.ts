@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { composed, frameAll, shareIn, type Frame } from './camera'
+import { Camera, composed, frameAll, shareIn, type Frame } from './camera'
 
 /** Where world point (x, y) lands on a w × h screen under camera c. */
 const toScreen = (c: { x: number; y: number; z: number }, w: number, h: number, x: number, y: number) => [(x - c.x) * c.z + w / 2, (y - c.y) * c.z + h / 2]
@@ -131,4 +131,20 @@ describe('composed: whether the camera already shows a relation, its route and l
       expect(composed([customer, bank], route, [fr], { ...c, w, h })).toBe(true)
     }
   })
+})
+
+describe('settled: a camera that says it rests does not move again', () => {
+  for (const [name, factor] of [['in', 1.5], ['out', 1 / 1.5], ['in, a hair', 1.0002], ['far in', 40]] as const) {
+    it(`after a wheel zoom ${name}, the frame it is first settled in is where it stays`, () => {
+      const c = new Camera()
+      c.resize(800, 600)
+      c.zoomAt(200, 150, factor)
+      let t = 0, n = 0
+      while (!c.settled && n++ < 1000) c.step((t += 16), 16)
+      expect(c.settled).toBe(true)
+      const rest = [c.x, c.y, c.z]
+      for (let k = 0; k < 5; k++) c.step((t += 16), 16)
+      expect([c.x, c.y, c.z]).toEqual(rest)
+    })
+  }
 })
