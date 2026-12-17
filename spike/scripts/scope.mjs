@@ -418,6 +418,14 @@ function scopePy(code, toks, m, skip, lineOf) {
       if (colon >= 0 && colon + 1 < b) { statement(colon + 1, b, inner); inner.end = tEnd(b - 1) } else stack.push({ s: inner, indent })
       continue
     }
+    if ((t === 'match' || t === 'case') && soft(k, b)) {
+      // The soft keyword is syntax, never a read of a name it spells; a case's pattern binds its captures.
+      sites.add(toks[k].i)
+      const colon = headerColon(k + 1, b)
+      if (t === 'case') pattern(k + 1, colon, s)
+      if (colon + 1 < b) for (const part of split(colon + 1, b)) statement(part[0], part[1], s)
+      continue
+    }
     if (COMPOUND.has(t) && toks[k].id) {
       const colon = headerColon(k, b)
       statement(a, colon < 0 ? b : colon, s)
@@ -427,6 +435,36 @@ function scopePy(code, toks, m, skip, lineOf) {
     for (const part of split(a, b)) statement(part[0], part[1], s)
   }
   while (stack.length > 1) stack.pop().s.end = code.length
+  /**
+   * Whether `match` or `case` at token k opens a statement (Python's soft keywords) rather than
+   * naming something: a header ending in `:`, not an assignment, annotation, call or attribute of
+   * the name. A match block's header is all its line holds; a case may carry its body after the colon.
+   */
+  function soft(k, b) {
+    const n = toks[k + 1]?.t
+    if (k + 1 >= b || ['=', '.', ':', ',', ')', ']', '}', ';'].includes(n) || PY_AUGMENTED.has(n)) return false
+    const colon = headerColon(k + 1, b)
+    if (colon < 0) return false
+    // `match(x)` or `match[x]` before a colon with code after it is an annotated target, not a match block.
+    return toks[k].t === 'case' || colon === b - 1
+  }
+  /**
+   * A case's pattern, tokens a up to its guard (`if`) or colon c: a bare name is a capture (or the
+   * name after `as`, `*` or `**`) and binds in scope s; a class pattern's class and a value pattern's
+   * dotted name are read where they stand; a keyword pattern's name (`Point(x=0)`) is an attribute, no read.
+   */
+  function pattern(a, c, s) {
+    let e = a
+    while (e < c && !(toks[e].id && toks[e].t === 'if')) e = next(e)
+    for (let p = a; p < e; p++) {
+      const t = toks[p]
+      if (!t.id || ['_', 'None', 'True', 'False', 'as'].includes(t.t) || toks[p - 1]?.t === '.') continue
+      const n = toks[p + 1]?.t
+      if (n === '.' || n === '(') continue
+      if (n === '=') { sites.add(t.i); continue }
+      bind(p, s)
+    }
+  }
   // Statements on one line separated by `;`.
   function split(a, b) {
     const out = []

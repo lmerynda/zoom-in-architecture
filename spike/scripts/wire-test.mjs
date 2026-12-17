@@ -1000,6 +1000,14 @@ try {
   const pyCites = await cycle()
   check('client.py leads with line 5, after the comprehension, wired to where rules.py declares match',
     pyCites[0].caller === 'app/client.py:5' && pyCites[0].far === 'app/rules.py:1 · declares match' && pyCites[0].firm && JSON.stringify(pyCites.map(c => c.caller)) === '["app/client.py:5","app/client.py:1"]', JSON.stringify(pyCites))
+  // The seventh review's (finding 3.7): a match statement and a case pattern's capture of match are syntax and a
+  // binding of its own; line 10, under __main__, is the one call of the import.
+  await open(`model=${SHADOW}&in=app&wire=app.patterns~app.rules&call=app.patterns~app.rules~code`)
+  await settled()
+  await shot('shadow-patterns')
+  const patCites = await cycle()
+  check('patterns.py leads with line 10, the call of the imported match, wired to where rules.py declares it; the match statement (4) and the case capture (5, 6) are not cited',
+    patCites[0].caller === 'app/patterns.py:10' && patCites[0].far === 'app/rules.py:1 · declares match' && patCites[0].firm && JSON.stringify(patCites.map(c => c.caller)) === '["app/patterns.py:10","app/patterns.py:1"]', JSON.stringify(patCites))
   for (const [label, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }], ['200%', { width: 720, height: 450, deviceScaleFactor: 2 }]]) {
     await page.setViewport(vp)
     await open(`model=${SHADOW}&in=app&wire=app.traced~app.rules&call=app.traced~app.rules~code`)
